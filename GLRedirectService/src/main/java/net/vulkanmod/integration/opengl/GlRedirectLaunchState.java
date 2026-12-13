@@ -59,7 +59,6 @@ public record GlRedirectLaunchState(boolean client, boolean vulkanBackend, boole
             creation = FlywheelRules.creation(mods.version("flywheel"), root);
         }
         return RenderRules.resolve(mods, System.getProperty("vulkanmod.modernUiBridge"),
-                Boolean.getBoolean("vulkanmod.devMode") && Boolean.getBoolean("vulkanmod.devIndigoPresent"),
                 layout, creation);
     }
 

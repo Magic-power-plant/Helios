@@ -1,8 +1,8 @@
-package net.vulkanmod.mixin.render.frapi;
+package net.vulkanmod.mixin.render.block;
 
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
-import net.vulkanmod.integration.frapi.api.renderer.v1.render.FabricBlockModelRenderer;
+import net.vulkanmod.integration.frapi.api.renderer.v1.render.VulkanBlockModelRenderer;
 import net.vulkanmod.integration.frapi.api.renderer.v1.render.RenderLayerHelper;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.color.block.BlockColors;
@@ -41,7 +41,7 @@ abstract class BlockRenderManagerM {
 
     @Inject(method = "renderBreakingTexture(Lnet/minecraft/world/level/block/state/BlockState;Lnet/minecraft/core/BlockPos;Lnet/minecraft/world/level/BlockAndTintGetter;Lcom/mojang/blaze3d/vertex/PoseStack;Lcom/mojang/blaze3d/vertex/VertexConsumer;Lnet/minecraftforge/client/model/data/ModelData;)V",
             at = @At("HEAD"), cancellable = true, remap = false)
-    private void renderBreakingTextureFrapi(BlockState blockState, BlockPos blockPos, BlockAndTintGetter world,
+    private void renderBreakingTexture(BlockState blockState, BlockPos blockPos, BlockAndTintGetter world,
                                             PoseStack poseStack, VertexConsumer vertexConsumer,
                                             net.minecraftforge.client.model.data.ModelData modelData, CallbackInfo ci) {
         if (blockState.getRenderShape() != RenderShape.MODEL) {
@@ -49,15 +49,8 @@ abstract class BlockRenderManagerM {
         }
 
         BakedModel bakedModel = this.blockModelShaper.getBlockModel(blockState);
-        if (net.vulkanmod.integration.fabricrenderer.FabricRendererCompat.handles(bakedModel)
-                && net.vulkanmod.integration.fabricrenderer.FabricRendererCompat.renderBlock(bakedModel, world, blockState,
-                blockPos, poseStack, layer -> vertexConsumer, true, RandomSource.create(),
-                blockState.getSeed(blockPos), OverlayTexture.NO_OVERLAY, modelData, null)) {
-            ci.cancel();
-            return;
-        }
         if (bakedModel instanceof BlockStateModel blockStateModel) {
-            FabricBlockModelRenderer.render(
+            VulkanBlockModelRenderer.render(
                     this.modelRenderer,
                     world,
                     blockStateModel,
@@ -80,7 +73,7 @@ abstract class BlockRenderManagerM {
 
     @Inject(method = "renderSingleBlock(Lnet/minecraft/world/level/block/state/BlockState;Lcom/mojang/blaze3d/vertex/PoseStack;Lnet/minecraft/client/renderer/MultiBufferSource;IILnet/minecraftforge/client/model/data/ModelData;Lnet/minecraft/client/renderer/RenderType;)V",
             at = @At("HEAD"), cancellable = true, remap = false)
-    private void renderSingleBlockFrapi(BlockState blockState, PoseStack poseStack, MultiBufferSource buffers, int light,
+    private void renderSingleBlock(BlockState blockState, PoseStack poseStack, MultiBufferSource buffers, int light,
                                         int overlay, net.minecraftforge.client.model.data.ModelData modelData,
                                         RenderType renderType, CallbackInfo ci) {
         RenderShape renderShape = blockState.getRenderShape();
@@ -95,21 +88,10 @@ abstract class BlockRenderManagerM {
             float red = (float) (tint >> 16 & 255) / 255.0F;
             float green = (float) (tint >> 8 & 255) / 255.0F;
             float blue = (float) (tint & 255) / 255.0F;
-            if (net.vulkanmod.integration.fabricrenderer.FabricRendererCompat.handles(bakedModel)) {
-                BlockAndTintGetter blockView = Minecraft.getInstance().level != null ? Minecraft.getInstance().level : DummyBlockAndTintGetter.INSTANCE;
-                if (net.vulkanmod.integration.fabricrenderer.FabricRendererCompat.renderSimple(bakedModel, poseStack.last(),
-                        layer -> buffers.getBuffer(renderType != null ? renderType
-                                : net.minecraftforge.client.RenderTypeHelper.getEntityRenderType(layer, false)),
-                        blockView, blockState, BlockPos.ZERO, modelData, renderType,
-                        red, green, blue, light, overlay)) {
-                    ci.cancel();
-                    return;
-                }
-            }
             if (bakedModel instanceof BlockStateModel blockStateModel) {
                 BlockAndTintGetter blockView = Minecraft.getInstance().level != null ? Minecraft.getInstance().level : DummyBlockAndTintGetter.INSTANCE;
 
-                FabricBlockModelRenderer.render(
+                VulkanBlockModelRenderer.render(
                         poseStack.last(),
                         layer -> buffers.getBuffer(renderType != null ? renderType : RenderLayerHelper.getEntityBlockLayer(layer)),
                         blockStateModel,

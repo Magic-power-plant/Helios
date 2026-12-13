@@ -8,8 +8,8 @@ import net.minecraft.world.level.BlockAndTintGetter;
 import net.minecraft.world.level.block.state.BlockState;
 import net.vulkanmod.render.chunk.build.frapi.VulkanModRenderer;
 
-public final class FabricBlockModelRenderer {
-    private FabricBlockModelRenderer() {
+public final class VulkanBlockModelRenderer {
+    private VulkanBlockModelRenderer() {
     }
 
     public static void render(PoseStack.Pose pose, BlockVertexConsumerProvider blockVertexConsumerProvider, BlockStateModel blockStateModel,

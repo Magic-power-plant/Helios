@@ -37,10 +37,9 @@ public final class RenderIntegrations {
         if (!launch.vulkanBackend()) return;
         var plan = launch.plan();
         var env = CompatModDetection.snapshot();
-        Initializer.LOGGER.info("VULKANMOD_COMPAT_ENV createLoaded={} createVersion={} flywheelLoaded={} flywheelVersion={} flywheelPolicy={} connectorLoaded={} connectorVersion={} indigoLoaded={} indigoVersion={} flywheelSource={}",
+        Initializer.LOGGER.info("VULKANMOD_COMPAT_ENV createLoaded={} createVersion={} flywheelLoaded={} flywheelVersion={} flywheelPolicy={} flywheelSource={}",
                 env.createLoaded(), env.createVersion(), env.flywheelLoaded(), env.flywheelVersion(),
-                env.flywheelPolicyCompatibility(), env.connectorLoaded(), env.connectorVersion(),
-                env.indigoLoaded(), env.indigoVersion(), launch.mods().entries().get("flywheel"));
+                env.flywheelPolicyCompatibility(), launch.mods().entries().get("flywheel"));
         try {
             GlCompatRuntime.prepareCapabilities();
             GlCompatRuntime.setDiagnostics(RenderIntegrations::diagnostics);

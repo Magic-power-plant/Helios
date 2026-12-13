@@ -10,10 +10,6 @@ public record CompatEnvironment(
         String createVersion,
         boolean flywheelLoaded,
         String flywheelVersion,
-        boolean connectorLoaded,
-        String connectorVersion,
-        boolean indigoLoaded,
-        String indigoVersion,
         boolean detectionFailed) {
 
     // Exact targets for integration/create only. Never gate GL installation or backend enforcement.

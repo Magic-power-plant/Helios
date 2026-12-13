@@ -20,9 +20,6 @@ public final class RenderPlan {
         ACCELERATED("acceleratedrendering.buffers", "acceleratedrendering.AcceleratedRenderingAvailabilityMixin",
                 "acceleratedrendering.AcceleratedRenderingLoginNoticeMixin"),
         PARTICLES("asyncparticles.gpu", "asyncparticles.AsyncParticlesGpuAccelerationMixin"),
-        FABRIC("fabric.renderer", "fabricrenderer.FabricBakedModelDefaultsMixin", "fabricrenderer.FabricModelBlockRendererMixin"),
-        ITEM("fabric.item"),
-        ALIAS("connector.alias", "sinytra.ResourceKeyLocationAliasMixin"),
         SDM("sdmcore.imgui", "sdmcore.SdmImGuiHandlerMixin", "sdmcore.SdmLegacyGlGuardMixin"),
         FLYWHEEL("flywheel.registration"),
         LAYOUT("flywheel.layout", "FlywheelLevelUniformsMixin"),
@@ -87,7 +84,6 @@ public final class RenderPlan {
                 }
                 case FLYWHEEL -> claim(stages, Stage.BLOCK_ENTITY, rule);
                 case SDM -> claim(stages, Stage.IMGUI, rule);
-                case ITEM -> allowed.add("render.frapi.ItemRendererM");
             }
         });
         if (!decisions.isEmpty() && (!enabled(Rule.RENDERER) || !decisions.containsKey(Rule.MODERN)))
@@ -97,7 +93,7 @@ public final class RenderPlan {
         worldObservers = enabled(Rule.FLYWHEEL) ? Set.of(Rule.FLYWHEEL) : Set.of();
         excludedPrefixes = nativeBridge() ? Map.of("icyllis.modernui.", Rule.MODERN.id, "icyllis.arc3d.", Rule.MODERN.id) : Map.of();
         protectedTargets = allowed.contains("compatibility." + ARC) ? Map.of(ARC_TARGET, Rule.MODERN.id) : Map.of();
-        cancellations = new MixinCancellations(enabled(Rule.RENDERER), enabled(Rule.FABRIC));
+        cancellations = new MixinCancellations(enabled(Rule.RENDERER));
     }
 
     static void claim(Map<Stage, Rule> stages, Stage stage, Rule rule) {

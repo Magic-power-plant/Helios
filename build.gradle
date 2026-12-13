@@ -75,8 +75,6 @@ minecraft {
 
 sourceSets.main.resources {
     srcDir 'src/generated/resources'
-    exclude 'fabric.mod.json'
-    exclude '**/*.accesswidener'
 }
 
 sourceSets.main.java {
@@ -102,7 +100,7 @@ tasks.register('validateMixinConfig') {
 
         def helperOnlyFiles = [
                 'net/vulkanmod/mixin/MixinPlugin.java',
-                'net/vulkanmod/mixin/render/frapi/DummyBlockAndTintGetter.java'
+                'net/vulkanmod/mixin/render/block/DummyBlockAndTintGetter.java'
         ].toSet()
         def nestedMixinRegistrations = [
                 'src/main/java/net/vulkanmod/mixin/vertex/VertexMultiConsumersM.java': [
@@ -160,10 +158,6 @@ repositories {
         content { includeGroup 'com.github.bawnorton.mixinsquared' }
     }
     maven {
-        url = 'https://maven.su5ed.dev/releases'
-        content { includeGroup 'dev.su5ed.sinytra.fabric-api' }
-    }
-    maven {
         url = 'https://api.modrinth.com/maven'
         content { includeGroup 'maven.modrinth' }
     }
@@ -190,9 +184,6 @@ configurations {
 
 dependencies {
     // Compile against optional mod APIs from their Maven repositories; never bundle them.
-    compileOnly fg.deobf('dev.su5ed.sinytra.fabric-api:fabric-api-base:0.4.32+ef105b4977')
-    compileOnly fg.deobf('dev.su5ed.sinytra.fabric-api:fabric-renderer-api-v1:3.2.2+cf68abbe77')
-    compileOnly fg.deobf('dev.su5ed.sinytra.fabric-api:fabric-renderer-indigo:1.5.3+b5b2da4177')
     compileOnly fg.deobf('curse.maven:sdm-engine-core-964997:6342935')
     compileOnly('io.github.spair:imgui-java-binding:1.88.0') { transitive = false }
     compileOnly('io.github.spair:imgui-java-lwjgl3:1.88.0') { transitive = false }
@@ -302,9 +293,6 @@ tasks.named('compileJava').configure {
 }
 
 jar {
-    exclude 'fabric.mod.json'
-    exclude '**/*.accesswidener'
-
     manifest {
         attributes([
                 'Specification-Title'     : project.mod_name,
@@ -543,40 +531,6 @@ tasks.register('verifyLwjglRuntimePackaging') {
 tasks.named('check').configure {
     dependsOn(tasks.named('verifyLwjglRuntimePackaging'))
     dependsOn(tasks.named('verifyExternalArtifactPackaging'))
-}
-
-tasks.register('verifyConnectorPackaging') {
-    group = 'verification'
-    description = 'Verifies the Forge artifact does not expose Fabric loader metadata or bundled Fabric API packages to Connector.'
-    dependsOn(tasks.named('publishReobfuscatedForgeArtifact'))
-
-    doLast {
-        def outputJar = layout.buildDirectory.file("libs/${project.archives_base_name}-${project.mod_version}-all.jar").get().asFile
-        if (!outputJar.exists()) {
-            throw new GradleException("Missing distributable jar: ${outputJar}")
-        }
-
-        def forbiddenEntries = []
-        new java.util.zip.ZipFile(outputJar).withCloseable { zip ->
-            zip.entries().each { entry ->
-                def name = entry.name
-                if (name == 'fabric.mod.json'
-                        || name.endsWith('.accesswidener')
-                        || name.startsWith('META-INF/jars/')
-                        || name.startsWith('net/fabricmc/')) {
-                    forbiddenEntries.add(name)
-                }
-            }
-        }
-
-        if (!forbiddenEntries.isEmpty()) {
-            throw new GradleException("Connector-visible Fabric metadata/classes leaked into Forge jar: ${forbiddenEntries.take(20).join(', ')}")
-        }
-    }
-}
-
-tasks.named('check').configure {
-    dependsOn(tasks.named('verifyConnectorPackaging'))
 }
 
 tasks.register('pruneRuntimeJar', Delete) {

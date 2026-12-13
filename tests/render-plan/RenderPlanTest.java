@@ -70,7 +70,7 @@ public final class RenderPlanTest {
     }
 
     private static RenderPlan plan(ModSnapshot mods, String override) {
-        return RenderRules.resolve(mods, override, false, SKIP, SKIP);
+        return RenderRules.resolve(mods, override, SKIP, SKIP);
     }
 
     private static void roundTrip(GlRedirectLaunchState state) {

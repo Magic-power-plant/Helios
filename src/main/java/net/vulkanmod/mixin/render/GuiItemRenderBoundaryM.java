@@ -12,7 +12,7 @@ import net.vulkanmod.integration.render.GuiItemRenderState;
 import net.vulkanmod.integration.render.ItemRenderContextPolicy;
 import org.spongepowered.asm.mixin.Mixin;
 
-/** Applied after the model overwrites; deliberately independent of FRAPI/Indigo selection. */
+/** Applied after the model overwrites; deliberately independent of renderer selection. */
 @Mixin(value = ItemRenderer.class, priority = 900)
 public class GuiItemRenderBoundaryM {
     @WrapMethod(method = "render(Lnet/minecraft/world/item/ItemStack;Lnet/minecraft/world/item/ItemDisplayContext;ZLcom/mojang/blaze3d/vertex/PoseStack;Lnet/minecraft/client/renderer/MultiBufferSource;IILnet/minecraft/client/resources/model/BakedModel;)V")

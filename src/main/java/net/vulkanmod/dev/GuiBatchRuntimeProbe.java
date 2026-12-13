@@ -38,7 +38,7 @@ public final class GuiBatchRuntimeProbe {
                 pass("opengl_adapter_absent");
             } else {
                 runVulkan();
-                // Also exercise the independent ItemRenderer boundary, including simulated Indigo mode.
+                // Also exercise the independent ItemRenderer boundary.
                 if (RenderStateValidation.enabled()) {
                     long before = RenderStateValidation.boundaryChecks();
                     new GuiGraphics(minecraft, source()).renderItem(new ItemStack(Items.STONE), 0, 0);
@@ -46,8 +46,8 @@ public final class GuiBatchRuntimeProbe {
                     pass("independent_item_boundary");
                 }
             }
-            Initializer.LOGGER.info("GUI_BATCH_PROBE_PASS backend={} cases={} indigoSimulated={}",
-                    BackendSelection.isOpenGl() ? "opengl" : "vulkan", cases, Boolean.getBoolean("vulkanmod.devIndigoPresent"));
+            Initializer.LOGGER.info("GUI_BATCH_PROBE_PASS backend={} cases={}",
+                    BackendSelection.isOpenGl() ? "opengl" : "vulkan", cases);
         } catch (RuntimeException | Error failure) {
             Initializer.LOGGER.error("GUI_BATCH_PROBE_FAIL cases={}", cases, failure);
             throw failure;

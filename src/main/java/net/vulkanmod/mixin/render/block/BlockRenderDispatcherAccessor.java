@@ -1,4 +1,4 @@
-package net.vulkanmod.mixin.render.frapi;
+package net.vulkanmod.mixin.render.block;
 
 import net.minecraft.client.color.block.BlockColors;
 import net.minecraft.client.renderer.block.BlockRenderDispatcher;

@@ -1,4 +1,4 @@
-package net.vulkanmod.mixin.render.frapi;
+package net.vulkanmod.mixin.render.item;
 
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
@@ -40,7 +40,7 @@ abstract class ItemRendererM {
 
     /**
      * @author
-     * @reason Port the 1.21 FRAPI item mesh path onto 1.20.1's real ItemRenderer flow.
+     * @reason Preserve Forge item render passes and foil buffers on the Vulkan backend.
      */
     @Overwrite
     public void render(ItemStack itemStack, ItemDisplayContext displayContext, boolean leftHand, PoseStack poseStack,
@@ -71,20 +71,6 @@ abstract class ItemRendererM {
                 }
 
                 for (var modelPass : bakedModel.getRenderPasses(itemStack, direct)) {
-                    if (net.vulkanmod.integration.fabricrenderer.FabricRendererCompat.handles(modelPass)) {
-                        // FRAPI models emit every quad once with its own material; Indigo's item hook is
-                        // replaced by this path, so do not repeat the model per Forge render type.
-                        var renderTypes = modelPass.getRenderTypes(itemStack, direct);
-                        net.minecraft.client.renderer.RenderType defaultLayer = renderTypes.isEmpty()
-                                ? net.minecraft.client.renderer.Sheets.translucentItemSheet() : renderTypes.get(0);
-                        boolean directBuffers = direct;
-                        net.vulkanmod.integration.fabricrenderer.FabricItemRenderContext.render(modelPass, itemStack,
-                                poseStack.last(), light, overlay, defaultLayer,
-                                (layer, foil) -> directBuffers
-                                        ? ItemRenderer.getFoilBufferDirect(bufferSource, layer, true, foil)
-                                        : ItemRenderer.getFoilBuffer(bufferSource, layer, true, foil));
-                        continue;
-                    }
                     for (var renderType : modelPass.getRenderTypes(itemStack, direct)) {
                         VertexConsumer vertexConsumer;
                         if (hasAnimatedTexture(itemStack) && itemStack.hasFoil()) {

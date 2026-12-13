@@ -8,7 +8,7 @@ import static net.vulkanmod.integration.launch.RenderPlan.*;
 public final class RenderRules {
     private RenderRules() {}
 
-    public static RenderPlan resolve(ModSnapshot mods, String bridgeOverride, boolean devIndigo,
+    public static RenderPlan resolve(ModSnapshot mods, String bridgeOverride,
                                      FlywheelRules.Match layout, FlywheelRules.Match creation) {
         var rules = new EnumMap<Rule, Decision>(Rule.class);
         rules.put(Rule.RENDERER, new Decision(Mode.ENABLED, "client-vulkan"));
@@ -22,12 +22,6 @@ public final class RenderRules {
             rules.put(Rule.LAYOUT, patch(layout));
             rules.put(Rule.CREATION, patch(creation));
         }
-        boolean indigo = mods.has("fabric_renderer_indigo");
-        boolean fabric = indigo && mods.has("fabric_renderer_api_v1");
-        if (fabric) rules.put(Rule.FABRIC, new Decision(Mode.ENABLED, "indigo-with-api"));
-        if (fabric || !(indigo || devIndigo)) rules.put(Rule.ITEM, new Decision(Mode.ENABLED, "renderer-owns-items"));
-        if (mods.has("connector") && mods.has("fabric_registry_sync_v0"))
-            rules.put(Rule.ALIAS, new Decision(Mode.ENABLED, "check-game-alias"));
         rules.put(Rule.MODERN, modernUi(mods, bridgeOverride));
         return new RenderPlan(rules);
     }

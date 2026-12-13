@@ -42,7 +42,7 @@ pwsh -File .\tests\gui-render\run.ps1 -Javac 'D:\已有JDK\bin\javac.exe' -Java 
 
 `resources/no-ao` 是 Minecraft 1.20.1（pack_format 15）测试包，只覆盖石头模型，保持原版 cube_all 和石头纹理并设置 `ambientocclusion: false`。把整个 `no-ao` 文件夹复制到测试实例的 `resourcepacks` 后启用；不要把外层 `resources` 当资源包。该文件操作由手动验证者执行，脚本不会修改游戏实例。
 
-在全局 AO/平滑光照开启时，用石头搭出内角、贴墙方块和遮挡边缘。分别比较资源包关闭/开启的 Vulkan 地形画面，以及关闭相关 FRAPI 路由的原版参考客户端或 OpenGL 基线。启用资源包后石头不应再因模型 AO 被额外压暗；块面朝向造成的正常漫反射明暗仍可保留。另用 renderSingleBlock 预览路径检查相同模型，确认非地形路径也遵守关闭 AO 的契约。全局 AO 保持开启，避免通过关闭全局开关掩盖回归。
+在全局 AO/平滑光照开启时，用石头搭出内角、贴墙方块和遮挡边缘。分别比较资源包关闭/开启的 Vulkan 地形画面，以及关闭相关 Vulkan 模型路由的原版参考客户端或 OpenGL 基线。启用资源包后石头不应再因模型 AO 被额外压暗；块面朝向造成的正常漫反射明暗仍可保留。另用 renderSingleBlock 预览路径检查相同模型，确认非地形路径也遵守关闭 AO 的契约。全局 AO 保持开启，避免通过关闭全局开关掩盖回归。
 
 这项资源包比较需要真实客户端，不计入 Java 行为回归的通过项。
 

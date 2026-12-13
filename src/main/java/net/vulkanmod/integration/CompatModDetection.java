@@ -8,8 +8,6 @@ import net.minecraftforge.fml.loading.LoadingModList;
 public final class CompatModDetection {
     public static final String CREATE_MOD_ID = "create";
     public static final String FLYWHEEL_MOD_ID = "flywheel";
-    public static final String CONNECTOR_MOD_ID = "connector";
-    public static final String INDIGO_MOD_ID = "fabric_renderer_indigo";
 
     private CompatModDetection() {
     }
@@ -22,9 +20,7 @@ public final class CompatModDetection {
     public static CompatEnvironment snapshot() {
         var mods = metadata();
         return new CompatEnvironment(mods.has(CREATE_MOD_ID), mods.version(CREATE_MOD_ID),
-                mods.has(FLYWHEEL_MOD_ID), mods.version(FLYWHEEL_MOD_ID),
-                mods.has(CONNECTOR_MOD_ID), mods.version(CONNECTOR_MOD_ID),
-                mods.has(INDIGO_MOD_ID), mods.version(INDIGO_MOD_ID), mods.failed());
+                mods.has(FLYWHEEL_MOD_ID), mods.version(FLYWHEEL_MOD_ID), mods.failed());
     }
 
     public static boolean isModLoaded(String id) { return metadata().has(id); }

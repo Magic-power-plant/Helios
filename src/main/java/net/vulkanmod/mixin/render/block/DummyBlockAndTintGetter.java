@@ -1,4 +1,4 @@
-package net.vulkanmod.mixin.render.frapi;
+package net.vulkanmod.mixin.render.block;
 
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;

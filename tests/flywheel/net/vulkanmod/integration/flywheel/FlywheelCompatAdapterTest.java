@@ -7,8 +7,7 @@ import net.vulkanmod.integration.CompatEnvironment;
 /** Flywheel selects its own backend; the adapter only observes it and never touches Flywheel before the provider. */
 public final class FlywheelCompatAdapterTest {
     public static void main(String[] args) {
-        CompatEnvironment unknown = new CompatEnvironment(true, "99.0", true, "99.0", false, null,
-                false, null, false);
+        CompatEnvironment unknown = new CompatEnvironment(true, "99.0", true, "99.0", false);
         BackendSelection.vulkan = false;
         FlywheelCompatAdapter.observeEnvironment(unknown);
         FlywheelCompatAdapter.prepareBeforeProvider(unknown);

@@ -1,27 +1,18 @@
 package net.vulkanmod.mixin;
 
 import net.vulkanmod.integration.OpenGlOnlyMixinGate;
-import net.vulkanmod.integration.launch.RenderPlan;
 import net.vulkanmod.integration.opengl.GlRedirectLaunchState;
 import net.minecraftforge.api.distmarker.Dist;
 import net.minecraftforge.fml.loading.FMLLoader;
 import net.minecraftforge.fml.loading.LoadingModList;
-import org.objectweb.asm.ClassReader;
 import org.objectweb.asm.tree.ClassNode;
 import org.spongepowered.asm.mixin.extensibility.IMixinConfigPlugin;
 import org.spongepowered.asm.mixin.extensibility.IMixinInfo;
 
-import java.io.IOException;
-import java.io.InputStream;
 import java.util.List;
 import java.util.Set;
 
 public class MixinPlugin implements IMixinConfigPlugin {
-    private static final String RESOURCE_KEY_LOCATION_ALIAS_MIXIN = "net.vulkanmod.mixin.compatibility.sinytra.ResourceKeyLocationAliasMixin";
-    private static final String RESOURCE_KEY_CLASS = "net/minecraft/resources/ResourceKey";
-    private static final String RESOURCE_LOCATION_DESCRIPTOR = "()Lnet/minecraft/resources/ResourceLocation;";
-
-    private boolean needsResourceKeyLocationAlias;
     private boolean openGlBackend;
     private Set<String> allowed;
 
@@ -37,8 +28,6 @@ public class MixinPlugin implements IMixinConfigPlugin {
         OpenGlOnlyMixinGate.register(plan.cancellations);
         allowed = plan.mixins.stream().map(name -> mixinPackage + "." + name)
                 .collect(java.util.stream.Collectors.toUnmodifiableSet());
-        needsResourceKeyLocationAlias = plan.enabled(RenderPlan.Rule.ALIAS)
-                && classNeedsMethodAlias(RESOURCE_KEY_CLASS, "m_135782_", RESOURCE_LOCATION_DESCRIPTOR);
     }
 
     @Override
@@ -51,11 +40,9 @@ public class MixinPlugin implements IMixinConfigPlugin {
         if (this.openGlBackend) {
             return false;
         }
-        if (RESOURCE_KEY_LOCATION_ALIAS_MIXIN.equals(mixinClassName)) return needsResourceKeyLocationAlias;
-        if ((mixinClassName.startsWith("net.vulkanmod.mixin.compatibility.")
+        if (mixinClassName.startsWith("net.vulkanmod.mixin.compatibility.")
                 && !mixinClassName.startsWith("net.vulkanmod.mixin.compatibility.gl.")
-                && !mixinClassName.equals("net.vulkanmod.mixin.compatibility.PostPassM"))
-                || mixinClassName.equals("net.vulkanmod.mixin.render.frapi.ItemRendererM")) {
+                && !mixinClassName.equals("net.vulkanmod.mixin.compatibility.PostPassM")) {
             return allowed.contains(mixinClassName);
         }
         if ("net.vulkanmod.mixin.screen.ForgeGuiAuditM".equals(mixinClassName)) {
@@ -81,25 +68,5 @@ public class MixinPlugin implements IMixinConfigPlugin {
 
     @Override
     public void postApply(String targetClassName, ClassNode targetClass, String mixinClassName, IMixinInfo mixinInfo) {
-
-    }
-
-    private static boolean classNeedsMethodAlias(String internalClassName, String methodName, String descriptor) {
-        String resourceName = internalClassName + ".class";
-        ClassLoader classLoader = MixinPlugin.class.getClassLoader();
-
-        try (InputStream inputStream = classLoader.getResourceAsStream(resourceName)) {
-            if (inputStream == null) {
-                return false;
-            }
-
-            ClassNode classNode = new ClassNode();
-            new ClassReader(inputStream).accept(classNode, ClassReader.SKIP_CODE | ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);
-            boolean hasMethod = classNode.methods.stream()
-                    .anyMatch(method -> method.name.equals(methodName) && method.desc.equals(descriptor));
-            return !hasMethod;
-        } catch (IOException ignored) {
-            return false;
-        }
     }
 }

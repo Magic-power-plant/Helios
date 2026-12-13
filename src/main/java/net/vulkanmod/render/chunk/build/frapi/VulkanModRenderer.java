@@ -3,7 +3,7 @@ package net.vulkanmod.render.chunk.build.frapi;
 import com.mojang.blaze3d.vertex.PoseStack;
 import net.vulkanmod.integration.frapi.api.renderer.v1.mesh.MutableMesh;
 import net.vulkanmod.integration.frapi.api.renderer.v1.render.BlockVertexConsumerProvider;
-import net.vulkanmod.integration.frapi.api.renderer.v1.render.FabricBlockModelRenderer;
+import net.vulkanmod.integration.frapi.api.renderer.v1.render.VulkanBlockModelRenderer;
 import net.vulkanmod.integration.frapi.api.renderer.v1.render.RenderLayerHelper;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.block.BlockRenderDispatcher;
@@ -18,13 +18,13 @@ import net.minecraft.world.item.ItemDisplayContext;
 import net.minecraft.world.level.BlockAndTintGetter;
 import net.minecraft.world.level.block.RenderShape;
 import net.minecraft.world.level.block.state.BlockState;
-import net.vulkanmod.mixin.render.frapi.BlockRenderDispatcherAccessor;
+import net.vulkanmod.mixin.render.block.BlockRenderDispatcherAccessor;
 import net.vulkanmod.render.chunk.build.frapi.mesh.MutableMeshImpl;
 import net.vulkanmod.render.chunk.build.frapi.render.BlockRenderContext;
 import net.vulkanmod.render.chunk.build.frapi.render.SimpleBlockRenderContext;
 
 /**
- * Fabric renderer implementation.
+ * Vulkan renderer implementation.
  */
 public class VulkanModRenderer implements Renderer {
 	public static final VulkanModRenderer INSTANCE = new VulkanModRenderer();
@@ -63,7 +63,7 @@ public class VulkanModRenderer implements Renderer {
 			float red = (tint >> 16 & 255) / 255.0F;
 			float green = (tint >> 8 & 255) / 255.0F;
 			float blue = (tint & 255) / 255.0F;
-			FabricBlockModelRenderer.render(poseStack.last(), layer -> multiBufferSource.getBuffer(RenderLayerHelper.getEntityBlockLayer(layer)), model, red, green, blue, light, overlay, blockAndTintGetter, pos, blockState);
+			VulkanBlockModelRenderer.render(poseStack.last(), layer -> multiBufferSource.getBuffer(RenderLayerHelper.getEntityBlockLayer(layer)), model, red, green, blue, light, overlay, blockAndTintGetter, pos, blockState);
             ((BlockRenderDispatcherAccessor) blockRenderDispatcher).getBlockEntityModelsGetter().renderByItem(new ItemStack(blockState.getBlock()), ItemDisplayContext.NONE, poseStack, multiBufferSource, light, overlay);
 		}
 	}
