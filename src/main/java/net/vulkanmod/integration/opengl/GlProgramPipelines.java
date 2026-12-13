@@ -13,6 +13,7 @@ import net.vulkanmod.vulkan.shader.SPIRVUtils;
 import net.vulkanmod.vulkan.shader.VertexInputLayout;
 import org.lwjgl.system.MemoryStack;
 import org.lwjgl.vulkan.VkFormatProperties;
+import org.lwjgl.vulkan.VkPhysicalDeviceLimits;
 import net.vulkanmod.vulkan.shader.descriptor.ImageDescriptor;
 import net.vulkanmod.vulkan.shader.descriptor.TexelBufferDescriptor;
 import net.vulkanmod.vulkan.shader.descriptor.UBO;
@@ -61,27 +62,12 @@ public final class GlProgramPipelines {
         int outputLimit = Math.min(state.maxDrawBuffers(), Math.min(limits.maxFragmentOutputAttachments(), limits.maxColorAttachments()));
         if (!net.vulkanmod.integration.opengl.shader.GlFragmentOutputLimits.validateOutputLimit(executable, outputLimit))
             return invalid("Linked fragment output range or dual-source index is not supported by the current device");
-        int uniformDescriptors = executable.uniformBlocks().size() + (hasPackedUniformBlock(executable) ? 1 : 0);
-        int vertexUniforms = uniformDescriptorsForStage(executable, VK_SHADER_STAGE_VERTEX_BIT);
-        int fragmentUniforms = uniformDescriptorsForStage(executable, VK_SHADER_STAGE_FRAGMENT_BIT);
-        long vertexSamplers = executable.samplers().stream().filter(v -> (v.stages() & VK_SHADER_STAGE_VERTEX_BIT) != 0).count();
-        long fragmentSamplers = executable.samplers().stream().filter(v -> (v.stages() & VK_SHADER_STAGE_FRAGMENT_BIT) != 0).count();
-        if (executable.samplers().size() > limits.maxDescriptorSetSamplers()
-                || executable.samplers().size() > limits.maxDescriptorSetSampledImages()
-                || vertexSamplers > limits.maxPerStageDescriptorSamplers() || fragmentSamplers > limits.maxPerStageDescriptorSamplers()
-                || vertexSamplers > limits.maxPerStageDescriptorSampledImages() || fragmentSamplers > limits.maxPerStageDescriptorSampledImages()
-                || uniformDescriptors > limits.maxDescriptorSetUniformBuffersDynamic()
-                || uniformDescriptors > limits.maxDescriptorSetUniformBuffers()
-                || vertexUniforms > limits.maxPerStageDescriptorUniformBuffers()
-                || fragmentUniforms > limits.maxPerStageDescriptorUniformBuffers()
-                || vertexUniforms + vertexSamplers > limits.maxPerStageResources()
-                || fragmentUniforms + fragmentSamplers > limits.maxPerStageResources()
-                || hasPackedUniformBlock(executable) && executable.uniformSize() > limits.maxUniformBufferRange())
+        if (!fitsDescriptorLimits(executable, limits))
             return invalid("Linked sampler/uniform descriptor layout exceeds current Vulkan device limits");
         for (var block : executable.uniformBlocks()) {
             int binding = executable.uniformBlockBinding(block.index());
             if (binding < 0 || binding >= net.vulkanmod.gl.GlBufferLimits.UNIFORM_BUFFER_BINDINGS
-                    || block.size() < 1 || block.size() > limits.maxUniformBufferRange())
+                    || block.size() < 1)
                 return invalid("Uniform block binding or size is unsupported: " + block.name());
             var info = VkGlBuffer.getUniformBindingInfo(binding);
             var buffer = info == null ? null : VkGlBuffer.getBuffer(info.buffer());
@@ -182,7 +168,7 @@ public final class GlProgramPipelines {
 
     private static Validation invalid(String message) { return new Validation(false, message); }
 
-    private record Key(int program, long generation, Object inputLayout) { }
+    private record Key(int program, long generation, Object inputLayout, boolean discard) { }
     private record Entry(GlShaderProgramStore.Executable executable, GraphicsPipeline pipeline) { }
     private final Map<Key, Entry> cache = new HashMap<>();
     private long created;
@@ -211,7 +197,7 @@ public final class GlProgramPipelines {
         for (var block : executable.uniformBlocks()) {
             if (!VkGlBuffer.validateUniformBinding(executable.uniformBlockBinding(block.index()), block.size())) return null;
         }
-        Key key = new Key(executable.program(), executable.generation(), layout == null ? format : layout);
+        Key key = new Key(executable.program(), executable.generation(), layout == null ? format : layout, GlTransformFeedback.discard);
         Entry entry = cache.get(key);
         if (entry == null) {
             if (!validDeviceLayout(executable)) return null;
@@ -231,6 +217,7 @@ public final class GlProgramPipelines {
             String name = "gl_program_" + executable.program() + "_" + executable.generation();
             Pipeline.Builder builder = layout == null ? new Pipeline.Builder(format, name)
                     : Pipeline.Builder.explicit(layout, name);
+            builder.rasterizerDiscard = key.discard();
             builder.setUniforms(blocks, images);
             builder.setTexelBuffers(texelBuffers);
             SPIRVUtils.SPIRV vertex = spirv(executable.vertexSpirv());
@@ -297,9 +284,8 @@ public final class GlProgramPipelines {
                     return null;
                 }
             }
-            Renderer renderer = Renderer.getInstance();
-            renderer.bindGraphicsPipeline(entry.pipeline);
-            renderer.uploadAndBindUBOsScoped(entry.pipeline);
+            net.vulkanmod.vulkan.DrawRecorder.bind(entry.pipeline,
+                    net.vulkanmod.vulkan.DrawRecorder.Textures.SCOPED_GL_UNITS);
             return entry.pipeline;
         } finally {
             // Vulkan descriptors already hold the selected handles. Restore the
@@ -316,12 +302,12 @@ public final class GlProgramPipelines {
         boolean valid = layout.bindings().size() <= limits.maxVertexInputBindings()
                 && layout.attributes().size() <= limits.maxVertexInputAttributes();
         for (var binding : layout.bindings()) valid &= binding.binding() < limits.maxVertexInputBindings()
-                && binding.stride() <= limits.maxVertexInputBindingStride();
+                && binding.stride() <= Integer.toUnsignedLong(limits.maxVertexInputBindingStride());
         try (MemoryStack stack = MemoryStack.stackPush()) {
             VkFormatProperties properties = VkFormatProperties.calloc(stack);
             for (var attribute : layout.attributes()) {
                 valid &= attribute.location() < limits.maxVertexInputAttributes()
-                        && attribute.offset() <= limits.maxVertexInputAttributeOffset();
+                        && attribute.offset() <= Integer.toUnsignedLong(limits.maxVertexInputAttributeOffset());
                 vkGetPhysicalDeviceFormatProperties(DeviceManager.physicalDevice, attribute.format(), properties);
                 valid &= (properties.bufferFeatures() & VK_FORMAT_FEATURE_VERTEX_BUFFER_BIT) != 0;
             }
@@ -330,7 +316,9 @@ public final class GlProgramPipelines {
             VRenderSystem.getCompatState().errors().record(GlCompatErrors.GL_INVALID_OPERATION);
             if (!vertexLimitLogged) {
                 vertexLimitLogged = true;
-                net.vulkanmod.Initializer.LOGGER.warn("GL native vertex layout exceeds device limits or lacks vertex format support");
+                net.vulkanmod.Initializer.LOGGER.warn("GL native vertex layout rejected: bindings={} attributes={} maxStride={} maxOffset={}",
+                        layout.bindings(), layout.attributes(), Integer.toUnsignedLong(limits.maxVertexInputBindingStride()),
+                        Integer.toUnsignedLong(limits.maxVertexInputAttributeOffset()));
             }
         }
         return valid;
@@ -349,31 +337,41 @@ public final class GlProgramPipelines {
             VRenderSystem.getCompatState().errors().record(GlCompatErrors.GL_INVALID_OPERATION);
             return false;
         }
-        int count = executable.uniformBlocks().size() + (hasPackedUniformBlock(executable) ? 1 : 0);
-        int vertexUniforms = uniformDescriptorsForStage(executable, VK_SHADER_STAGE_VERTEX_BIT);
-        int fragmentUniforms = uniformDescriptorsForStage(executable, VK_SHADER_STAGE_FRAGMENT_BIT);
-        long vertexSamplers=executable.samplers().stream().filter(s -> (s.stages()&VK_SHADER_STAGE_VERTEX_BIT)!=0).count();
-        long fragmentSamplers=executable.samplers().stream().filter(s -> (s.stages()&VK_SHADER_STAGE_FRAGMENT_BIT)!=0).count();
-        boolean valid = executable.samplers().size() <= limits.maxDescriptorSetSamplers()
-                && executable.samplers().size() <= limits.maxDescriptorSetSampledImages()
-                && vertexSamplers <= limits.maxPerStageDescriptorSamplers()
-                && fragmentSamplers <= limits.maxPerStageDescriptorSamplers()
-                && vertexSamplers <= limits.maxPerStageDescriptorSampledImages()
-                && fragmentSamplers <= limits.maxPerStageDescriptorSampledImages()
-                && count <= limits.maxDescriptorSetUniformBuffersDynamic()
-                && count <= limits.maxDescriptorSetUniformBuffers()
-                && vertexUniforms <= limits.maxPerStageDescriptorUniformBuffers()
-                && fragmentUniforms <= limits.maxPerStageDescriptorUniformBuffers()
-                && vertexUniforms + vertexSamplers <= limits.maxPerStageResources()
-                && fragmentUniforms + fragmentSamplers <= limits.maxPerStageResources()
-                && (!hasPackedUniformBlock(executable) || executable.uniformSize() <= limits.maxUniformBufferRange());
-        for (var block : executable.uniformBlocks()) valid &= block.size() <= limits.maxUniformBufferRange();
-        if (!valid) {
+        if (!fitsDescriptorLimits(executable, limits)) {
             VRenderSystem.getCompatState().errors().record(GlCompatErrors.GL_INVALID_OPERATION);
-            net.vulkanmod.Initializer.LOGGER.warn("GL compatibility program {} UBO layout exceeds Vulkan device limits (blocks={}, maxRange={})",
-                    executable.program(), count, limits.maxUniformBufferRange());
+            net.vulkanmod.Initializer.LOGGER.warn("GL compatibility program {} descriptor layout exceeds Vulkan device limits",
+                    executable.program());
+            return false;
         }
-        return valid;
+        return true;
+    }
+
+    private static boolean fitsDescriptorLimits(GlShaderProgramStore.Executable executable,
+                                                VkPhysicalDeviceLimits limits) {
+        // Vulkan exposes uint32_t limits. Some drivers advertise UINT32_MAX, represented as -1 by LWJGL.
+        long maxRange = Integer.toUnsignedLong(limits.maxUniformBufferRange());
+        if (hasPackedUniformBlock(executable) && executable.uniformSize() > maxRange) return false;
+        for (var block : executable.uniformBlocks()) {
+            if (block.size() > maxRange) return false;
+        }
+        int uniforms = executable.uniformBlocks().size() + (hasPackedUniformBlock(executable) ? 1 : 0);
+        int samplers = executable.samplers().size();
+        return samplers <= Integer.toUnsignedLong(limits.maxDescriptorSetSamplers())
+                && samplers <= Integer.toUnsignedLong(limits.maxDescriptorSetSampledImages())
+                && uniforms <= Integer.toUnsignedLong(limits.maxDescriptorSetUniformBuffersDynamic())
+                && uniforms <= Integer.toUnsignedLong(limits.maxDescriptorSetUniformBuffers())
+                && fitsStageLimits(executable, limits, VK_SHADER_STAGE_VERTEX_BIT)
+                && fitsStageLimits(executable, limits, VK_SHADER_STAGE_FRAGMENT_BIT);
+    }
+
+    private static boolean fitsStageLimits(GlShaderProgramStore.Executable executable,
+                                           VkPhysicalDeviceLimits limits, int stage) {
+        int uniforms = uniformDescriptorsForStage(executable, stage);
+        long samplers = executable.samplers().stream().filter(s -> (s.stages() & stage) != 0).count();
+        return samplers <= Integer.toUnsignedLong(limits.maxPerStageDescriptorSamplers())
+                && samplers <= Integer.toUnsignedLong(limits.maxPerStageDescriptorSampledImages())
+                && uniforms <= Integer.toUnsignedLong(limits.maxPerStageDescriptorUniformBuffers())
+                && uniforms + samplers <= Integer.toUnsignedLong(limits.maxPerStageResources());
     }
 
     private static boolean hasPackedUniformBlock(GlShaderProgramStore.Executable executable) {

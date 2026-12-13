@@ -28,7 +28,7 @@ public final class ImmediatelyFastRegressionTest {
     }
 
     private static void testMixinCancellation(Path jar) throws Exception {
-        OpenGlOnlyMixinGate.register();
+        OpenGlOnlyMixinGate.register(new net.vulkanmod.integration.launch.MixinCancellations(true, false));
         int covered = 0;
         try (ZipFile zip = new ZipFile(jar.toFile())) {
             for (String name : List.of("immediatelyfast-common.mixins.json", "immediatelyfast-forge.mixins.json")) {
@@ -120,14 +120,12 @@ public final class ImmediatelyFastRegressionTest {
         String plugin = Files.readString(repo.resolve("src/main/java/net/vulkanmod/mixin/MixinPlugin.java"));
         String config = Files.readString(repo.resolve("src/main/resources/vulkanmod.mixins.json"));
         String mixin = Files.readString(repo.resolve("src/main/java/net/vulkanmod/mixin/compatibility/ImmediatelyFastForgeMixin.java"));
-        int shouldApply = plugin.indexOf("boolean shouldApplyMixin(");
-        int openGl = plugin.indexOf("if (this.openGlBackend)", shouldApply);
-        int guard = plugin.indexOf("net.vulkanmod.mixin.compatibility.ImmediatelyFastForgeMixin", shouldApply);
-        check(shouldApply >= 0 && openGl > shouldApply && guard > openGl, "OpenGL guard precedes ImmediatelyFast optional mixin");
-        check(Pattern.compile("if \\(this\\.openGlBackend\\)\\s*\\{\\s*return false;", Pattern.DOTALL)
-                .matcher(plugin.substring(shouldApply, guard)).find(), "OpenGL skips renderer compatibility mixins");
-        check(Pattern.compile("ImmediatelyFastForgeMixin\"\\.equals\\(mixinClassName\\)\\)\\s*\\{\\s*return isModLoaded\\(\"immediatelyfast\"\\);")
-                .matcher(plugin).find(), "Compatibility mixin requires installed ImmediatelyFast");
+        check(plugin.contains("return allowed.contains(mixinClassName)") && plugin.contains("plan.mixins.stream()"),
+                "Compatibility mixins use the published plan");
+        check(MixinCancellerRegistrar.shouldCancel("example.iris.mixin.SheetsMixin"), "Actual Iris interface dependency");
+        check(!MixinCancellerRegistrar.shouldCancel("example.iris.mixin.Unrelated"), "Unrelated iris package");
+        check(MixinCancellerRegistrar.shouldCancel("forge.fun.qu_an.minecraft.asyncparticles.client.mixin.compat.forge.flerovium.Test"),
+                "MixinSquared dependent must be cancelled");
         check(config.indexOf("\"client\"") < config.indexOf("\"compatibility.ImmediatelyFastForgeMixin\""), "Registered as client mixin");
         check(mixin.contains("@Pseudo") && mixin.contains("remap = false"), "Optional unmapped mod target");
         check(mixin.contains("net.raphimc.immediatelyfast.forge.ImmediatelyFastForge"), "Correct Forge entrypoint target");
@@ -135,8 +133,8 @@ public final class ImmediatelyFastRegressionTest {
         check(!mixin.contains("ci.cancel()"), "Never cancel mod construction");
         check(mixin.contains("ImmediatelyFastApiBridge.install();"), "Constructor hook installs API bridge");
         String gradle = Files.readString(repo.resolve("build.gradle"));
-        check(gradle.contains("compileOnly fg.deobf('blank:ImmediatelyFast-Forge:1.5.5+1.20.4')"), "Dependency remains compile-only");
-        check(!Pattern.compile("(?m)^\\s*(developmentMods|runtimeOnly|implementation|jarJar).*ImmediatelyFast").matcher(gradle).find(),
+        check(gradle.contains("compileOnly fg.deobf('maven.modrinth:5ZwdcRci:rvsLEEZU')"), "Dependency remains compile-only");
+        check(!Pattern.compile("(?m)^\\s*(developmentMods|runtimeOnly|implementation|jarJar).*(ImmediatelyFast|5ZwdcRci)").matcher(gradle).find(),
                 "No automatic client/runtime/bundled ImmediatelyFast dependency");
         System.out.println("PASS static wiring: OpenGL/absence guards, client registration, constructor TAIL, compile-only dependency");
     }

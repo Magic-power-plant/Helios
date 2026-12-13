@@ -69,6 +69,11 @@ public abstract class RenderTargetMixin implements net.vulkanmod.interfaces.Rend
         net.vulkanmod.integration.render.RenderTargetAllocationScope.enter();
         try {
             original.call(width, height, onMac);
+            // A private MainTarget is sampled using vanilla GL UVs (v=0 at the bottom).
+            if ((Object) this instanceof com.mojang.blaze3d.pipeline.MainTarget) {
+                VkGlFramebuffer target = VkGlFramebuffer.getFramebuffer(this.frameBufferId);
+                if (target != null) target.useGlRows();
+            }
         } finally {
             net.vulkanmod.integration.render.RenderTargetAllocationScope.exit();
         }

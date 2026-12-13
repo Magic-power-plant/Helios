@@ -1,7 +1,7 @@
 package net.vulkanmod.vulkan;
 
 import net.vulkanmod.Initializer;
-import net.vulkanmod.integration.opengl.GlCompatRuntime;
+import net.vulkanmod.integration.runtime.RenderIntegrations;
 import net.vulkanmod.api.device.DeviceCapabilitySnapshot;
 import net.vulkanmod.internal.device.DeviceRequirementRegistry;
 import net.vulkanmod.internal.device.DeviceRequirementMetadataDiscovery;
@@ -229,7 +229,7 @@ public class Vulkan {
         }
         shutdownState = ShutdownState.SHUTTING_DOWN;
 
-        GlCompatRuntime.shutdown();
+        RenderIntegrations.shutdown();
 
         if (UploadManager.INSTANCE != null) {
             UploadManager.INSTANCE.submitUploads();

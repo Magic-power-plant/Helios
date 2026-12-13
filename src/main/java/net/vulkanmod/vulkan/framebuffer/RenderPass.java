@@ -84,7 +84,8 @@ public class RenderPass {
                                    .stencilLoadOp(VK_ATTACHMENT_LOAD_OP_DONT_CARE)
                                    .stencilStoreOp(VK_ATTACHMENT_STORE_OP_DONT_CARE)
                                    .initialLayout(VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL)
-                                   .finalLayout(colorAttachmentInfo.finalLayout);
+                                   .finalLayout(framebuffer.getColorAttachment(colorIndex).arrayLayers > 1
+                                           ? VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL : colorAttachmentInfo.finalLayout);
 
                     ++i;
                 }
@@ -268,7 +269,15 @@ public class RenderPass {
 
             if (colorAttachmentInfo != null) {
                 for (int physical = 0; physical < framebuffer.getColorAttachmentCount(); physical++) {
-                    framebuffer.getColorAttachment(physical).setCurrentLayout(framebuffer.getColorAttachmentLevel(physical), colorAttachmentInfo.finalLayout);
+                    var image = framebuffer.getColorAttachment(physical);
+                    int level = framebuffer.getColorAttachmentLevel(physical);
+                    // Legacy render passes transition only the attachment view. Track all layers of
+                    // an array mip together, just as the barrier on entry and dynamic rendering do.
+                    if (image.arrayLayers > 1) {
+                        try (MemoryStack stack = MemoryStack.stackPush()) {
+                            image.transitionImageLayout(stack, commandBuffer, level, colorAttachmentInfo.finalLayout);
+                        }
+                    } else image.setCurrentLayout(level, colorAttachmentInfo.finalLayout);
                 }
             }
 
@@ -540,10 +549,24 @@ public class RenderPass {
                 stencilAttachmentInfo = new AttachmentInfo(AttachmentInfo.Type.STENCIL, framebuffer.stencilFormat)
                         .setStencilOps(VK_ATTACHMENT_LOAD_OP_CLEAR, VK_ATTACHMENT_STORE_OP_DONT_CARE);
             if (framebuffer.getCompatPlan() != null) {
-                if (colorAttachmentInfo != null) colorAttachmentInfo.setOps(VK_ATTACHMENT_LOAD_OP_LOAD, VK_ATTACHMENT_STORE_OP_STORE);
+                if (colorAttachmentInfo != null) {
+                    colorAttachmentInfo.setOps(VK_ATTACHMENT_LOAD_OP_LOAD, VK_ATTACHMENT_STORE_OP_STORE);
+                    // A later draw samples these writes in this command buffer.
+                    // The upload queue runs too early to perform this transition.
+                    if (allColorsSampleable()) {
+                        colorAttachmentInfo.setFinalLayout(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+                    }
+                }
                 if (depthAttachmentInfo != null) depthAttachmentInfo.setOps(VK_ATTACHMENT_LOAD_OP_LOAD, VK_ATTACHMENT_STORE_OP_STORE);
                 if (stencilAttachmentInfo != null) stencilAttachmentInfo.setStencilOps(VK_ATTACHMENT_LOAD_OP_LOAD, VK_ATTACHMENT_STORE_OP_STORE);
             }
+        }
+
+        private boolean allColorsSampleable() {
+            for (int i = 0; i < framebuffer.getColorAttachmentCount(); i++) {
+                if ((framebuffer.getColorAttachment(i).usage & VK_IMAGE_USAGE_SAMPLED_BIT) == 0) return false;
+            }
+            return true;
         }
 
         public RenderPass build() {

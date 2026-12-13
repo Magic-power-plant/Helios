@@ -23,7 +23,7 @@ final class GlProviderRuntimeProbe {
     }
 
     static String versionString(GLCapabilities ignored) {
-        return "3.0 VulkanMod Compatibility";
+        return GlCompatCapabilities.current().version();
     }
 
     static void run() {
@@ -63,8 +63,9 @@ final class GlProviderRuntimeProbe {
                 capabilities.GL_ARB_shader_draw_parameters, capabilities.GL_ARB_shader_storage_buffer_object,
                 capabilities.GL_ARB_shading_language_420pack, capabilities.GL_ARB_shader_image_load_store,
                 capabilities.GL_ARB_shader_image_size);
-        // The context reports 3.3 core; LWJGL derives OpenGL33 from that and the complete GL33 entry points.
-        require(capabilities.OpenGL33 && capabilities.GL_ARB_shader_bit_encoding, "OpenGL 3.3 core capability not derived");
+        require(capabilities.OpenGL21 && !capabilities.OpenGL30 && !capabilities.OpenGL31
+                && !capabilities.OpenGL32 && !capabilities.OpenGL33 && capabilities.GL_ARB_shader_bit_encoding,
+                "LWJGL version flags differ from compatibility policy");
         require(!capabilities.OpenGL40 && !capabilities.OpenGL46, "OpenGL 4.x capability was fabricated");
         require(!capabilities.GL_ARB_compute_shader
                         && !capabilities.GL_ARB_direct_state_access && !capabilities.GL_ARB_gpu_shader5
@@ -89,9 +90,9 @@ final class GlProviderRuntimeProbe {
             ByteBuffer name = stack.UTF8("glEnable");
             require(provider.getFunctionAddress(name) == provider.getFunctionAddress("glEnable"), "ByteBuffer lookup differs");
         }
-        // Families with no implementation (compute, image load/store, transform feedback, conditional render).
+        // Families with no implementation (compute, image load/store).
         String[] forbidden = {"glDispatchCompute", "glBindImageTexture", "glMemoryBarrier",
-                "glBeginTransformFeedback", "glBeginConditionalRender", "glMultiDrawArraysIndirect"};
+                "glMultiDrawArraysIndirect"};
         for (String name : forbidden) require(provider.getFunctionAddress(name) == 0L, "forbidden address is non-zero: " + name);
     }
 
@@ -108,7 +109,7 @@ final class GlProviderRuntimeProbe {
         long getError = address(provider, "glGetError");
 
         long versionPointer = JNI.callP(GL11.GL_VERSION, getString);
-        require(versionPointer != 0L && "3.0 VulkanMod Compatibility".equals(MemoryUtil.memASCII(versionPointer)),
+        require(versionPointer != 0L && GlCompatCapabilities.current().version().equals(MemoryUtil.memASCII(versionPointer)),
                 "glGetString did not return the pinned compatibility version");
 
         JNI.callV(GL11.GL_BLEND, disable);

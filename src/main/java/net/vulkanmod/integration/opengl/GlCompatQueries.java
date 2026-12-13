@@ -8,7 +8,6 @@ import java.nio.*;
 
 /** One typed state source shared by Java call sites and native providers. */
 public final class GlCompatQueries {
-    public static final int COMPATIBILITY_MAJOR=3, COMPATIBILITY_MINOR=3;
     private GlCompatQueries() { }
     private static void error(int code){VRenderSystem.getCompatState().errors().record(code);}
     private static GlQueryValues invalid(){error(GlCompatErrors.GL_INVALID_ENUM);return null;}
@@ -17,6 +16,14 @@ public final class GlCompatQueries {
 
     /** Capture each complete value before writing output; unknown state never falls through. */
     public static GlQueryValues values(int pname){
+        if (pname == 0x8C89) return bools(GlTransformFeedback.discard);
+        if (pname >= 0xB00 && pname <= 0xDE1 || pname == 0x4000) {
+            var legacy = GlLegacy.context.query(pname);
+            if (legacy != null) return legacy;
+        }
+        var capabilities = GlCompatCapabilities.current();
+        Integer limit = capabilities.limits().get(pname);
+        if (limit != null) return ints(limit);
         var s=VRenderSystem.getCompatState();
         if(pname>=0x8825&&pname<0x8825+s.maxDrawBuffers())return ints(VkGlFramebuffer.getDrawBuffer(pname-0x8825));
         switch(pname){
@@ -41,14 +48,17 @@ public final class GlCompatQueries {
             case 0x8C2D:return ints(GlTexelBuffers.dataStoreBinding()); // GL_TEXTURE_BUFFER_DATA_STORE_BINDING
             case 0x88ED:return ints(VkGlBuffer.getPixelPackBufferBinding());
             case 0x88EF:return ints(VkGlBuffer.getPixelUnpackBufferBinding());
+            case 0x8C8F:return ints(VkGlBuffer.getFeedbackBinding());
+            case 0x8C8B,0x8C80:return ints(4);
+            case 0x8C8A:return ints(64);
             case 0x8A28:return ints(VkGlBuffer.getUniformBufferBinding());
             case 0x8A2F:return ints(VkGlBuffer.getUniformBufferBindingCount());
             case 0x8A34:return ints(GlBufferLimits.UNIFORM_BUFFER_OFFSET_ALIGNMENT);
             case 0x8A30:return ints(GlBufferLimits.MAX_UNIFORM_BLOCK_SIZE);
             case 0x8A2B,0x8A2D:return ints(GlBufferLimits.MAX_STAGE_UNIFORM_BLOCKS);
             case 0x8A2E:return ints(GlBufferLimits.MAX_COMBINED_UNIFORM_BLOCKS);
-            case 0x821B:return ints(COMPATIBILITY_MAJOR);
-            case 0x821C:return ints(COMPATIBILITY_MINOR);
+            case 0x821B:return ints(capabilities.major());
+            case 0x821C:return ints(capabilities.minor());
             case 0x821D:return ints(GlCompatStrings.EXTENSION_NAMES.size()); // GL_NUM_EXTENSIONS
             case 0x821E:return ints(0); // GL_CONTEXT_FLAGS: no debug/robust/forward-compatible flag
             case 0x9126:return ints(1); // GL_CONTEXT_PROFILE_MASK: core profile (no fixed-function or deprecated API)
@@ -109,7 +119,7 @@ public final class GlCompatQueries {
     }
     private static boolean stateScalar(int pname){
         return switch(pname){
-            case 0x84E0,0x8068,0x8069,0x806A,0x8514,0x8C1D,
+            case 0x84E0,0x8068,0x8069,0x806A,0x8514,0x8C1D,0x9104,0x9105,
                  0x8894,0x8895,0x85B5,0x8CA6,0x8CAA,0x8CA7,0x8B8D,
                  0x0B74,0x0B72,0x80C9,0x80C8,0x80CB,0x80CA,0x8009,0x883D,
                  0x0B92,0x0B97,0x0B93,0x0B98,0x8800,0x8CA3,0x8CA4,0x8CA5,
@@ -128,10 +138,14 @@ public final class GlCompatQueries {
             case 0x8E52:
                 if(index<0||index>=GlSmallState.SAMPLE_MASK_WORDS){error(GlCompatErrors.GL_INVALID_VALUE);return null;}
                 return GlQueryValues.unsignedIntegers(s.sampleMask(index));
+            case 0x8C8F,0x8C84,0x8C85:
+                var feedback = VkGlBuffer.feedbackInfo(index);
+                if (feedback == null) return null;
+                return ints(pname == 0x8C8F ? feedback.buffer() : pname == 0x8C84 ? feedback.offset() : feedback.size());
             case 0x8A28,0x8A29,0x8A2A:
                 var b=VkGlBuffer.getUniformBindingInfo(index);if(b==null)return null;
                 return ints(pname==0x8A28?Integer.toUnsignedLong(b.buffer()):pname==0x8A29?b.offset():b.size());
-            default:return invalid(); // TF deferred; indexed SAMPLER_BINDING is not GL3.3.
+            default:return invalid(); // indexed SAMPLER_BINDING is not GL3.3.
         }
     }
     public static int integerComponentCount(int pname){var v=values(pname);return v==null?0:v.count();}

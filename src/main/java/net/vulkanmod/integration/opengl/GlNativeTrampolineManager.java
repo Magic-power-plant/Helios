@@ -73,6 +73,10 @@ final class GlNativeTrampolineManager implements NativeResource {
 
             GlProviderCallContext context = new GlProviderCallContext(diagnostics, renderThread);
             try {
+                if (renderThread && !GlLegacy.context.allow(contract.name())) {
+                    writeDefault(ret, contract.signature().returnKind());
+                    return;
+                }
                 contract.handler().invoke(context, args, ret);
             } catch (Throwable throwable) {
                 if (diagnostics.callbackFault(contract.name())) {

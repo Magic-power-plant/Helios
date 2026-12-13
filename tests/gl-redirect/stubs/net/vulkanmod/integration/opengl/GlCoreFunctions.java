@@ -885,6 +885,46 @@ public final class GlCoreFunctions {
     public static void glGetSamplerParameterIuiv(int sampler, int pname, int[] params) { call("glGetSamplerParameterIuiv", sampler, pname, params); }
     public static void nglGetSamplerParameterIuiv(int sampler, int pname, long params) { call("nglGetSamplerParameterIuiv", sampler, pname, params); }
     public static int glGetSamplerParameterIui(int sampler, int pname) { call("glGetSamplerParameterIui", sampler, pname); return GlProgramRuntime.intResult; }
+    static boolean allowedDuringPrimitive(String name) { return true; }
+    public static void glBeginConditionalRender(int id, int mode) { call("glBeginConditionalRender", id, mode); }
+    public static void glEndConditionalRender() { call("glEndConditionalRender"); }
+    public static void glBeginTransformFeedback(int mode) { call("glBeginTransformFeedback", mode); }
+    public static void glEndTransformFeedback() { call("glEndTransformFeedback"); }
+    public static void nglTransformFeedbackVaryings(int program, int count, long names, int mode) { call("nglTransformFeedbackVaryings", program, count, names, mode); }
+    public static void glTransformFeedbackVaryings(int program, org.lwjgl.PointerBuffer names, int mode) { call("glTransformFeedbackVaryings", program, names, mode); }
+    public static void glTransformFeedbackVaryings(int program, CharSequence[] names, int mode) { call("glTransformFeedbackVaryings", program, names, mode); }
+    public static void glTransformFeedbackVaryings(int program, CharSequence names, int mode) { call("glTransformFeedbackVaryings", program, names, mode); }
+    public static void nglGetTransformFeedbackVarying(int program, int index, int capacity, long length, long size, long type, long name) { call("nglGetTransformFeedbackVarying", program, index, capacity, length, size, type, name); }
+    public static void glGetTransformFeedbackVarying(int program, int index, java.nio.IntBuffer length, java.nio.IntBuffer size, java.nio.IntBuffer type, java.nio.ByteBuffer name) { call("glGetTransformFeedbackVarying", program, index, length, size, type, name); }
+    public static void glGetTransformFeedbackVarying(int program, int index, int[] length, int[] size, int[] type, java.nio.ByteBuffer name) { call("glGetTransformFeedbackVarying", program, index, length, size, type, name); }
+    public static String glGetTransformFeedbackVarying(int program, int index, int capacity, java.nio.IntBuffer size, java.nio.IntBuffer type) { call("glGetTransformFeedbackVarying", program, index, capacity, size, type); return GlProgramRuntime.stringResult; }
+    public static String glGetTransformFeedbackVarying(int program, int index, java.nio.IntBuffer size, java.nio.IntBuffer type) { call("glGetTransformFeedbackVarying", program, index, size, type); return GlProgramRuntime.stringResult; }
+    public static void glTexImage2DMultisample(int target, int samples, int internal, int width, int height, boolean fixed) { call("glTexImage2DMultisample", target, samples, internal, width, height, fixed); }
+    public static void glTexImage3DMultisample(int target, int samples, int internal, int width, int height, int depth, boolean fixed) { call("glTexImage3DMultisample", target, samples, internal, width, height, depth, fixed); }
+    public static void glBegin(int mode) { call("glBegin", mode); }
+    public static void glEnd() { call("glEnd"); }
+    public static void glVertex2f(float x, float y) { call("glVertex2f", x, y); }
+    public static void glVertex3f(float x, float y, float z) { call("glVertex3f", x, y, z); }
+    public static void glVertex4f(float x, float y, float z, float w) { call("glVertex4f", x, y, z, w); }
+    public static void glVertex2d(double x, double y) { call("glVertex2d", x, y); }
+    public static void glVertex3d(double x, double y, double z) { call("glVertex3d", x, y, z); }
+    public static void glVertex2i(int x, int y) { call("glVertex2i", x, y); }
+    public static void glColor3f(float r, float g, float b) { call("glColor3f", r, g, b); }
+    public static void glColor4f(float r, float g, float b, float a) { call("glColor4f", r, g, b, a); }
+    public static void glNormal3f(float x, float y, float z) { call("glNormal3f", x, y, z); }
+    public static void glTexCoord2f(float s, float t) { call("glTexCoord2f", s, t); }
+    public static void glTexCoord2d(double s, double t) { call("glTexCoord2d", s, t); }
+    public static void glShadeModel(int mode) { call("glShadeModel", mode); }
+    public static void glAlphaFunc(int function, float reference) { call("glAlphaFunc", function, reference); }
+    public static void glTexEnvi(int target, int pname, int value) { call("glTexEnvi", target, pname, value); }
+    public static void glFogf(int pname, float value) { call("glFogf", pname, value); }
+    public static void glFogi(int pname, int value) { call("glFogi", pname, value); }
+    public static int glGenLists(int count) { call("glGenLists", count); return GlProgramRuntime.intResult; }
+    public static void glNewList(int id, int mode) { call("glNewList", id, mode); }
+    public static void glEndList() { call("glEndList"); }
+    public static void glCallList(int id) { call("glCallList", id); }
+    public static boolean glIsList(int id) { call("glIsList", id); return GlProgramRuntime.intResult != 0; }
+    public static void glDeleteLists(int id, int count) { call("glDeleteLists", id, count); }
     public static void glMatrixMode(int mode) { call("glMatrixMode", mode); }
     public static void glPushMatrix() { call("glPushMatrix"); }
     public static void glPopMatrix() { call("glPopMatrix"); }

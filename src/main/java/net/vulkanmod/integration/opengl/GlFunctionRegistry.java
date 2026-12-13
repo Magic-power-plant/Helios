@@ -20,6 +20,7 @@ public final class GlFunctionRegistry {
     private final GlNativeTrampolineManager trampolines;
     private final GlProviderStrings strings;
     private boolean shutdown;
+    private boolean frozen;
 
     public GlFunctionRegistry(GlProviderDiagnostics diagnostics) {
         this(diagnostics, GlProviderStrings.EMPTY);
@@ -32,10 +33,18 @@ public final class GlFunctionRegistry {
         registerDefaults();
     }
 
-    public void register(GlFunctionContract contract) {
+    synchronized java.util.Set<String> freeze() {
+        frozen = true;
+        return contracts.values().stream().filter(GlFunctionContract::advertised)
+                .map(GlFunctionContract::name).collect(java.util.stream.Collectors.toUnmodifiableSet());
+    }
+
+    public synchronized void register(GlFunctionContract contract) {
+        if (frozen || shutdown) throw new IllegalStateException("GL registry is closed for registration");
         if (contracts.putIfAbsent(contract.name(), contract) != null) {
             throw new IllegalArgumentException("Duplicate GL contract: " + contract.name());
         }
+        addresses.remove(contract.name());
     }
 
     public long getFunctionAddress(CharSequence functionName) {
@@ -70,14 +79,14 @@ public final class GlFunctionRegistry {
         return trampolines.liveCount();
     }
 
-    public void shutdown() {
+    public synchronized void shutdown() {
         if (shutdown) return;
         shutdown = true;
         trampolines.free();
         addresses.clear();
     }
 
-    private long resolve(String name) {
+    private synchronized long resolve(String name) {
         diagnostics.addressRequest();
         if (shutdown) return 0L;
         Long cached = addresses.get(name);
@@ -99,6 +108,7 @@ public final class GlFunctionRegistry {
     }
 
     private void registerDefaults() {
+        GlEntryContracts.register(this, strings);
         GlNativeSignature voidInt = GlNativeSignature.of(GlNativeKind.VOID, GlNativeKind.SINT32);
         GlNativeSignature voidTwoInt = GlNativeSignature.of(GlNativeKind.VOID, GlNativeKind.SINT32, GlNativeKind.SINT32);
         GlNativeSignature voidThreeInt = GlNativeSignature.of(GlNativeKind.VOID, GlNativeKind.SINT32, GlNativeKind.SINT32, GlNativeKind.SINT32);
@@ -115,34 +125,19 @@ public final class GlFunctionRegistry {
                 GlNativeKind.SINT32, GlNativeKind.POINTER);
         GlNativeSignature voidThreeIntPointer = GlNativeSignature.of(GlNativeKind.VOID, GlNativeKind.SINT32,
                 GlNativeKind.SINT32, GlNativeKind.SINT32, GlNativeKind.POINTER);
-        GlNativeSignature voidEightIntPointer = GlNativeSignature.of(GlNativeKind.VOID, GlNativeKind.SINT32,
-                GlNativeKind.SINT32, GlNativeKind.SINT32, GlNativeKind.SINT32, GlNativeKind.SINT32,
-                GlNativeKind.SINT32, GlNativeKind.SINT32, GlNativeKind.SINT32, GlNativeKind.POINTER);
-        GlNativeSignature voidPointerSized = GlNativeSignature.of(GlNativeKind.VOID, GlNativeKind.SINT32,
-                GlNativeKind.POINTER_SIZED, GlNativeKind.POINTER, GlNativeKind.SINT32);
         GlNativeSignature pointerInt = GlNativeSignature.of(GlNativeKind.POINTER, GlNativeKind.SINT32);
         GlNativeSignature pointerTwoInt = GlNativeSignature.of(GlNativeKind.POINTER, GlNativeKind.SINT32, GlNativeKind.SINT32);
-        GlNativeSignature intNoArgs = GlNativeSignature.of(GlNativeKind.SINT32);
         GlNativeSignature intInt = GlNativeSignature.of(GlNativeKind.SINT32, GlNativeKind.SINT32);
         GlNativeSignature booleanInt = GlNativeSignature.of(GlNativeKind.UINT8, GlNativeKind.SINT32);
-
-        add("glGetError", intNoArgs, GlContractStatus.EXACT, GlThreadPolicy.ANY_THREAD,
-                (context, args, ret) -> GlNativeCall.returnInt(ret, context.getError()));
-        add("glGetString", pointerInt, GlContractStatus.EMULATED, GlThreadPolicy.ANY_THREAD,
-                (context, args, ret) -> GlNativeCall.returnPointer(ret, strings.getString(GlNativeCall.intArg(args, 0), context)));
 
         add("glGetBooleanv", GlNativeSignature.of(GlNativeKind.VOID, GlNativeKind.SINT32, GlNativeKind.POINTER), GlContractStatus.EXACT, GlThreadPolicy.RENDER_THREAD_ONLY,
                 (context, args, ret) -> GlCompatQueries.glGetBooleanv(GlNativeCall.intArg(args, 0), GlNativeCall.pointerArg(args, 1)));
         add("glGetFloatv", GlNativeSignature.of(GlNativeKind.VOID, GlNativeKind.SINT32, GlNativeKind.POINTER), GlContractStatus.EXACT, GlThreadPolicy.RENDER_THREAD_ONLY,
                 (context, args, ret) -> GlCompatQueries.glGetFloatv(GlNativeCall.intArg(args, 0), GlNativeCall.pointerArg(args, 1)));
-        add("glGetIntegerv", GlNativeSignature.of(GlNativeKind.VOID, GlNativeKind.SINT32, GlNativeKind.POINTER), GlContractStatus.EXACT, GlThreadPolicy.RENDER_THREAD_ONLY,
-                (context, args, ret) -> GlCompatQueries.glGetIntegerv(GlNativeCall.intArg(args, 0), GlNativeCall.pointerArg(args, 1)));
         add("glGetDoublev", GlNativeSignature.of(GlNativeKind.VOID, GlNativeKind.SINT32, GlNativeKind.POINTER), GlContractStatus.EXACT, GlThreadPolicy.RENDER_THREAD_ONLY,
                 (context, args, ret) -> GlCompatQueries.glGetDoublev(GlNativeCall.intArg(args, 0), GlNativeCall.pointerArg(args, 1)));
         add("glGetPointerv", GlNativeSignature.of(GlNativeKind.VOID, GlNativeKind.SINT32, GlNativeKind.POINTER), GlContractStatus.EXACT, GlThreadPolicy.RENDER_THREAD_ONLY,
                 (context, args, ret) -> GlCompatQueries.nglGetPointerv(GlNativeCall.intArg(args, 0), GlNativeCall.pointerArg(args, 1)));
-        add("glGetStringi", GlNativeSignature.of(GlNativeKind.POINTER, GlNativeKind.SINT32, GlNativeKind.SINT32), GlContractStatus.EXACT, GlThreadPolicy.RENDER_THREAD_ONLY,
-                (context, args, ret) -> GlNativeCall.returnPointer(ret, GlCompatQueries.nglGetStringi(GlNativeCall.intArg(args, 0), GlNativeCall.intArg(args, 1))));
         add("glGetBooleani_v", GlNativeSignature.of(GlNativeKind.VOID, GlNativeKind.SINT32, GlNativeKind.SINT32, GlNativeKind.POINTER), GlContractStatus.EXACT, GlThreadPolicy.RENDER_THREAD_ONLY,
                 (context, args, ret) -> GlCompatQueries.glGetBooleani_v(GlNativeCall.intArg(args, 0), GlNativeCall.intArg(args, 1), GlNativeCall.pointerArg(args, 2)));
         add("glGetIntegeri_v", GlNativeSignature.of(GlNativeKind.VOID, GlNativeKind.SINT32, GlNativeKind.SINT32, GlNativeKind.POINTER), GlContractStatus.EXACT, GlThreadPolicy.RENDER_THREAD_ONLY,
@@ -154,13 +149,8 @@ public final class GlFunctionRegistry {
 
         add("glEnable", voidInt, GlContractStatus.VULKAN_TRANSLATED, GlThreadPolicy.RENDER_THREAD_ONLY,
                 (context, args, ret) -> GlCompatFunctions.enable(GlNativeCall.intArg(args, 0)));
-        add("glDisable", voidInt, GlContractStatus.VULKAN_TRANSLATED, GlThreadPolicy.RENDER_THREAD_ONLY,
-                (context, args, ret) -> GlCompatFunctions.disable(GlNativeCall.intArg(args, 0)));
         add("glIsEnabled", booleanInt, GlContractStatus.EXACT, GlThreadPolicy.RENDER_THREAD_ONLY,
                 (context, args, ret) -> GlNativeCall.returnBoolean(ret, GlCompatFunctions.isEnabled(GlNativeCall.intArg(args, 0))));
-        add("glViewport", voidFourInt, GlContractStatus.VULKAN_TRANSLATED, GlThreadPolicy.RENDER_THREAD_ONLY,
-                (context, args, ret) -> GlCompatFunctions.viewport(GlNativeCall.intArg(args, 0), GlNativeCall.intArg(args, 1),
-                        GlNativeCall.intArg(args, 2), GlNativeCall.intArg(args, 3)));
         add("glScissor", voidFourInt, GlContractStatus.VULKAN_TRANSLATED, GlThreadPolicy.RENDER_THREAD_ONLY,
                 (context, args, ret) -> GlCompatFunctions.scissor(GlNativeCall.intArg(args, 0), GlNativeCall.intArg(args, 1),
                         GlNativeCall.intArg(args, 2), GlNativeCall.intArg(args, 3)));
@@ -178,15 +168,10 @@ public final class GlFunctionRegistry {
                 (context, args, ret) -> GlCompatFunctions.frontFace(GlNativeCall.intArg(args, 0)));
         add("glPolygonOffset", voidTwoFloat, GlContractStatus.VULKAN_TRANSLATED, GlThreadPolicy.RENDER_THREAD_ONLY,
                 (context, args, ret) -> GlCompatFunctions.polygonOffset(GlNativeCall.floatArg(args, 0), GlNativeCall.floatArg(args, 1)));
-        add("glClearColor", voidFourFloat, GlContractStatus.VULKAN_TRANSLATED, GlThreadPolicy.RENDER_THREAD_ONLY,
-                (context, args, ret) -> GlCompatFunctions.clearColor(GlNativeCall.floatArg(args, 0), GlNativeCall.floatArg(args, 1),
-                        GlNativeCall.floatArg(args, 2), GlNativeCall.floatArg(args, 3)));
         add("glClearDepth", voidDouble, GlContractStatus.EXACT, GlThreadPolicy.RENDER_THREAD_ONLY,
                 (context, args, ret) -> GlCompatFunctions.clearDepth(GlNativeCall.doubleArg(args, 0)));
         add("glClearStencil", voidInt, GlContractStatus.EXACT, GlThreadPolicy.RENDER_THREAD_ONLY,
                 (context, args, ret) -> GlCompatFunctions.clearStencil(GlNativeCall.intArg(args, 0)));
-        add("glClear", voidInt, GlContractStatus.VULKAN_TRANSLATED, GlThreadPolicy.RENDER_THREAD_ONLY,
-                (context, args, ret) -> GlCompatFunctions.clear(GlNativeCall.intArg(args, 0)));
         add("glBlendFunc", voidTwoInt, GlContractStatus.VULKAN_TRANSLATED, GlThreadPolicy.RENDER_THREAD_ONLY,
                 (context, args, ret) -> GlCompatFunctions.blendFunc(GlNativeCall.intArg(args, 0), GlNativeCall.intArg(args, 1)));
         add("glBlendFuncSeparate", GlNativeSignature.of(GlNativeKind.VOID, GlNativeKind.SINT32, GlNativeKind.SINT32,
@@ -225,12 +210,6 @@ public final class GlFunctionRegistry {
         add("glClampColor", GlNativeSignature.of(GlNativeKind.VOID, GlNativeKind.SINT32, GlNativeKind.SINT32), GlContractStatus.EMULATED, GlThreadPolicy.RENDER_THREAD_ONLY,
                 (context, args, ret) -> net.vulkanmod.vulkan.VRenderSystem.clampColor(GlNativeCall.intArg(args, 0), GlNativeCall.intArg(args, 1)));
 
-        add("glActiveTexture", GlNativeSignature.of(GlNativeKind.VOID, GlNativeKind.SINT32), GlContractStatus.EMULATED, GlThreadPolicy.RENDER_THREAD_ONLY,
-                (context, args, ret) -> GlCompatFunctions.activeTexture(GlNativeCall.intArg(args, 0)));
-        add("glBindTexture", GlNativeSignature.of(GlNativeKind.VOID, GlNativeKind.SINT32, GlNativeKind.SINT32), GlContractStatus.EMULATED, GlThreadPolicy.RENDER_THREAD_ONLY,
-                (context, args, ret) -> VkGlTexture.bindTexture(GlNativeCall.intArg(args, 0), GlNativeCall.intArg(args, 1)));
-        add("glGenTextures", GlNativeSignature.of(GlNativeKind.VOID, GlNativeKind.SINT32, GlNativeKind.POINTER), GlContractStatus.EMULATED, GlThreadPolicy.RENDER_THREAD_ONLY,
-                (context, args, ret) -> GlCompatFunctions.genTextures(GlNativeCall.intArg(args, 0), GlNativeCall.pointerArg(args, 1)));
         add("glDeleteTextures", GlNativeSignature.of(GlNativeKind.VOID, GlNativeKind.SINT32, GlNativeKind.POINTER), GlContractStatus.EMULATED, GlThreadPolicy.RENDER_THREAD_ONLY,
                 (context, args, ret) -> GlCompatFunctions.deleteTextures(GlNativeCall.intArg(args, 0), GlNativeCall.pointerArg(args, 1)));
         add("glIsTexture", GlNativeSignature.of(GlNativeKind.UINT8, GlNativeKind.SINT32), GlContractStatus.EMULATED, GlThreadPolicy.RENDER_THREAD_ONLY,
@@ -255,8 +234,6 @@ public final class GlFunctionRegistry {
                 (context, args, ret) -> VkGlTexture.compressedTexSubImage(GlNativeCall.intArg(args, 0), GlNativeCall.intArg(args, 1), GlNativeCall.intArg(args, 2), 0, 0, GlNativeCall.intArg(args, 3), 1, 1, GlNativeCall.intArg(args, 4), GlNativeCall.intArg(args, 5), GlNativeCall.pointerArg(args, 6), 1));
         add("glFramebufferTexture1D", GlNativeSignature.of(GlNativeKind.VOID, GlNativeKind.SINT32, GlNativeKind.SINT32, GlNativeKind.SINT32, GlNativeKind.SINT32, GlNativeKind.SINT32), GlContractStatus.EMULATED, GlThreadPolicy.RENDER_THREAD_ONLY,
                 (context, args, ret) -> net.vulkanmod.gl.VkGlFramebuffer.framebufferTexture1D(GlNativeCall.intArg(args, 0), GlNativeCall.intArg(args, 1), GlNativeCall.intArg(args, 2), GlNativeCall.intArg(args, 3), GlNativeCall.intArg(args, 4)));
-        add("glTexImage2D", GlNativeSignature.of(GlNativeKind.VOID, GlNativeKind.SINT32, GlNativeKind.SINT32, GlNativeKind.SINT32, GlNativeKind.SINT32, GlNativeKind.SINT32, GlNativeKind.SINT32, GlNativeKind.SINT32, GlNativeKind.SINT32, GlNativeKind.POINTER), GlContractStatus.EMULATED, GlThreadPolicy.RENDER_THREAD_ONLY,
-                (context, args, ret) -> VkGlTexture.texImage(GlNativeCall.intArg(args, 0), GlNativeCall.intArg(args, 1), GlNativeCall.intArg(args, 2), GlNativeCall.intArg(args, 3), GlNativeCall.intArg(args, 4), 1, GlNativeCall.intArg(args, 5), GlNativeCall.intArg(args, 6), GlNativeCall.intArg(args, 7), GlNativeCall.pointerArg(args, 8), false));
         add("glTexSubImage2D", GlNativeSignature.of(GlNativeKind.VOID, GlNativeKind.SINT32, GlNativeKind.SINT32, GlNativeKind.SINT32, GlNativeKind.SINT32, GlNativeKind.SINT32, GlNativeKind.SINT32, GlNativeKind.SINT32, GlNativeKind.SINT32, GlNativeKind.POINTER), GlContractStatus.EMULATED, GlThreadPolicy.RENDER_THREAD_ONLY,
                 (context, args, ret) -> VkGlTexture.texSubImage(GlNativeCall.intArg(args, 0), GlNativeCall.intArg(args, 1), GlNativeCall.intArg(args, 2), GlNativeCall.intArg(args, 3), 0, GlNativeCall.intArg(args, 4), GlNativeCall.intArg(args, 5), 1, GlNativeCall.intArg(args, 6), GlNativeCall.intArg(args, 7), GlNativeCall.pointerArg(args, 8), false));
         add("glCopyTexSubImage2D", GlNativeSignature.of(GlNativeKind.VOID, GlNativeKind.SINT32, GlNativeKind.SINT32, GlNativeKind.SINT32, GlNativeKind.SINT32, GlNativeKind.SINT32, GlNativeKind.SINT32, GlNativeKind.SINT32, GlNativeKind.SINT32), GlContractStatus.EMULATED, GlThreadPolicy.RENDER_THREAD_ONLY,
@@ -281,8 +258,6 @@ public final class GlFunctionRegistry {
                 (context, args, ret) -> VkGlTexture.getTextureImage(GlNativeCall.intArg(args, 0), GlNativeCall.intArg(args, 1), GlNativeCall.intArg(args, 2), GlNativeCall.intArg(args, 3), GlNativeCall.pointerArg(args, 4)));
         add("glGetCompressedTexImage", GlNativeSignature.of(GlNativeKind.VOID, GlNativeKind.SINT32, GlNativeKind.SINT32, GlNativeKind.POINTER), GlContractStatus.EMULATED, GlThreadPolicy.RENDER_THREAD_ONLY,
                 (context, args, ret) -> VkGlTexture.getCompressedTexImage(GlNativeCall.intArg(args, 0), GlNativeCall.intArg(args, 1), GlNativeCall.pointerArg(args, 2)));
-        add("glTexParameteri", GlNativeSignature.of(GlNativeKind.VOID, GlNativeKind.SINT32, GlNativeKind.SINT32, GlNativeKind.SINT32), GlContractStatus.EMULATED, GlThreadPolicy.RENDER_THREAD_ONLY,
-                (context, args, ret) -> VkGlTexture.textureParameter(GlNativeCall.intArg(args, 0), GlNativeCall.intArg(args, 1), GlNativeCall.intArg(args, 2)));
         add("glTexParameterf", GlNativeSignature.of(GlNativeKind.VOID, GlNativeKind.SINT32, GlNativeKind.SINT32, GlNativeKind.FLOAT), GlContractStatus.EMULATED, GlThreadPolicy.RENDER_THREAD_ONLY,
                 (context, args, ret) -> VkGlTexture.textureParameter(GlNativeCall.intArg(args, 0), GlNativeCall.intArg(args, 1), GlNativeCall.floatArg(args, 2)));
         add("glTexParameteriv", GlNativeSignature.of(GlNativeKind.VOID, GlNativeKind.SINT32, GlNativeKind.SINT32, GlNativeKind.POINTER), GlContractStatus.EMULATED, GlThreadPolicy.RENDER_THREAD_ONLY,
@@ -350,15 +325,8 @@ public final class GlFunctionRegistry {
                 (context, args, ret) -> GlSamplerFunctions.getFloats(net.vulkanmod.vulkan.VRenderSystem.getCompatState().samplers(),
                         GlNativeCall.intArg(args, 0), GlNativeCall.intArg(args, 1), GlNativeCall.pointerArg(args, 2)));
 
-        add("glGenBuffers", voidIntPointer, GlContractStatus.EMULATED, GlThreadPolicy.RENDER_THREAD_ONLY,
-                (context, args, ret) -> GlCompatFunctions.genBuffers(GlNativeCall.intArg(args, 0), GlNativeCall.pointerArg(args, 1)));
         add("glDeleteBuffers", voidIntPointer, GlContractStatus.EMULATED, GlThreadPolicy.RENDER_THREAD_ONLY,
                 (context, args, ret) -> GlCompatFunctions.deleteBuffers(GlNativeCall.intArg(args, 0), GlNativeCall.pointerArg(args, 1)));
-        add("glBindBuffer", voidTwoInt, GlContractStatus.EMULATED, GlThreadPolicy.RENDER_THREAD_ONLY,
-                (context, args, ret) -> GlCompatFunctions.bindBuffer(GlNativeCall.intArg(args, 0), GlNativeCall.intArg(args, 1)));
-        add("glBufferData", voidPointerSized, GlContractStatus.EMULATED, GlThreadPolicy.RENDER_THREAD_ONLY,
-                (context, args, ret) -> GlCompatFunctions.bufferData(GlNativeCall.intArg(args, 0), GlNativeCall.pointerSizedArg(args, 1),
-                        GlNativeCall.pointerArg(args, 2), GlNativeCall.intArg(args, 3)));
 
         // Pointer-sized offsets/sizes follow the native GL ABI, not fixed-width GLuint64.
         GlNativeSignature transfer = GlNativeSignature.of(GlNativeKind.VOID, GlNativeKind.SINT32,
@@ -413,8 +381,6 @@ public final class GlFunctionRegistry {
                         GlNativeCall.intArg(args, 1), GlNativeCall.intArg(args, 2),
                         GlNativeCall.pointerSizedArg(args, 3), GlNativeCall.pointerSizedArg(args, 4)));
 
-        add("glGenFramebuffers", GlNativeSignature.of(GlNativeKind.VOID, GlNativeKind.SINT32, GlNativeKind.POINTER), GlContractStatus.EMULATED, GlThreadPolicy.RENDER_THREAD_ONLY,
-                (context, args, ret) -> VkGlFramebuffer.genFramebuffers(GlNativeCall.intArg(args, 0), GlNativeCall.pointerArg(args, 1)));
         add("glDeleteFramebuffers", GlNativeSignature.of(GlNativeKind.VOID, GlNativeKind.SINT32, GlNativeKind.POINTER), GlContractStatus.EMULATED, GlThreadPolicy.RENDER_THREAD_ONLY,
                 (context, args, ret) -> VkGlFramebuffer.deleteFramebuffers(GlNativeCall.intArg(args, 0), GlNativeCall.pointerArg(args, 1)));
         add("glIsFramebuffer", GlNativeSignature.of(GlNativeKind.UINT8, GlNativeKind.SINT32), GlContractStatus.EMULATED, GlThreadPolicy.RENDER_THREAD_ONLY,
@@ -425,8 +391,6 @@ public final class GlFunctionRegistry {
                 (context, args, ret) -> VkGlRenderbuffer.deleteRenderbuffers(GlNativeCall.intArg(args, 0), GlNativeCall.pointerArg(args, 1)));
         add("glIsRenderbuffer", GlNativeSignature.of(GlNativeKind.UINT8, GlNativeKind.SINT32), GlContractStatus.EMULATED, GlThreadPolicy.RENDER_THREAD_ONLY,
                 (context, args, ret) -> GlNativeCall.returnBoolean(ret, VkGlRenderbuffer.isRenderbuffer(GlNativeCall.intArg(args, 0))));
-        add("glFramebufferTexture2D", GlNativeSignature.of(GlNativeKind.VOID, GlNativeKind.SINT32, GlNativeKind.SINT32, GlNativeKind.SINT32, GlNativeKind.SINT32, GlNativeKind.SINT32), GlContractStatus.EMULATED, GlThreadPolicy.RENDER_THREAD_ONLY,
-                (context, args, ret) -> VkGlFramebuffer.framebufferTexture2D(GlNativeCall.intArg(args, 0), GlNativeCall.intArg(args, 1), GlNativeCall.intArg(args, 2), GlNativeCall.intArg(args, 3), GlNativeCall.intArg(args, 4)));
         add("glFramebufferTexture3D", GlNativeSignature.of(GlNativeKind.VOID, GlNativeKind.SINT32, GlNativeKind.SINT32, GlNativeKind.SINT32, GlNativeKind.SINT32, GlNativeKind.SINT32, GlNativeKind.SINT32), GlContractStatus.EMULATED, GlThreadPolicy.RENDER_THREAD_ONLY,
                 (context, args, ret) -> VkGlFramebuffer.framebufferTexture3D(GlNativeCall.intArg(args, 0), GlNativeCall.intArg(args, 1), GlNativeCall.intArg(args, 2), GlNativeCall.intArg(args, 3), GlNativeCall.intArg(args, 4), GlNativeCall.intArg(args, 5)));
         add("glFramebufferTextureLayer", GlNativeSignature.of(GlNativeKind.VOID, GlNativeKind.SINT32, GlNativeKind.SINT32, GlNativeKind.SINT32, GlNativeKind.SINT32, GlNativeKind.SINT32), GlContractStatus.EMULATED, GlThreadPolicy.RENDER_THREAD_ONLY,
@@ -477,10 +441,6 @@ public final class GlFunctionRegistry {
                 (context, args, ret) -> GlFramebufferFunctions.bindFragDataLocationIndexed(GlNativeCall.intArg(args, 0), GlNativeCall.intArg(args, 1), GlNativeCall.intArg(args, 2), GlNativeCall.pointerArg(args, 3)));
         add("glGetFragDataIndex", GlNativeSignature.of(GlNativeKind.SINT32, GlNativeKind.SINT32, GlNativeKind.POINTER), GlContractStatus.EMULATED, GlThreadPolicy.RENDER_THREAD_ONLY,
                 (context, args, ret) -> GlNativeCall.returnInt(ret, GlFramebufferFunctions.getFragDataIndex(GlNativeCall.intArg(args, 0), GlNativeCall.pointerArg(args, 1))));
-        add("glBindFramebuffer", voidTwoInt, GlContractStatus.VULKAN_TRANSLATED, GlThreadPolicy.RENDER_THREAD_ONLY,
-                (context, args, ret) -> net.vulkanmod.gl.VkGlFramebuffer.bindFramebuffer(GlNativeCall.intArg(args, 0), GlNativeCall.intArg(args, 1)));
-        add("glCheckFramebufferStatus", intInt, GlContractStatus.EXACT, GlThreadPolicy.RENDER_THREAD_ONLY,
-                (context, args, ret) -> GlNativeCall.returnInt(ret, net.vulkanmod.gl.VkGlFramebuffer.glCheckFramebufferStatus(GlNativeCall.intArg(args, 0))));
 
         // Current generic attributes share the context store with Java adapters.
         add("glVertexAttrib1f", GlNativeSignature.of(GlNativeKind.VOID, GlNativeKind.SINT32, GlNativeKind.FLOAT), GlContractStatus.EMULATED, GlThreadPolicy.RENDER_THREAD_ONLY,
@@ -624,28 +584,16 @@ public final class GlFunctionRegistry {
         add("glVertexAttribP4uiv", GlNativeSignature.of(GlNativeKind.VOID, GlNativeKind.SINT32, GlNativeKind.SINT32, GlNativeKind.UINT8, GlNativeKind.POINTER), GlContractStatus.EMULATED, GlThreadPolicy.RENDER_THREAD_ONLY,
                 (context, args, ret) -> VRenderSystem.getCompatState().vertexAttributes().setPackedPointer(GlNativeCall.intArg(args, 0), 4, GlNativeCall.intArg(args, 1), GlNativeCall.booleanArg(args, 2), GlNativeCall.pointerArg(args, 3)));
 
-        add("glGenVertexArrays", voidIntPointer, GlContractStatus.EMULATED, GlThreadPolicy.RENDER_THREAD_ONLY,
-                (context, args, ret) -> net.vulkanmod.gl.VkGlVertexArray.gen(GlNativeCall.intArg(args, 0), GlNativeCall.pointerArg(args, 1)));
         add("glDeleteVertexArrays", voidIntPointer, GlContractStatus.EMULATED, GlThreadPolicy.RENDER_THREAD_ONLY,
                 (context, args, ret) -> net.vulkanmod.gl.VkGlVertexArray.delete(GlNativeCall.intArg(args, 0), GlNativeCall.pointerArg(args, 1)));
-        add("glBindVertexArray", voidInt, GlContractStatus.EMULATED, GlThreadPolicy.RENDER_THREAD_ONLY,
-                (context, args, ret) -> net.vulkanmod.gl.VkGlVertexArray.bind(GlNativeCall.intArg(args, 0)));
         add("glIsVertexArray", booleanInt, GlContractStatus.EXACT, GlThreadPolicy.RENDER_THREAD_ONLY,
                 (context, args, ret) -> GlNativeCall.returnBoolean(ret, net.vulkanmod.gl.VkGlVertexArray.is(GlNativeCall.intArg(args, 0))));
-        add("glVertexAttribPointer", GlNativeSignature.of(GlNativeKind.VOID, GlNativeKind.SINT32, GlNativeKind.SINT32,
-                        GlNativeKind.SINT32, GlNativeKind.UINT8, GlNativeKind.SINT32, GlNativeKind.POINTER),
-                GlContractStatus.EMULATED, GlThreadPolicy.RENDER_THREAD_ONLY,
-                (context, args, ret) -> net.vulkanmod.gl.VkGlVertexArray.pointer(GlNativeCall.intArg(args, 0),
-                        GlNativeCall.intArg(args, 1), GlNativeCall.intArg(args, 2), GlNativeCall.booleanArg(args, 3),
-                        false, GlNativeCall.intArg(args, 4), GlNativeCall.pointerArg(args, 5)));
         add("glVertexAttribIPointer", GlNativeSignature.of(GlNativeKind.VOID, GlNativeKind.SINT32, GlNativeKind.SINT32,
                         GlNativeKind.SINT32, GlNativeKind.SINT32, GlNativeKind.POINTER),
                 GlContractStatus.EMULATED, GlThreadPolicy.RENDER_THREAD_ONLY,
                 (context, args, ret) -> net.vulkanmod.gl.VkGlVertexArray.pointer(GlNativeCall.intArg(args, 0),
                         GlNativeCall.intArg(args, 1), GlNativeCall.intArg(args, 2), false,
                         true, GlNativeCall.intArg(args, 3), GlNativeCall.pointerArg(args, 4)));
-        add("glEnableVertexAttribArray", voidInt, GlContractStatus.EMULATED, GlThreadPolicy.RENDER_THREAD_ONLY,
-                (context, args, ret) -> net.vulkanmod.gl.VkGlVertexArray.enable(GlNativeCall.intArg(args, 0), true));
         add("glDisableVertexAttribArray", voidInt, GlContractStatus.EMULATED, GlThreadPolicy.RENDER_THREAD_ONLY,
                 (context, args, ret) -> net.vulkanmod.gl.VkGlVertexArray.enable(GlNativeCall.intArg(args, 0), false));
         add("glVertexAttribDivisor", voidTwoInt, GlContractStatus.EMULATED, GlThreadPolicy.RENDER_THREAD_ONLY,
@@ -656,9 +604,6 @@ public final class GlFunctionRegistry {
         add("glDrawArraysInstanced", voidFourInt, GlContractStatus.VULKAN_TRANSLATED, GlThreadPolicy.RENDER_THREAD_ONLY,
                 (context, args, ret) -> GlProgramRuntime.drawNative(GlNativeCall.intArg(args, 0), GlNativeCall.intArg(args, 1),
                         GlNativeCall.intArg(args, 2), false, 0, 0L, GlNativeCall.intArg(args, 3), 0));
-        add("glDrawElements", voidThreeIntPointer, GlContractStatus.VULKAN_TRANSLATED, GlThreadPolicy.RENDER_THREAD_ONLY,
-                (context, args, ret) -> GlProgramRuntime.drawNative(GlNativeCall.intArg(args, 0), 0,
-                        GlNativeCall.intArg(args, 1), true, GlNativeCall.intArg(args, 2), GlNativeCall.pointerArg(args, 3), 1, 0));
         GlNativeSignature indexedDrawExtra = GlNativeSignature.of(GlNativeKind.VOID, GlNativeKind.SINT32,
                 GlNativeKind.SINT32, GlNativeKind.SINT32, GlNativeKind.POINTER, GlNativeKind.SINT32);
         add("glDrawElementsInstanced", indexedDrawExtra, GlContractStatus.VULKAN_TRANSLATED, GlThreadPolicy.RENDER_THREAD_ONLY,
@@ -717,7 +662,6 @@ public final class GlFunctionRegistry {
                 (context, args, ret) -> GlNativeCall.returnBoolean(ret, GlProgramRuntime.glIsProgram(GlNativeCall.intArg(args, 0))));
         add("glDetachShader", voidTwoInt, GlContractStatus.EMULATED, GlThreadPolicy.RENDER_THREAD_ONLY,
                 (context, args, ret) -> GlProgramRuntime.glDetachShader(GlNativeCall.intArg(args, 0), GlNativeCall.intArg(args, 1)));
-
 
         add("glUniform1f", GlNativeSignature.of(GlNativeKind.VOID, GlNativeKind.SINT32, GlNativeKind.FLOAT), GlContractStatus.EMULATED, GlThreadPolicy.RENDER_THREAD_ONLY,
                 (context, args, ret) -> GlProgramRuntime.uniformFloat(GlNativeCall.intArg(args, 0), 1, new float[]{GlNativeCall.floatArg(args, 1)}));
@@ -792,8 +736,6 @@ public final class GlFunctionRegistry {
         add("glGetUniformuiv", GlNativeSignature.of(GlNativeKind.VOID, GlNativeKind.SINT32, GlNativeKind.SINT32, GlNativeKind.POINTER), GlContractStatus.EMULATED, GlThreadPolicy.RENDER_THREAD_ONLY,
                 (context, args, ret) -> GlProgramRuntime.nglGetUniformuiv(GlNativeCall.intArg(args, 0), GlNativeCall.intArg(args, 1), GlNativeCall.pointerArg(args, 2)));
 
-        add("glShaderSource", GlNativeSignature.of(GlNativeKind.VOID, GlNativeKind.SINT32, GlNativeKind.SINT32, GlNativeKind.POINTER, GlNativeKind.POINTER), GlContractStatus.EMULATED, GlThreadPolicy.RENDER_THREAD_ONLY,
-                (context, args, ret) -> GlProgramRuntime.nglShaderSource(GlNativeCall.intArg(args, 0), GlNativeCall.intArg(args, 1), GlNativeCall.pointerArg(args, 2), GlNativeCall.pointerArg(args, 3)));
         add("glValidateProgram", GlNativeSignature.of(GlNativeKind.VOID, GlNativeKind.SINT32), GlContractStatus.EMULATED, GlThreadPolicy.RENDER_THREAD_ONLY,
                 (context, args, ret) -> GlProgramRuntime.glValidateProgram(GlNativeCall.intArg(args, 0)));
         add("glGetShaderInfoLog", GlNativeSignature.of(GlNativeKind.VOID, GlNativeKind.SINT32, GlNativeKind.SINT32, GlNativeKind.POINTER, GlNativeKind.POINTER), GlContractStatus.EMULATED, GlThreadPolicy.RENDER_THREAD_ONLY,
@@ -825,28 +767,10 @@ public final class GlFunctionRegistry {
         add("glUniformBlockBinding", GlNativeSignature.of(GlNativeKind.VOID, GlNativeKind.SINT32, GlNativeKind.SINT32, GlNativeKind.SINT32), GlContractStatus.EMULATED, GlThreadPolicy.RENDER_THREAD_ONLY,
                 (context, args, ret) -> GlProgramRuntime.glUniformBlockBinding(GlNativeCall.intArg(args, 0), GlNativeCall.intArg(args, 1), GlNativeCall.intArg(args, 2)));
 
-        add("glCreateShader", intInt, GlContractStatus.EMULATED, GlThreadPolicy.RENDER_THREAD_ONLY,
-                (context, args, ret) -> GlNativeCall.returnInt(ret, GlProgramRuntime.glCreateShader(GlNativeCall.intArg(args, 0))));
-        add("glCompileShader", voidInt, GlContractStatus.EMULATED, GlThreadPolicy.RENDER_THREAD_ONLY,
-                (context, args, ret) -> GlProgramRuntime.glCompileShader(GlNativeCall.intArg(args, 0)));
-        add("glCreateProgram", intNoArgs, GlContractStatus.EMULATED, GlThreadPolicy.RENDER_THREAD_ONLY,
-                (context, args, ret) -> GlNativeCall.returnInt(ret, GlProgramRuntime.glCreateProgram()));
-        add("glAttachShader", voidTwoInt, GlContractStatus.EMULATED, GlThreadPolicy.RENDER_THREAD_ONLY,
-                (context, args, ret) -> GlProgramRuntime.glAttachShader(GlNativeCall.intArg(args, 0), GlNativeCall.intArg(args, 1)));
-        add("glLinkProgram", voidInt, GlContractStatus.EMULATED, GlThreadPolicy.RENDER_THREAD_ONLY,
-                (context, args, ret) -> GlProgramRuntime.glLinkProgram(GlNativeCall.intArg(args, 0)));
-        add("glUseProgram", voidInt, GlContractStatus.EMULATED, GlThreadPolicy.RENDER_THREAD_ONLY,
-                (context, args, ret) -> GlProgramRuntime.glUseProgram(GlNativeCall.intArg(args, 0)));
         add("glDeleteShader", voidInt, GlContractStatus.EMULATED, GlThreadPolicy.RENDER_THREAD_ONLY,
                 (context, args, ret) -> GlProgramRuntime.glDeleteShader(GlNativeCall.intArg(args, 0)));
         add("glDeleteProgram", voidInt, GlContractStatus.EMULATED, GlThreadPolicy.RENDER_THREAD_ONLY,
                 (context, args, ret) -> GlProgramRuntime.glDeleteProgram(GlNativeCall.intArg(args, 0)));
-        add("glGetShaderiv", voidTwoIntPointer, GlContractStatus.EXACT, GlThreadPolicy.RENDER_THREAD_ONLY,
-                (context, args, ret) -> GlProgramRuntime.nglGetShaderiv(GlNativeCall.intArg(args, 0),
-                        GlNativeCall.intArg(args, 1), GlNativeCall.pointerArg(args, 2)));
-        add("glGetProgramiv", voidTwoIntPointer, GlContractStatus.EXACT, GlThreadPolicy.RENDER_THREAD_ONLY,
-                (context, args, ret) -> GlProgramRuntime.nglGetProgramiv(GlNativeCall.intArg(args, 0),
-                        GlNativeCall.intArg(args, 1), GlNativeCall.pointerArg(args, 2)));
         registerUnsupported("glMultiDrawElementsIndirect", GlNativeSignature.of(GlNativeKind.VOID, GlNativeKind.SINT32, GlNativeKind.SINT32,
                 GlNativeKind.POINTER, GlNativeKind.SINT32, GlNativeKind.SINT32));
         // Same implementations as the call-site dispatch path (GlCoreFunctions); unregistered names stay at
@@ -904,12 +828,6 @@ public final class GlFunctionRegistry {
                         GlNativeCall.intArg(args, 1), GlNativeCall.intArg(args, 2)));
         add("glVertexBindingDivisor", voidTwoInt, GlContractStatus.EMULATED, GlThreadPolicy.RENDER_THREAD_ONLY,
                 (context, args, ret) -> GlCoreFunctions.glVertexBindingDivisor(GlNativeCall.intArg(args, 0), GlNativeCall.intArg(args, 1)));
-
-        // Readback: same colour (RGBA/BGRA UNSIGNED_BYTE) and 1x1 depth contracts as the call-site overloads.
-        add("glReadPixels", GlNativeSignature.of(GlNativeKind.VOID, GlNativeKind.SINT32, GlNativeKind.SINT32, GlNativeKind.SINT32,
-                        GlNativeKind.SINT32, GlNativeKind.SINT32, GlNativeKind.SINT32, GlNativeKind.POINTER), GlContractStatus.EMULATED, GlThreadPolicy.RENDER_THREAD_ONLY,
-                (context, args, ret) -> readPixels(GlNativeCall.intArg(args, 0), GlNativeCall.intArg(args, 1), GlNativeCall.intArg(args, 2),
-                        GlNativeCall.intArg(args, 3), GlNativeCall.intArg(args, 4), GlNativeCall.intArg(args, 5), GlNativeCall.pointerArg(args, 6)));
 
         // GL 1.2/1.4/3.2 draws defined via the plain draws (GlMultiDraw).
         GlNativeKind I = GlNativeKind.SINT32, P = GlNativeKind.POINTER;
@@ -976,7 +894,79 @@ public final class GlFunctionRegistry {
         add("glPopDebugGroup", voidNoArgs, GlContractStatus.EMULATED, GlThreadPolicy.RENDER_THREAD_ONLY,
                 (context, args, ret) -> GlCoreFunctions.glPopDebugGroup());
 
-        // Fixed-function matrix stack: removed in the core profile, INVALID_OPERATION like the call-site path.
+        // The legacy context checks the calling scope before accepting deprecated commands.
+        add("glBegin", GlNativeSignature.of(GlNativeKind.VOID, GlNativeKind.SINT32),
+                GlContractStatus.EMULATED, GlThreadPolicy.RENDER_THREAD_ONLY,
+                (context, args, ret) -> GlCoreFunctions.glBegin(GlNativeCall.intArg(args, 0)));
+        add("glEnd", GlNativeSignature.of(GlNativeKind.VOID),
+                GlContractStatus.EMULATED, GlThreadPolicy.RENDER_THREAD_ONLY,
+                (context, args, ret) -> GlCoreFunctions.glEnd());
+        add("glVertex2f", GlNativeSignature.of(GlNativeKind.VOID, GlNativeKind.FLOAT, GlNativeKind.FLOAT),
+                GlContractStatus.EMULATED, GlThreadPolicy.RENDER_THREAD_ONLY,
+                (context, args, ret) -> GlCoreFunctions.glVertex2f(GlNativeCall.floatArg(args, 0), GlNativeCall.floatArg(args, 1)));
+        add("glVertex3f", GlNativeSignature.of(GlNativeKind.VOID, GlNativeKind.FLOAT, GlNativeKind.FLOAT, GlNativeKind.FLOAT),
+                GlContractStatus.EMULATED, GlThreadPolicy.RENDER_THREAD_ONLY,
+                (context, args, ret) -> GlCoreFunctions.glVertex3f(GlNativeCall.floatArg(args, 0), GlNativeCall.floatArg(args, 1), GlNativeCall.floatArg(args, 2)));
+        add("glVertex4f", GlNativeSignature.of(GlNativeKind.VOID, GlNativeKind.FLOAT, GlNativeKind.FLOAT, GlNativeKind.FLOAT, GlNativeKind.FLOAT),
+                GlContractStatus.EMULATED, GlThreadPolicy.RENDER_THREAD_ONLY,
+                (context, args, ret) -> GlCoreFunctions.glVertex4f(GlNativeCall.floatArg(args, 0), GlNativeCall.floatArg(args, 1), GlNativeCall.floatArg(args, 2), GlNativeCall.floatArg(args, 3)));
+        add("glVertex2d", GlNativeSignature.of(GlNativeKind.VOID, GlNativeKind.DOUBLE, GlNativeKind.DOUBLE),
+                GlContractStatus.EMULATED, GlThreadPolicy.RENDER_THREAD_ONLY,
+                (context, args, ret) -> GlCoreFunctions.glVertex2d(GlNativeCall.doubleArg(args, 0), GlNativeCall.doubleArg(args, 1)));
+        add("glVertex3d", GlNativeSignature.of(GlNativeKind.VOID, GlNativeKind.DOUBLE, GlNativeKind.DOUBLE, GlNativeKind.DOUBLE),
+                GlContractStatus.EMULATED, GlThreadPolicy.RENDER_THREAD_ONLY,
+                (context, args, ret) -> GlCoreFunctions.glVertex3d(GlNativeCall.doubleArg(args, 0), GlNativeCall.doubleArg(args, 1), GlNativeCall.doubleArg(args, 2)));
+        add("glVertex2i", GlNativeSignature.of(GlNativeKind.VOID, GlNativeKind.SINT32, GlNativeKind.SINT32),
+                GlContractStatus.EMULATED, GlThreadPolicy.RENDER_THREAD_ONLY,
+                (context, args, ret) -> GlCoreFunctions.glVertex2i(GlNativeCall.intArg(args, 0), GlNativeCall.intArg(args, 1)));
+        add("glColor3f", GlNativeSignature.of(GlNativeKind.VOID, GlNativeKind.FLOAT, GlNativeKind.FLOAT, GlNativeKind.FLOAT),
+                GlContractStatus.EMULATED, GlThreadPolicy.RENDER_THREAD_ONLY,
+                (context, args, ret) -> GlCoreFunctions.glColor3f(GlNativeCall.floatArg(args, 0), GlNativeCall.floatArg(args, 1), GlNativeCall.floatArg(args, 2)));
+        add("glColor4f", GlNativeSignature.of(GlNativeKind.VOID, GlNativeKind.FLOAT, GlNativeKind.FLOAT, GlNativeKind.FLOAT, GlNativeKind.FLOAT),
+                GlContractStatus.EMULATED, GlThreadPolicy.RENDER_THREAD_ONLY,
+                (context, args, ret) -> GlCoreFunctions.glColor4f(GlNativeCall.floatArg(args, 0), GlNativeCall.floatArg(args, 1), GlNativeCall.floatArg(args, 2), GlNativeCall.floatArg(args, 3)));
+        add("glNormal3f", GlNativeSignature.of(GlNativeKind.VOID, GlNativeKind.FLOAT, GlNativeKind.FLOAT, GlNativeKind.FLOAT),
+                GlContractStatus.EMULATED, GlThreadPolicy.RENDER_THREAD_ONLY,
+                (context, args, ret) -> GlCoreFunctions.glNormal3f(GlNativeCall.floatArg(args, 0), GlNativeCall.floatArg(args, 1), GlNativeCall.floatArg(args, 2)));
+        add("glTexCoord2f", GlNativeSignature.of(GlNativeKind.VOID, GlNativeKind.FLOAT, GlNativeKind.FLOAT),
+                GlContractStatus.EMULATED, GlThreadPolicy.RENDER_THREAD_ONLY,
+                (context, args, ret) -> GlCoreFunctions.glTexCoord2f(GlNativeCall.floatArg(args, 0), GlNativeCall.floatArg(args, 1)));
+        add("glTexCoord2d", GlNativeSignature.of(GlNativeKind.VOID, GlNativeKind.DOUBLE, GlNativeKind.DOUBLE),
+                GlContractStatus.EMULATED, GlThreadPolicy.RENDER_THREAD_ONLY,
+                (context, args, ret) -> GlCoreFunctions.glTexCoord2d(GlNativeCall.doubleArg(args, 0), GlNativeCall.doubleArg(args, 1)));
+        add("glShadeModel", GlNativeSignature.of(GlNativeKind.VOID, GlNativeKind.SINT32),
+                GlContractStatus.EMULATED, GlThreadPolicy.RENDER_THREAD_ONLY,
+                (context, args, ret) -> GlCoreFunctions.glShadeModel(GlNativeCall.intArg(args, 0)));
+        add("glAlphaFunc", GlNativeSignature.of(GlNativeKind.VOID, GlNativeKind.SINT32, GlNativeKind.FLOAT),
+                GlContractStatus.EMULATED, GlThreadPolicy.RENDER_THREAD_ONLY,
+                (context, args, ret) -> GlCoreFunctions.glAlphaFunc(GlNativeCall.intArg(args, 0), GlNativeCall.floatArg(args, 1)));
+        add("glTexEnvi", GlNativeSignature.of(GlNativeKind.VOID, GlNativeKind.SINT32, GlNativeKind.SINT32, GlNativeKind.SINT32),
+                GlContractStatus.EMULATED, GlThreadPolicy.RENDER_THREAD_ONLY,
+                (context, args, ret) -> GlCoreFunctions.glTexEnvi(GlNativeCall.intArg(args, 0), GlNativeCall.intArg(args, 1), GlNativeCall.intArg(args, 2)));
+        add("glFogf", GlNativeSignature.of(GlNativeKind.VOID, GlNativeKind.SINT32, GlNativeKind.FLOAT),
+                GlContractStatus.EMULATED, GlThreadPolicy.RENDER_THREAD_ONLY,
+                (context, args, ret) -> GlCoreFunctions.glFogf(GlNativeCall.intArg(args, 0), GlNativeCall.floatArg(args, 1)));
+        add("glFogi", GlNativeSignature.of(GlNativeKind.VOID, GlNativeKind.SINT32, GlNativeKind.SINT32),
+                GlContractStatus.EMULATED, GlThreadPolicy.RENDER_THREAD_ONLY,
+                (context, args, ret) -> GlCoreFunctions.glFogi(GlNativeCall.intArg(args, 0), GlNativeCall.intArg(args, 1)));
+        add("glGenLists", GlNativeSignature.of(GlNativeKind.SINT32, GlNativeKind.SINT32),
+                GlContractStatus.EMULATED, GlThreadPolicy.RENDER_THREAD_ONLY,
+                (context, args, ret) -> GlNativeCall.returnInt(ret, GlCoreFunctions.glGenLists(GlNativeCall.intArg(args, 0))));
+        add("glNewList", GlNativeSignature.of(GlNativeKind.VOID, GlNativeKind.SINT32, GlNativeKind.SINT32),
+                GlContractStatus.EMULATED, GlThreadPolicy.RENDER_THREAD_ONLY,
+                (context, args, ret) -> GlCoreFunctions.glNewList(GlNativeCall.intArg(args, 0), GlNativeCall.intArg(args, 1)));
+        add("glEndList", GlNativeSignature.of(GlNativeKind.VOID),
+                GlContractStatus.EMULATED, GlThreadPolicy.RENDER_THREAD_ONLY,
+                (context, args, ret) -> GlCoreFunctions.glEndList());
+        add("glCallList", GlNativeSignature.of(GlNativeKind.VOID, GlNativeKind.SINT32),
+                GlContractStatus.EMULATED, GlThreadPolicy.RENDER_THREAD_ONLY,
+                (context, args, ret) -> GlCoreFunctions.glCallList(GlNativeCall.intArg(args, 0)));
+        add("glIsList", GlNativeSignature.of(GlNativeKind.UINT8, GlNativeKind.SINT32),
+                GlContractStatus.EMULATED, GlThreadPolicy.RENDER_THREAD_ONLY,
+                (context, args, ret) -> GlNativeCall.returnBoolean(ret, GlCoreFunctions.glIsList(GlNativeCall.intArg(args, 0))));
+        add("glDeleteLists", GlNativeSignature.of(GlNativeKind.VOID, GlNativeKind.SINT32, GlNativeKind.SINT32),
+                GlContractStatus.EMULATED, GlThreadPolicy.RENDER_THREAD_ONLY,
+                (context, args, ret) -> GlCoreFunctions.glDeleteLists(GlNativeCall.intArg(args, 0), GlNativeCall.intArg(args, 1)));
         add("glMatrixMode", voidInt, GlContractStatus.EMULATED, GlThreadPolicy.RENDER_THREAD_ONLY,
                 (context, args, ret) -> GlCoreFunctions.glMatrixMode(GlNativeCall.intArg(args, 0)));
         add("glPushMatrix", voidNoArgs, GlContractStatus.EMULATED, GlThreadPolicy.RENDER_THREAD_ONLY,
@@ -986,9 +976,9 @@ public final class GlFunctionRegistry {
         add("glLoadIdentity", voidNoArgs, GlContractStatus.EMULATED, GlThreadPolicy.RENDER_THREAD_ONLY,
                 (context, args, ret) -> GlCoreFunctions.glLoadIdentity());
         add("glLoadMatrixf", voidPointer, GlContractStatus.EMULATED, GlThreadPolicy.RENDER_THREAD_ONLY,
-                (context, args, ret) -> GlCoreFunctions.glLoadMatrixf(null));
+                (context, args, ret) -> GlCoreFunctions.glLoadMatrixf(org.lwjgl.system.MemoryUtil.memFloatBufferSafe(GlNativeCall.pointerArg(args, 0), 16)));
         add("glMultMatrixf", voidPointer, GlContractStatus.EMULATED, GlThreadPolicy.RENDER_THREAD_ONLY,
-                (context, args, ret) -> GlCoreFunctions.glMultMatrixf(null));
+                (context, args, ret) -> GlCoreFunctions.glMultMatrixf(org.lwjgl.system.MemoryUtil.memFloatBufferSafe(GlNativeCall.pointerArg(args, 0), 16)));
         add("glOrtho", voidSixDouble, GlContractStatus.EMULATED, GlThreadPolicy.RENDER_THREAD_ONLY,
                 (context, args, ret) -> GlCoreFunctions.glOrtho(GlNativeCall.doubleArg(args, 0), GlNativeCall.doubleArg(args, 1),
                         GlNativeCall.doubleArg(args, 2), GlNativeCall.doubleArg(args, 3), GlNativeCall.doubleArg(args, 4), GlNativeCall.doubleArg(args, 5)));
@@ -1018,16 +1008,16 @@ public final class GlFunctionRegistry {
         }
     }
 
-    private static void readPixels(int x, int y, int width, int height, int format, int type, long pixels) {
-        GlReadPixels.read(x, y, width, height, format, type, pixels);
-    }
-
     private void registerUnsupported(String name, GlNativeSignature signature) {
         register(new GlFunctionContract(name, signature, GlContractStatus.UNSUPPORTED, GlThreadPolicy.RENDER_THREAD_ONLY, false, null));
     }
 
-    private void add(String name, GlNativeSignature signature, GlContractStatus status, GlThreadPolicy threadPolicy,
+    void add(String name, GlNativeSignature signature, GlContractStatus status, GlThreadPolicy threadPolicy,
                      GlFunctionHandler handler) {
+        if (name.contains("TransformFeedback") && !net.vulkanmod.vulkan.device.DeviceManager.transformFeedbackEnabled) {
+            registerUnsupported(name, signature);
+            return;
+        }
         register(new GlFunctionContract(name, signature, status, threadPolicy, true, handler));
     }
 }

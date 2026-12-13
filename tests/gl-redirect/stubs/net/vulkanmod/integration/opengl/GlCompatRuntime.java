@@ -1,5 +1,6 @@
 package net.vulkanmod.integration.opengl;
 public final class GlCompatRuntime {
+    public static org.lwjgl.opengl.GLCapabilities capabilities() { return null; }
     public static boolean present;
     public static int lookups;
     private static final Provider PROVIDER = new Provider();

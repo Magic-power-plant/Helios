@@ -210,7 +210,7 @@ public final class GlTexelBuffers {
 
     private static Copy current(VkGlBuffer buffer, int size) {
         int frames = Renderer.getFramesNum(), frame = Renderer.getCurrentFrame();
-        long serial = Renderer.getInstance().getFrameSerial();
+        long serial = Renderer.getInstance().getSubmissionSerial();
         Copy[] copies = COPIES.get(buffer);
         if (copies == null || copies.length != frames) {
             if (copies != null) for (Copy copy : copies) retire(copy);

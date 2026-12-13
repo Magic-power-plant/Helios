@@ -58,7 +58,11 @@ public final class GlShaderProgramStore implements AutoCloseable {
     public record ActiveUniform(int index,String name,int size,int type,int blockIndex,int offset,int arrayStride,int matrixStride,boolean rowMajor,int stages) { }
     public record UniformShape(int components,int columns,int rows,int count,boolean array,GlUniformData.Kind kind,boolean sampler) { }
     public record UniformBlockMember(String name,String type,int count,boolean array,int offset,int stride) { }
+    public record FeedbackOutput(String name, int type, int size, int buffer, int offset, int bytes) {}
+
     public static final class Executable {
+        private final List<FeedbackOutput> feedback;
+        public List<FeedbackOutput> feedback() { return feedback; }
         private final int program;
         private final long generation;
         private final byte[] vertex,fragment;
@@ -73,6 +77,7 @@ public final class GlShaderProgramStore implements AutoCloseable {
         private final GlProgramReflection.Result reflection;
         private final Map<String,int[]> samplerUnits=new HashMap<>();
         Executable(int program,long generation,GlProgramCompiler.Linked linked) {
+            feedback = List.copyOf(linked.feedback());
             this.program=program; this.generation=generation; vertex=linked.vertex(); fragment=linked.fragment();
             uniforms=linked.uniforms(); inputs=List.copyOf(linked.inputs()); samplers=List.copyOf(linked.samplers());
             fragmentOutputs=List.copyOf(linked.fragmentOutputs());
@@ -140,6 +145,9 @@ public final class GlShaderProgramStore implements AutoCloseable {
         final Map<String,Integer> attributeBindings=new LinkedHashMap<>();
         final Map<String,Integer> fragmentBindings=new LinkedHashMap<>();
         final Map<String,Integer> fragmentIndices=new LinkedHashMap<>();
+        List<String> feedbackNames = List.of();
+        int feedbackMode = 0x8C8C;
+        int linkedFeedbackMode = 0x8C8C;
         Program(int id) { this.id=id; }
     }
     private record Location(Executable executable,GlProgramCompiler.Uniform uniform,int element) { }
@@ -299,6 +307,23 @@ public final class GlShaderProgramStore implements AutoCloseable {
         live();if(shaders.containsKey(id))throw new ApiException(INVALID_OPERATION,"object is not a program: "+id);
         return program(id);
     }
+    public void feedbackVaryings(int id, List<String> names, int mode) {
+        validateProgramObject(id);
+        if (mode != 0x8C8C && mode != 0x8C8D) throw new ApiException(INVALID_ENUM, "feedback layout");
+        if (mode == 0x8C8D && names.size() > 4) throw new ApiException(INVALID_VALUE, "too many feedback buffers");
+        Program p = program(id);
+        p.feedbackNames = List.copyOf(names);
+        p.feedbackMode = mode;
+    }
+
+    public FeedbackOutput feedbackOutput(int id, int index) {
+        validateProgramObject(id);
+        Program p = program(id);
+        if (!p.linked || index < 0 || index >= p.executable.feedback.size())
+            throw new ApiException(INVALID_VALUE, "feedback varying index");
+        return p.executable.feedback.get(index);
+    }
+
     public void linkProgram(int id) {
         var p=program(id);p.linked=false;p.validated=false;p.linkAttempted=true;p.lastReflection=null;p.lastInputs=List.of();p.lastBlockBindings=new int[0];p.log="";count("programLinkAttempts");
         Shader vs=null,fs=null;
@@ -308,8 +333,12 @@ public final class GlShaderProgramStore implements AutoCloseable {
                 if(s.type==0x8B31) { if(vs!=null)throw new GlProgramCompiler.Failure("multiple vertex shaders unsupported");vs=s; }
                 else { if(fs!=null)throw new GlProgramCompiler.Failure("multiple fragment shaders unsupported");fs=s; }
             }
-            if(vs==null||fs==null)throw new GlProgramCompiler.Failure("vertex and fragment stages required");
-            var linked=compiler().link(vs.compiledSource,fs.compiledSource,p.attributeBindings,p.fragmentBindings,p.fragmentIndices);
+            if (vs == null) throw new GlProgramCompiler.Failure("vertex stage required");
+            // Depth/stencil-only passes (including Arc3D clip masks) have no color output.
+            String fragment = fs == null ? "#version 330 core\nvoid main() {}" : fs.compiledSource;
+            var linked = compiler().link(vs.compiledSource, fragment, p.attributeBindings, p.fragmentBindings,
+                    p.fragmentIndices, p.feedbackNames, p.feedbackMode);
+            p.linkedFeedbackMode = p.feedbackMode;
             p.lastReflection=linked.reflection();
             p.lastInputs=List.copyOf(linked.inputs());
             p.lastBlockBindings=linked.blockBindings().stream().mapToInt(Integer::intValue).toArray();
@@ -329,8 +358,9 @@ public final class GlShaderProgramStore implements AutoCloseable {
             case 0x8B8A->p.lastInputs.stream().mapToInt(a->utf8Length(a.name()+(a.array()?"[0]":""))+1).max().orElse(0);
             case 0x8A36->p.lastReflection==null?0:p.lastReflection.blocks().size();
             case 0x8A35->p.lastReflection==null?0:p.lastReflection.blocks().stream().mapToInt(b->utf8Length(b.name())+1).max().orElse(0);
-            case 0x8C7F->0x8C8C; // True default transform-feedback buffer mode; no varyings configured.
-            case 0x8C83,0x8C76->0;
+            case 0x8C7F -> p.linkedFeedbackMode;
+            case 0x8C83 -> p.linked ? p.executable.feedback.size() : 0;
+            case 0x8C76 -> p.linked ? p.executable.feedback.stream().mapToInt(v -> utf8Length(v.name()) + 1).max().orElse(0) : 0;
             case 0x8916,0x8917,0x8918->throw new ApiException(INVALID_OPERATION,"program contains no geometry executable");
             default->throw new ApiException(INVALID_ENUM,"unknown GL3.3 program query");};
     }

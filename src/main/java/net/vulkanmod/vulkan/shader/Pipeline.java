@@ -311,6 +311,7 @@ public abstract class Pipeline {
     }
 
     public static class Builder {
+        public boolean rasterizerDiscard;
         final VertexFormat vertexFormat;
         final VertexInputLayout vertexInputLayout;
         final String shaderPath;

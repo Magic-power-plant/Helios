@@ -1,6 +1,6 @@
 package net.vulkanmod.integration.embeddium;
 
-import net.minecraftforge.fml.loading.FMLLoader;
+import net.vulkanmod.integration.CompatModDetection;
 
 /**
  * Embeddium is optional. When it is installed, its video settings screen is the one players get with either backend,
@@ -10,18 +10,12 @@ import net.minecraftforge.fml.loading.FMLLoader;
 public final class EmbeddiumCompat {
     public static final String MOD_ID = "embeddium";
 
-    private static Boolean loaded;
-
     private EmbeddiumCompat() {
     }
 
     /** Usable from mixin plugins: reads Forge's loading mod list, not the later ModList. */
     public static boolean isLoaded() {
-        if (loaded == null) {
-            var mods = FMLLoader.getLoadingModList();
-            loaded = mods != null && mods.getModFileById(MOD_ID) != null;
-        }
-        return loaded;
+        return CompatModDetection.isModLoaded(MOD_ID);
     }
 
     // Shared settings (see SharedRenderSettings): callers check isLoaded() first.

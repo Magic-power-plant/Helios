@@ -81,6 +81,7 @@ public class TaskDispatcher {
             if (task == null)
                 synchronized (this) {
                     try {
+                        if (this.stopThreads || !highPriorityTasks.isEmpty() || !lowPriorityTasks.isEmpty()) continue;
                         this.idleThreads++;
                         this.wait();
                     } catch (InterruptedException e) {
@@ -139,7 +140,16 @@ public class TaskDispatcher {
                 throw new RuntimeException(e);
             }
         }
+    }
 
+    /** A thread-count change keeps the world's queue. A world change drops the whole generation. */
+    public void endGeneration() {
+        stopThreads();
+        clearBatchQueue();
+        CompileResult stale;
+        while ((stale = compileResults.poll()) != null) {
+            stale.renderedLayers.values().forEach(UploadBuffer::release);
+        }
     }
 
     public boolean updateSections() {

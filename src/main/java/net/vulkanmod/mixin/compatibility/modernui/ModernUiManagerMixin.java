@@ -63,7 +63,7 @@ abstract class ModernUiManagerMixin {
         try (var ignored = ModernUiBridge.useOpenGl()) {
             original.call();
         } finally {
-            ModernUiBridge.close();
+            net.vulkanmod.integration.runtime.RenderIntegrations.closeUi();
         }
     }
 }

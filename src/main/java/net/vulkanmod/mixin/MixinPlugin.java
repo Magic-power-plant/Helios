@@ -1,13 +1,8 @@
 package net.vulkanmod.mixin;
 
-import net.vulkanmod.backend.BackendSelection;
-
-import net.vulkanmod.integration.CompatEnvironment;
-import net.vulkanmod.integration.CompatModDetection;
 import net.vulkanmod.integration.OpenGlOnlyMixinGate;
-import net.vulkanmod.integration.embeddium.EmbeddiumCompat;
-import net.vulkanmod.integration.flywheel.FlywheelCompatAdapter;
-import net.vulkanmod.integration.modernui.ModernUiCompatibility;
+import net.vulkanmod.integration.launch.RenderPlan;
+import net.vulkanmod.integration.opengl.GlRedirectLaunchState;
 import net.minecraftforge.api.distmarker.Dist;
 import net.minecraftforge.fml.loading.FMLLoader;
 import net.minecraftforge.fml.loading.LoadingModList;
@@ -22,60 +17,28 @@ import java.util.List;
 import java.util.Set;
 
 public class MixinPlugin implements IMixinConfigPlugin {
-    private static final String INDIGO_MOD_ID = "fabric_renderer_indigo";
-    private static final String CONNECTOR_MOD_ID = "connector";
-    private static final String FABRIC_REGISTRY_SYNC_MOD_ID = "fabric_registry_sync_v0";
-    private static final String FRAPI_ITEM_RENDERER_MIXIN = "net.vulkanmod.mixin.render.frapi.ItemRendererM";
     private static final String RESOURCE_KEY_LOCATION_ALIAS_MIXIN = "net.vulkanmod.mixin.compatibility.sinytra.ResourceKeyLocationAliasMixin";
     private static final String RESOURCE_KEY_CLASS = "net/minecraft/resources/ResourceKey";
     private static final String RESOURCE_LOCATION_DESCRIPTOR = "()Lnet/minecraft/resources/ResourceLocation;";
 
-    private boolean indigoLoaded;
     private boolean needsResourceKeyLocationAlias;
     private boolean openGlBackend;
+    private Set<String> allowed;
 
     @Override
     public void onLoad(String mixinPackage) {
-        // This plugin belongs to the renderer config (vulkanmod.mixins.json). With the OpenGL backend selected
-        // none of its mixins are applied this session; backend-neutral mixins live in vulkanmod.common.mixins.json.
-        // Publish the complete cold-switch decision, not a partially resolved backend/bridge pair.
-        // Early target visits remain unmodified and are reported by the coremod; there is no retry.
-        net.vulkanmod.integration.opengl.GlRedirectLaunchState.beginResolution();
-        this.openGlBackend = BackendSelection.isOpenGl();
-        boolean client = FMLLoader.getDist() == Dist.CLIENT;
-        if (!this.openGlBackend && client) {
-            OpenGlOnlyMixinGate.register();
-            if (fabricRendererBridge()) {
-                OpenGlOnlyMixinGate.registerFabricRendererBridge();
-            }
-            if (!ModernUiCompatibility.isOptedOut() && isModLoaded("modernui")) {
-                ModernUiCompatibility.enable();
-            }
-        }
-        boolean vulkanClient = !this.openGlBackend && client;
-        boolean nativeBridge = vulkanClient && ModernUiCompatibility.isEnabled();
-        net.vulkanmod.integration.opengl.GlRedirectLaunchState.publish(client, vulkanClient, nativeBridge);
+        var mods = FMLLoader.getLoadingModList();
+        var launch = GlRedirectLaunchState.freeze(FMLLoader.getDist() == Dist.CLIENT, mods == null ? LoadingModList.get() : mods);
+        this.openGlBackend = !launch.vulkanBackend();
         org.apache.logging.log4j.LogManager.getLogger("VulkanModGLRedirect").info(
-                "VULKANMOD_GL_REDIRECT state=resolved client={} vulkanBackend={} nativeBridge={}",
-                client, vulkanClient, nativeBridge);
-        if (this.openGlBackend) {
-            return;
-        }
-        this.indigoLoaded = isModLoaded(INDIGO_MOD_ID)
-                || (Boolean.getBoolean("vulkanmod.devMode") && Boolean.getBoolean("vulkanmod.devIndigoPresent"));
-        CompatEnvironment environment = CompatModDetection.snapshot();
-        FlywheelCompatAdapter.observeEnvironment(environment);
-        this.needsResourceKeyLocationAlias = isModLoaded(CONNECTOR_MOD_ID)
-                && isModLoaded(FABRIC_REGISTRY_SYNC_MOD_ID)
+                "VULKANMOD_GL_REDIRECT stage=mixin decision={}", launch);
+        if (openGlBackend) return;
+        var plan = launch.plan();
+        OpenGlOnlyMixinGate.register(plan.cancellations);
+        allowed = plan.mixins.stream().map(name -> mixinPackage + "." + name)
+                .collect(java.util.stream.Collectors.toUnmodifiableSet());
+        needsResourceKeyLocationAlias = plan.enabled(RenderPlan.Rule.ALIAS)
                 && classNeedsMethodAlias(RESOURCE_KEY_CLASS, "m_135782_", RESOURCE_LOCATION_DESCRIPTOR);
-    }
-
-    /**
-     * Fabric renderer API models (any mod: Constancy, Connector/FFAPI ports) are served by our
-     * chunk/block/item renderers in place of Indigo's vanilla hooks. Must match FabricRendererCompat.
-     */
-    private static boolean fabricRendererBridge() {
-        return isModLoaded("fabric_renderer_api_v1") && isModLoaded(INDIGO_MOD_ID);
     }
 
     @Override
@@ -88,49 +51,17 @@ public class MixinPlugin implements IMixinConfigPlugin {
         if (this.openGlBackend) {
             return false;
         }
-        if (mixinClassName.startsWith("net.vulkanmod.mixin.compatibility.fabricrenderer.")) {
-            return fabricRendererBridge();
-        }
-        if ("net.vulkanmod.mixin.compatibility.oculus.OculusMixin".equals(mixinClassName)) {
-            return isModLoaded("oculus");
-        }
-        if ("net.vulkanmod.mixin.compatibility.oculus.OculusFlywheelMixin".equals(mixinClassName)) {
-            return isModLoaded("irisflw");
-        }
-        if ("net.vulkanmod.mixin.compatibility.ImmediatelyFastForgeMixin".equals(mixinClassName)) {
-            return isModLoaded("immediatelyfast");
-        }
-        if (mixinClassName.startsWith("net.vulkanmod.mixin.compatibility.acceleratedrendering.")) {
-            return isModLoaded("acceleratedrendering");
-        }
-        if (mixinClassName.startsWith("net.vulkanmod.mixin.compatibility.asyncparticles.")) {
-            return isModLoaded("asyncparticles");
-        }
-        if ("net.vulkanmod.mixin.compatibility.ChlorideEventsMixin".equals(mixinClassName)) {
-            return isModLoaded("chloride");
-        }
-        if ("net.vulkanmod.mixin.compatibility.EmbeddiumVideoOptionsMixin".equals(mixinClassName)
-                || "net.vulkanmod.mixin.compatibility.EmbeddiumAddonOptionsMixin".equals(mixinClassName)) {
-            return isModLoaded(EmbeddiumCompat.MOD_ID);
-        }
-        if (mixinClassName.startsWith("net.vulkanmod.mixin.compatibility.sdmcore.")) {
-            return isModLoaded("sdmcore");
-        }
-        if (mixinClassName.startsWith("net.vulkanmod.mixin.compatibility.modernui.")) {
-            return ModernUiCompatibility.isEnabled();
+        if (RESOURCE_KEY_LOCATION_ALIAS_MIXIN.equals(mixinClassName)) return needsResourceKeyLocationAlias;
+        if ((mixinClassName.startsWith("net.vulkanmod.mixin.compatibility.")
+                && !mixinClassName.startsWith("net.vulkanmod.mixin.compatibility.gl.")
+                && !mixinClassName.equals("net.vulkanmod.mixin.compatibility.PostPassM"))
+                || mixinClassName.equals("net.vulkanmod.mixin.render.frapi.ItemRendererM")) {
+            return allowed.contains(mixinClassName);
         }
         if ("net.vulkanmod.mixin.screen.ForgeGuiAuditM".equals(mixinClassName)) {
             return Boolean.getBoolean("vulkanmod.devMode")
                     && "gui_final".equals(System.getProperty("vulkanmod.devCameraSequenceKind"));
         }
-        if (this.indigoLoaded && !fabricRendererBridge() && FRAPI_ITEM_RENDERER_MIXIN.equals(mixinClassName)) {
-            return false;
-        }
-
-        if (RESOURCE_KEY_LOCATION_ALIAS_MIXIN.equals(mixinClassName)) {
-            return this.needsResourceKeyLocationAlias;
-        }
-
         return true;
     }
 
@@ -151,27 +82,6 @@ public class MixinPlugin implements IMixinConfigPlugin {
     @Override
     public void postApply(String targetClassName, ClassNode targetClass, String mixinClassName, IMixinInfo mixinInfo) {
 
-    }
-
-    private static boolean isModLoaded(String modId) {
-        try {
-            LoadingModList loadingModList = FMLLoader.getLoadingModList();
-            if (loadingModList == null) {
-                loadingModList = LoadingModList.get();
-            }
-
-            if (loadingModList == null) {
-                return false;
-            }
-
-            if (loadingModList.getModFileById(modId) != null) {
-                return true;
-            }
-
-            return loadingModList.getMods().stream().anyMatch(modInfo -> modId.equals(modInfo.getModId()));
-        } catch (Throwable ignored) {
-            return false;
-        }
     }
 
     private static boolean classNeedsMethodAlias(String internalClassName, String methodName, String descriptor) {

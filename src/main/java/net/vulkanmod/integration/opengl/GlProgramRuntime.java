@@ -27,7 +27,7 @@ public final class GlProgramRuntime {
     private static long draws;
     private static final int MAX_SOURCE_BYTES = 16 * 1024 * 1024;
     private GlProgramRuntime() { }
-    private static GlShaderProgramStore store() {
+    static GlShaderProgramStore store() {
         if (store == null) store = new GlShaderProgramStore();
         return store;
     }
@@ -123,7 +123,9 @@ public final class GlProgramRuntime {
         try { store().detachShader(program,shader);VRenderSystem.getCompatState().markDrawStateChanged(); }
         catch (GlShaderProgramStore.ApiException failure) { VRenderSystem.getCompatState().errors().record(failure.errorCode()); }
     }
-    public static void glLinkProgram(int program) { programMutation(() -> store().linkProgramChecked(program)); }
+    public static void glLinkProgram(int program) {
+        if (GlTransformFeedback.active() && store().currentProgram() == program) { programErrors().accept(0x502); return; }
+        programMutation(() -> store().linkProgramChecked(program)); }
     public static int glGetProgrami(int program, int pname) {
         Integer value=checkedParameterValue(true,program,pname);return value==null?0:value;
     }
@@ -133,6 +135,7 @@ public final class GlProgramRuntime {
         programMutation(() -> store().deleteProgramChecked(program));
     }
     public static void glUseProgram(int program) {
+        if (GlTransformFeedback.active()) { programErrors().accept(0x502); return; }
         programMutation(() -> {
             store().useProgramChecked(program);
             VRenderSystem.getCompatState().useProgram(program);
@@ -200,10 +203,11 @@ public final class GlProgramRuntime {
             if(pipelines==null)pipelines=new GlProgramPipelines();
             VRenderSystem.restorePrimitiveTopology(packet.topology);
             if(pipelines.prepareNative(store(),executable,packet.layout)==null)return;
-            Renderer.getDrawer().drawExplicit(packet.vertices,packet.instances,packet.indices,
+            if (GlQueryObjects.skipRendering()) return;
+            GlTransformFeedback.draw(executable, packet, () -> Renderer.getDrawer().drawExplicit(packet.vertices,packet.instances,packet.indices,
                     packet.vertexCount,packet.firstVertex,packet.indexCount,packet.indexType,packet.instanceCount,
                     packet.layout.bindings().stream().anyMatch(b->b.binding()==0),
-                    packet.layout.bindings().stream().anyMatch(b->b.binding()==1));
+                    packet.layout.bindings().stream().anyMatch(b->b.binding()==1)));
             draws++;
         } catch(OutOfMemoryError failure) {
             VRenderSystem.getCompatState().errors().record(0x505);
@@ -449,9 +453,7 @@ public final class GlProgramRuntime {
                 Renderer.getInstance().restoreGraphicsPipeline(null);
                 return true;
             }
-            ByteBuffer indices = state.sequentialIndex() || state.indexOnly() ? null : renderedBuffer.indexBuffer();
-            Renderer.getDrawer().draw(renderedBuffer.vertexBuffer(), indices,
-                    state.mode(), state.format(), state.vertexCount(), state.indexCount(), state.indexType());
+            net.vulkanmod.vulkan.DrawRecorder.drawImmediate(renderedBuffer, state);
             draws++;
             return true;
         } catch (RuntimeException | Error failure) {
@@ -468,6 +470,8 @@ public final class GlProgramRuntime {
     }
     public static void shutdown() {
         clearOwner();
+        GlLegacy.shutdown();
+        GlTransformFeedback.reset();
         if (pipelines != null) { pipelines.close(); pipelines = null; }
         if (store != null) { store.close(); store = null; }
     }

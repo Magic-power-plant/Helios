@@ -20,7 +20,7 @@ if ($matches.Count -ne 1) { throw "Expected exactly one cached lwjgl-opengl 3.3.
 # Read as data only (capability honesty guard); never put on the classpath, the GL stubs stand in for it.
 $lwjglOpengl = $matches[0].FullName
 $production = Join-Path $repo 'GLRedirectService/src/main/java/net/vulkanmod/integration/opengl/GlCallsiteDispatch.java'
-$launchState = Join-Path $repo 'GLRedirectService/src/main/java/net/vulkanmod/integration/opengl/GlRedirectLaunchState.java'
+$capabilitySource = Join-Path $repo 'GLRedirectService/src/main/java/net/vulkanmod/integration/opengl/GlCapabilitySource.java'
 $capabilities = Join-Path $repo 'GLRedirectService/src/main/java/net/vulkanmod/integration/opengl/GlCompatCapabilities.java'
 $mapping = Join-Path $repo 'GLRedirectService/src/service/resources/glredirect/vulkanmod_gl_redirect_mappings.json'
 $exclusions = Join-Path $repo 'GLRedirectService/src/service/resources/glredirect/vulkanmod_gl_redirect_exclusions.json'
@@ -28,7 +28,7 @@ $exclusions = Join-Path $repo 'GLRedirectService/src/service/resources/glredirec
 $serviceCore = @('MiniJson', 'GlRedirectRules', 'GlCallRewriter', 'GlCandidateScanner', 'GlSourceCoverage') | ForEach-Object {
     Join-Path $repo "GLRedirectService/src/service/java/net/vulkanmod/glredirect/$_.java"
 }
-foreach ($required in (@($production, $launchState, $capabilities, $mapping, $exclusions) + $serviceCore)) {
+foreach ($required in (@($production, $capabilitySource, $capabilities, $mapping, $exclusions) + $serviceCore)) {
     if (!(Test-Path -LiteralPath $required -PathType Leaf)) { throw "Missing production input: $required" }
 }
 $output = Join-Path $repo 'build/gl-redirect-tests'
@@ -38,7 +38,7 @@ $fixtures = @(Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot 'stubs') -Recu
 $tests = @('DispatchRegressionTest.java', 'ServiceRegressionTest.java') | ForEach-Object { Join-Path $PSScriptRoot $_ }
 $compileClasspath = $dependencies -join [IO.Path]::PathSeparator
 Write-Host 'Compiling isolated tests and REAL GlCallsiteDispatch with cached ASM 9.8...'
-& $Javac '--release' '17' '-encoding' 'UTF-8' '-cp' $compileClasspath '-d' $classes @fixtures $production $launchState $capabilities @serviceCore @tests
+& $Javac '--release' '17' '-encoding' 'UTF-8' '-cp' $compileClasspath '-d' $classes @fixtures $production $capabilitySource $capabilities @serviceCore @tests
 if ($LASTEXITCODE -ne 0) { throw "GL redirect regression compilation failed ($LASTEXITCODE)" }
 $runtimeClasspath = (@($classes) + $dependencies) -join [IO.Path]::PathSeparator
 Write-Host 'Executing real dispatch snapshot-delta regressions without Forge, native GL or a game...'
@@ -101,6 +101,8 @@ $bufferSources += @('src/main/java/net/vulkanmod/gl/VkGlBuffer.java',
     'src/main/java/net/vulkanmod/vulkan/shader/VertexInputLayout.java',
     'tests/gl-redirect/VertexSemanticRegressionTest.java',
     'src/main/java/net/vulkanmod/integration/opengl/GlCompatErrors.java','src/main/java/net/vulkanmod/integration/opengl/GlDrawStateVersion.java',
+    'GLRedirectService/src/main/java/net/vulkanmod/integration/opengl/GlCapabilitySource.java',
+    'GLRedirectService/src/main/java/net/vulkanmod/integration/opengl/GlCompatCapabilities.java',
     'src/main/java/net/vulkanmod/integration/opengl/GlCompatStrings.java',
     'src/main/java/net/vulkanmod/integration/opengl/GlBufferUniformBlock.java',
     'src/main/java/net/vulkanmod/integration/opengl/shader/GlUniformBlocks.java',

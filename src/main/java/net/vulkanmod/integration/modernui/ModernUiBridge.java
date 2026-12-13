@@ -19,6 +19,15 @@ import net.vulkanmod.gpu.GpuDevice;
 import net.vulkanmod.gpu.GpuTexture;
 import net.vulkanmod.gpu.RenderPipeline;
 import net.vulkanmod.gpu.TextureFormat;
+import net.vulkanmod.gpu.vulkan.VulkanTextures;
+import net.vulkanmod.gl.VkGlTexture;
+import net.vulkanmod.gl.VkGlFramebuffer;
+import net.vulkanmod.gl.VkGlProgram;
+import net.vulkanmod.integration.opengl.GlCoreFunctions;
+import net.vulkanmod.integration.opengl.GlProgramRuntime;
+import net.vulkanmod.vulkan.VRenderSystem;
+import org.lwjgl.opengl.GL30C;
+import net.vulkanmod.integration.render.RenderStateSnapshot;
 import net.vulkanmod.mixin.compatibility.modernui.ModernUiViewRootAccessor;
 import org.apache.commons.lang3.tuple.Pair;
 import org.lwjgl.glfw.GLFW;
@@ -40,6 +49,11 @@ public final class ModernUiBridge {
     private static GpuTexture texture;
     private static int sourceId;
     private static boolean lowerLeft;
+    private static long composites;
+    private static long readbacks;
+
+    public static long composites() { return composites; }
+    public static long readbacks() { return readbacks; }
 
     private ModernUiBridge() {
     }
@@ -57,6 +71,7 @@ public final class ModernUiBridge {
     }
 
     public static GlScope useOpenGl() {
+        if (!ModernUiCompatibility.isEnabled()) return new GlScope(0, null);
         long previousWindow = GLFW.glfwGetCurrentContext();
         // Under Vulkan no context is current, but the render thread still holds the semantic provider's
         // capabilities; they must come back when the scope closes.
@@ -109,6 +124,7 @@ public final class ModernUiBridge {
     public record GlScope(long previousWindow, GLCapabilities previousCaps) implements AutoCloseable {
         @Override
         public void close() {
+            if (!ModernUiCompatibility.isEnabled()) return;
             GLFW.glfwMakeContextCurrent(this.previousWindow);
             GL.setCapabilities(this.previousCaps);
         }
@@ -117,43 +133,96 @@ public final class ModernUiBridge {
     public static void draw(ImmediateContext context, Pair<Recording, ImageViewProxy> frame) {
         Recording commands = frame.getLeft();
         ImageViewProxy layer = frame.getRight();
+        try {
+            if (ModernUiCompatibility.isEnabled()) {
+                drawNative(context, commands, layer);
+            } else {
+                var state = RenderStateSnapshot.capture();
+                var gl = VRenderSystem.getCompatState();
+                int draw = gl.drawFramebuffer();
+                int read = gl.readFramebuffer();
+                int program = gl.currentProgram();
+                int vao = gl.vertexArray();
+                int arrayBuffer = gl.arrayBuffer();
+                int unit = gl.activeTexture();
+                try {
+                    submit(context, commands);
+                } finally {
+                    if (draw != gl.drawFramebuffer()) VkGlFramebuffer.bindFramebuffer(GL30C.GL_DRAW_FRAMEBUFFER, draw);
+                    if (read != gl.readFramebuffer()) VkGlFramebuffer.bindFramebuffer(GL30C.GL_READ_FRAMEBUFFER, read);
+                    if (vao != gl.vertexArray()) GlCoreFunctions.glBindVertexArray(vao);
+                    if (arrayBuffer != gl.arrayBuffer()) GlCoreFunctions.glBindBuffer(GL21C.GL_ARRAY_BUFFER, arrayBuffer);
+                    if (unit != gl.activeTexture()) GlCoreFunctions.glActiveTexture(unit);
+                    if (program != gl.currentProgram()) {
+                        if (VkGlProgram.getProgram(program) != null) {
+                            GlProgramRuntime.minecraftShaderSelected();
+                            VkGlProgram.glUseProgram(program);
+                        } else {
+                            GlProgramRuntime.glUseProgram(program);
+                        }
+                    }
+                    state.restore();
+                }
+                if (layer == null || !(layer.getImage() instanceof GLTexture image)) return;
+                // A resized proxy may still be awaiting its first recording on the UI thread.
+                if (commands == null && image.getHandle() == 0) return;
+                var source = VkGlTexture.getTexture(image.getHandle());
+                if (source == null || source.getVulkanImage() == null) {
+                    throw new IllegalStateException("Missing Arc3D surface " + image.getHandle());
+                }
+                composite(VulkanTextures.texture(source.getVulkanImage()), layer.getOrigin() == SurfaceOrigin.kLowerLeft);
+            }
+        } finally {
+            if (commands != null) commands.close();
+            if (layer != null) layer.unref();
+        }
+    }
+
+    private static void submit(ImmediateContext context, Recording commands) {
+        if (commands == null) {
+            context.checkForFinishedWork();
+        } else if (!context.addTask(commands) || !context.submit()) {
+            throw new IllegalStateException("Modern UI could not submit its offscreen commands");
+        }
+    }
+
+    private static void drawNative(ImmediateContext context, Recording commands, ImageViewProxy layer) {
         int width;
         int height;
         boolean upload;
         try (var ignored = useOpenGl()) {
-            try {
-                if (commands != null) {
-                    if (!context.addTask(commands) || !context.submit()) {
-                        throw new IllegalStateException("Modern UI could not submit its offscreen commands");
-                    }
-                } else {
-                    context.checkForFinishedWork();
-                }
-                if (layer == null || !(layer.getImage() instanceof GLTexture image)) return;
-                width = image.getWidth();
-                height = image.getHeight();
-                upload = commands != null || image.getHandle() != sourceId || texture == null
-                        || texture.width() != width || texture.height() != height;
-                if (upload) {
-                    readPixels(image, width, height);
-                    lowerLeft = layer.getOrigin() == SurfaceOrigin.kLowerLeft;
-                }
-                sourceId = image.getHandle();
-            } finally {
-                if (commands != null) commands.close();
-                if (layer != null) layer.unref();
+            submit(context, commands);
+            if (layer == null || !(layer.getImage() instanceof GLTexture image)) return;
+            width = image.getWidth();
+            height = image.getHeight();
+            upload = commands != null || image.getHandle() != sourceId || texture == null
+                    || texture.width() != width || texture.height() != height;
+            if (upload) {
+                readPixels(image, width, height);
+                readbacks++;
+                lowerLeft = layer.getOrigin() == SurfaceOrigin.kLowerLeft;
             }
+            sourceId = image.getHandle();
         }
         GpuDevice device = GpuDevice.get();
-        if (!device.preparePipeline(Presentation.PIPELINE)) return;
         if (texture == null || texture.width() != width || texture.height() != height) {
             if (texture != null) texture.close();
             texture = device.createTexture("Modern UI offscreen image", GpuTexture.USAGE_COPY_DST
                     | GpuTexture.USAGE_TEXTURE_BINDING, TextureFormat.RGBA8, width, height);
             Initializer.LOGGER.info("Modern UI Vulkan composite surface: {}x{}", width, height);
         }
+        if (upload) {
+            try (var encoder = device.createCommandEncoder()) {
+                encoder.writeToTexture(texture, readback, 0, 0, width, height);
+            }
+        }
+        composite(texture, lowerLeft);
+    }
+
+    private static void composite(GpuTexture texture, boolean lowerLeft) {
+        var device = GpuDevice.get();
+        if (!device.preparePipeline(Presentation.PIPELINE)) return;
         try (var encoder = device.createCommandEncoder()) {
-            if (upload) encoder.writeToTexture(texture, readback, 0, 0, width, height);
             try (var stack = MemoryStack.stackPush(); var pass = encoder.createRenderPass(() -> "Modern UI composite")) {
                 float firstV = lowerLeft ? 0 : 1;
                 float lastV = lowerLeft ? 2 : -1;
@@ -162,6 +231,8 @@ public final class ModernUiBridge {
                 pass.setPipeline(Presentation.PIPELINE);
                 pass.bindTexture("DiffuseSampler", device.createTextureView(texture));
                 pass.drawStreamed(vertices, 3, null, VertexFormat.IndexType.SHORT, 3);
+                if (++composites == 1) Initializer.LOGGER.info("MUI_COMPOSITE nativeBridge={} size={}x{} readbacks={}",
+                        ModernUiCompatibility.isEnabled(), texture.width(), texture.height(), readbacks);
             }
         }
     }

@@ -28,6 +28,8 @@ public final class GlCompatState {
     private GlVertexAttributeConstants vertexAttributes;
     private GlSmallState smallState;
     private final int[] textureBindings = new int[MAX_TEXTURE_UNITS];
+    private final int[] textureBindingsMS = new int[MAX_TEXTURE_UNITS];
+    private final int[] textureBindingsMSArray = new int[MAX_TEXTURE_UNITS];
     private final int[] textureBindingsArray = new int[MAX_TEXTURE_UNITS];
     private final int[] textureBindingsCube = new int[MAX_TEXTURE_UNITS];
     private final int[] textureBindings3D = new int[MAX_TEXTURE_UNITS];
@@ -46,6 +48,10 @@ public final class GlCompatState {
     private final int[] indexedMasks = new int[MAX_DRAW_BUFFERS];
     private boolean blendEnabled;
     private boolean cubeMapSeamless;
+    private boolean lineSmooth;
+    private boolean polygonSmooth;
+    private boolean dither = true;
+    private boolean programPointSize;
     private int blendSrcRgb;
     private int blendDstRgb;
     private int blendSrcAlpha;
@@ -120,6 +126,8 @@ public final class GlCompatState {
         smallState = new GlSmallState(errors::record, this::markDrawStateChanged);
         Arrays.fill(textureBindings, 0);
         Arrays.fill(textureBindingsArray, 0);
+        Arrays.fill(textureBindingsMS, 0);
+        Arrays.fill(textureBindingsMSArray, 0);
         Arrays.fill(textureBindingsCube, 0);
         Arrays.fill(textureBindings3D, 0);
         Arrays.fill(textureBindingsBuffer, 0);
@@ -129,6 +137,9 @@ public final class GlCompatState {
         Arrays.fill(indexedBlend, true);
         Arrays.fill(indexedMasks, 15);
         cubeMapSeamless = false;
+        lineSmooth = polygonSmooth = false;
+        dither = true;
+        programPointSize = false;
         blendSrcRgb = GL11.GL_SRC_ALPHA;
         blendDstRgb = GL11.GL_ONE_MINUS_SRC_ALPHA;
         blendSrcAlpha = GL11.GL_ONE;
@@ -223,6 +234,10 @@ public final class GlCompatState {
             case GlSmallState.SAMPLE_COVERAGE, GlSmallState.SAMPLE_MASK, GlSmallState.MULTISAMPLE, GlSmallState.PRIMITIVE_RESTART -> smallState.isEnabled(cap);
             case GL11.GL_BLEND -> blendEnabled;
             case 0x884F -> cubeMapSeamless; // GL_TEXTURE_CUBE_MAP_SEAMLESS
+            case GL11.GL_LINE_SMOOTH -> lineSmooth;
+            case GL11.GL_POLYGON_SMOOTH -> polygonSmooth;
+            case GL11.GL_DITHER -> dither;
+            case 0x8642 -> programPointSize;
             case GL11.GL_DEPTH_TEST -> depthTestEnabled;
             case GL11.GL_STENCIL_TEST -> stencilTestEnabled;
             case GL11.GL_CULL_FACE -> cullEnabled;
@@ -243,6 +258,10 @@ public final class GlCompatState {
                 blendEnabled = enabled; Arrays.fill(indexedBlend, enabled);
             }
             case 0x884F -> { if(cubeMapSeamless==enabled)return true; cubeMapSeamless=enabled; }
+            case GL11.GL_LINE_SMOOTH -> { if (lineSmooth == enabled) return true; lineSmooth = enabled; }
+            case GL11.GL_POLYGON_SMOOTH -> { if (polygonSmooth == enabled) return true; polygonSmooth = enabled; }
+            case GL11.GL_DITHER -> { if (dither == enabled) return true; dither = enabled; }
+            case 0x8642 -> { if (programPointSize == enabled) return true; programPointSize = enabled; }
             case GL11.GL_DEPTH_TEST -> { if(depthTestEnabled==enabled)return true; depthTestEnabled=enabled; }
             case GL11.GL_STENCIL_TEST -> { if(stencilTestEnabled==enabled)return true; stencilTestEnabled=enabled; }
             case GL11.GL_CULL_FACE -> { if(cullEnabled==enabled)return true; cullEnabled=enabled; }
@@ -548,6 +567,8 @@ public final class GlCompatState {
     private int[] textureBindingsForTarget(int target) {
         return switch (target) {
             case GL11.GL_TEXTURE_2D -> textureBindings;
+            case 0x9100 -> textureBindingsMS;
+            case 0x9102 -> textureBindingsMSArray;
             case 0x8C1A -> textureBindingsArray; // GL_TEXTURE_2D_ARRAY
             case GL13.GL_TEXTURE_CUBE_MAP -> textureBindingsCube;
             case GL12.GL_TEXTURE_3D -> textureBindings3D;
@@ -583,7 +604,7 @@ public final class GlCompatState {
     }
 
     public void deleteTextureBindings(int texture) {
-        for (int[] bindings : new int[][] { textureBindings, textureBindingsArray, textureBindingsCube, textureBindings3D, textureBindingsBuffer, textureBindings1D }) {
+        for (int[] bindings : new int[][] { textureBindings, textureBindingsMS, textureBindingsMSArray, textureBindingsArray, textureBindingsCube, textureBindings3D, textureBindingsBuffer, textureBindings1D }) {
             for (int unit = 0; unit < bindings.length; unit++)
                 if (bindings[unit] == texture) { bindings[unit]=0;markDrawStateChanged(); }
         }
@@ -665,9 +686,12 @@ public final class GlCompatState {
         return switch (pname) {
             case GL13.GL_ACTIVE_TEXTURE -> activeTexture;
             case 0x884F -> cubeMapSeamless ? 1 : 0;
+            case GL11.GL_LINE_SMOOTH, GL11.GL_POLYGON_SMOOTH, GL11.GL_DITHER, 0x8642 -> isEnabled(pname) ? 1 : 0;
             case GL11.GL_TEXTURE_BINDING_2D -> textureBindings[activeTexture - GL13.GL_TEXTURE0];
             case GL12.GL_TEXTURE_BINDING_3D -> textureBindings3D[activeTexture - GL13.GL_TEXTURE0];
             case GL13.GL_TEXTURE_BINDING_CUBE_MAP -> textureBindingsCube[activeTexture - GL13.GL_TEXTURE0];
+            case 0x9104 -> textureBindingsMS[activeTexture - GL13.GL_TEXTURE0];
+            case 0x9105 -> textureBindingsMSArray[activeTexture - GL13.GL_TEXTURE0];
             case 0x8C1D -> textureBindingsArray[activeTexture - GL13.GL_TEXTURE0]; // GL_TEXTURE_BINDING_2D_ARRAY
             case 0x8068 -> textureBindings1D[activeTexture - GL13.GL_TEXTURE0]; // GL_TEXTURE_BINDING_1D
             case GL15.GL_ARRAY_BUFFER_BINDING -> arrayBuffer;

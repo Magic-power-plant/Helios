@@ -13,14 +13,13 @@ import java.util.stream.Collectors;
 /** Applies the shared rewrite contract to the scanned candidate classes, behind the cold-switch backend gates. */
 final class GlRedirectTransformer implements ITransformer<ClassNode> {
     private static final Logger LOGGER = LogManager.getLogger("VulkanModGLRedirect");
-    private static final String PREFIX = "vulkanmod.glRedirect.";
+    private final GlCandidateScanner scanner;
 
-    private final GlRedirectRules rules;
     private final GlCallRewriter rewriter;
     private final Set<Target> targets;
 
-    GlRedirectTransformer(GlRedirectRules rules, Set<String> candidates) {
-        this.rules = rules;
+    GlRedirectTransformer(GlRedirectRules rules, Set<String> candidates, GlCandidateScanner scanner) {
+        this.scanner = scanner;
         this.rewriter = new GlCallRewriter(rules);
         this.targets = candidates.stream().map(Target::targetClass).collect(Collectors.toUnmodifiableSet());
     }
@@ -28,7 +27,7 @@ final class GlRedirectTransformer implements ITransformer<ClassNode> {
     @Override
     public ClassNode transform(ClassNode input, ITransformerVotingContext context) {
         String className = input.name;
-        String reason = gate(className);
+        String reason = scanner.exclusionFor(className.replace('/', '.'));
         if (reason != null) {
             LOGGER.info("VULKANMOD_GL_REDIRECT class={} reason={} source=service", className, reason);
             GlRedirectStats.skipped(reason);
@@ -51,19 +50,6 @@ final class GlRedirectTransformer implements ITransformer<ClassNode> {
             }
         }
         return input;
-    }
-
-    private String gate(String internalName) {
-        if (!Boolean.getBoolean(PREFIX + "resolved")) return "backend-unresolved";
-        if (!Boolean.getBoolean(PREFIX + "client")) return "non-client";
-        if (!Boolean.getBoolean(PREFIX + "vulkanBackend")) return "backend-opengl";
-        if (Boolean.getBoolean(PREFIX + "nativeBridge")
-                && (internalName.startsWith("icyllis/modernui/") || internalName.startsWith("icyllis/arc3d/"))) {
-            return "native-bridge-excluded";
-        }
-        // Defensive: candidates were already filtered, but exclusions are the contract.
-        if (rules.exclusionFor(internalName.replace('/', '.')) != null) return "excluded";
-        return null;
     }
 
     @Override

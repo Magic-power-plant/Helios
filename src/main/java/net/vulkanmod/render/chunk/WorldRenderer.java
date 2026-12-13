@@ -263,9 +263,11 @@ public class WorldRenderer {
 
     public void allChanged() {
         if (this.level != null) {
+            this.taskDispatcher.endGeneration();
             this.level.clearTintCaches();
 
             this.renderRegionCache.clear();
+            net.vulkanmod.integration.runtime.RenderIntegrations.worldChanged(true);
             this.taskDispatcher.createThreads(net.vulkanmod.config.SharedRenderSettings.builderThreads());
 
             this.graphNeedsUpdate = true;
@@ -279,7 +281,6 @@ public class WorldRenderer {
                 this.sectionGrid.freeAllBuffers();
             }
 
-            this.taskDispatcher.clearBatchQueue();
             synchronized (this.globalBlockEntities) {
                 this.globalBlockEntities.clear();
             }
@@ -309,7 +310,7 @@ public class WorldRenderer {
     }
 
     public void setLevel(@Nullable ClientLevel level) {
-        if (level != null) net.vulkanmod.integration.flywheel.FlywheelCompatAdapter.onLevelChanged();
+        this.taskDispatcher.endGeneration();
         this.lastCameraX = Float.MIN_VALUE;
         this.lastCameraY = Float.MIN_VALUE;
         this.lastCameraZ = Float.MIN_VALUE;
@@ -319,6 +320,7 @@ public class WorldRenderer {
 
 //        this.entityRenderDispatcher.setLevel(level);
         this.level = level;
+        if (level == null) net.vulkanmod.integration.runtime.RenderIntegrations.worldChanged(false);
         TerrainSurfaceManager.INSTANCE.setColumnProbe(this::probeTerrainColumn);
         ExternalVisualInvalidationService.onWorldChanged(level);
         ChunkStatusMap.createInstance(renderDistance);
@@ -338,8 +340,6 @@ public class WorldRenderer {
                 this.sectionGrid.freeAllBuffers();
                 this.sectionGrid = null;
             }
-
-            this.taskDispatcher.stopThreads();
 
             this.graphNeedsUpdate = true;
             this.directDrawFrames = Math.max(this.directDrawFrames, 3);
@@ -707,7 +707,7 @@ public class WorldRenderer {
         MultiBufferSource.BufferSource bufferSource = this.renderBuffers.bufferSource();
         boolean cullEnabled = VRenderSystem.cull;
 
-        net.vulkanmod.integration.flywheel.FlywheelCompatAdapter.logSelectedBackendIfPending();
+        net.vulkanmod.integration.runtime.RenderIntegrations.firstFrame();
         try {
             VRenderSystem.disableCull();
 

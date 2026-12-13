@@ -36,6 +36,7 @@ public final class SdmImGuiRenderer {
     private static int fontId;
     private static boolean initialized;
     private static long frames, draws, fontUploads, vertices, indices, clippedCommands;
+    private static long lists, offsetDraws, scissoredDraws;
     private SdmImGuiRenderer() { }
 
     public static boolean init(String ignoredGlVersion) {
@@ -110,10 +111,8 @@ public final class SdmImGuiRenderer {
                 if (vertexCount < 0 || indexCount < 0 || vertexCount > 16_000_000 || indexCount > 48_000_000)
                     throw new IllegalArgumentException("ImGui list exceeds bounded upload limits");
                 ByteBuffer source = data.getCmdListVtxBufferData(list).duplicate().order(ByteOrder.nativeOrder());
-                ByteBuffer sourceIndices = data.getCmdListIdxBufferData(list).duplicate().order(ByteOrder.nativeOrder());
-                if ((long) vertexCount * 20 > source.remaining() || (long) indexCount * indexSize > sourceIndices.remaining())
-                    throw new IllegalArgumentException("Truncated ImGui native buffers");
-                sourceIndices.limit(sourceIndices.position() + indexCount * indexSize);
+                if ((long) vertexCount * 20 > source.remaining())
+                    throw new IllegalArgumentException("Truncated ImGui vertex buffer");
                 ByteBuffer expanded = MemoryUtil.memAlloc(vertexCount * 24).order(ByteOrder.nativeOrder());
                 try {
                     int start = source.position();
@@ -124,6 +123,11 @@ public final class SdmImGuiRenderer {
                         for (int byteIndex = 0; byteIndex < 4; byteIndex++) expanded.put(source.get(base + 16 + byteIndex));
                     }
                     expanded.flip();
+                    // imgui-java 1.88 reuses one scratch buffer for both getters. A duplicate aliases it.
+                    ByteBuffer sourceIndices = data.getCmdListIdxBufferData(list).duplicate().order(ByteOrder.nativeOrder());
+                    if ((long) indexCount * indexSize > sourceIndices.remaining())
+                        throw new IllegalArgumentException("Truncated ImGui index buffer");
+                    sourceIndices.limit(sourceIndices.position() + indexCount * indexSize);
                     try (GpuBuffer vb = device.createBuffer(() -> "SDM ImGui vertices", GpuBuffer.USAGE_VERTEX, expanded);
                          GpuBuffer ib = device.createBuffer(() -> "SDM ImGui indices", GpuBuffer.USAGE_INDEX, sourceIndices);
                          RenderPass pass = encoder.createRenderPass(() -> "SDM ImGui original draw list")) {
@@ -156,8 +160,11 @@ public final class SdmImGuiRenderer {
                             pass.enableScissor(x0, framebufferHeight - y1, x1 - x0, y1 - y0);
                             pass.drawIndexed(baseVertex, firstIndex, count);
                             draws++;
+                            if (firstIndex != 0 || baseVertex != 0) offsetDraws++;
+                            if (x0 != 0 || y0 != 0 || x1 != framebufferWidth || y1 != framebufferHeight) scissoredDraws++;
                         }
                     }
+                    lists++;
                     vertices += vertexCount;
                     indices += indexCount;
                 } finally { MemoryUtil.memFree(expanded); }
@@ -184,6 +191,6 @@ public final class SdmImGuiRenderer {
     public static Map<String, Long> diagnostics() {
         return Map.of("frames", frames, "draws", draws, "fontUploads", fontUploads,
                 "vertices", vertices, "indices", indices, "clippedCommands", clippedCommands,
-                "fontTextureId", (long) fontId);
+                "fontTextureId", (long) fontId, "lists", lists, "offsetDraws", offsetDraws, "scissoredDraws", scissoredDraws);
     }
 }

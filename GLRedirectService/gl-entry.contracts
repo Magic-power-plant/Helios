@@ -1,0 +1,45 @@
+# EntryProbe.draw / GLxxC overloads (including ngl) / native ABI. Pointers in/out/offset use address width, size is signed pointer width.
+# name|result|arguments|status|thread|handler|domain
+glGetError|int||EXACT|ANY_THREAD|context.getError|first pending error
+glGetString|pointer|int|EMULATED|ANY_THREAD|strings.getString|identity and extensions
+glGetStringi|pointer|int int|EXACT|RENDER_THREAD_ONLY|GlCoreFunctions.nglGetStringi|extensions, valid index
+glGetIntegerv|void|int out|EXACT|RENDER_THREAD_ONLY|GlCoreFunctions.nglGetIntegerv|query-sized output
+glDisable|void|int|VULKAN_TRANSLATED|RENDER_THREAD_ONLY|GlCompatFunctions.disable|supported capability
+glViewport|void|int int int int|VULKAN_TRANSLATED|RENDER_THREAD_ONLY|GlCoreFunctions.glViewport|nonnegative dimensions
+glClearColor|void|float float float float|VULKAN_TRANSLATED|RENDER_THREAD_ONLY|GlCoreFunctions.glClearColor|RGBA
+glClear|void|int|VULKAN_TRANSLATED|RENDER_THREAD_ONLY|GlCoreFunctions.glClear|color depth stencil mask
+glActiveTexture|void|int|EMULATED|RENDER_THREAD_ONLY|GlCoreFunctions.glActiveTexture|texture unit within limit
+glBindTexture|void|int int|EMULATED|RENDER_THREAD_ONLY|GlCoreFunctions.glBindTexture|matching target and name
+glGenTextures|void|int out|EMULATED|RENDER_THREAD_ONLY|GlCoreFunctions.nglGenTextures|nonnegative count
+glTexImage2D|void|int int int int int int int int inOrOffset|EMULATED|RENDER_THREAD_ONLY|GlCoreFunctions.nglTexImage2D|supported format, level, dimensions and unpack range
+glTexParameteri|void|int int int|EMULATED|RENDER_THREAD_ONLY|GlCoreFunctions.glTexParameteri|target and parameter value
+glGenBuffers|void|int out|EMULATED|RENDER_THREAD_ONLY|GlCoreFunctions.nglGenBuffers|nonnegative count
+glBindBuffer|void|int int|EMULATED|RENDER_THREAD_ONLY|GlCoreFunctions.glBindBuffer|supported target
+glBufferData|void|int size in int|EMULATED|RENDER_THREAD_ONLY|GlCoreFunctions.nglBufferData|bound buffer, nonnegative length and valid usage
+glGenFramebuffers|void|int out|EMULATED|RENDER_THREAD_ONLY|GlCoreFunctions.nglGenFramebuffers|nonnegative count
+glFramebufferTexture2D|void|int int int int int|EMULATED|RENDER_THREAD_ONLY|GlCoreFunctions.glFramebufferTexture2D|attachment and compatible texture level
+glBindFramebuffer|void|int int|VULKAN_TRANSLATED|RENDER_THREAD_ONLY|GlCompatFunctions.bindFramebuffer|read draw or both
+glCheckFramebufferStatus|int|int|EXACT|RENDER_THREAD_ONLY|GlCompatFunctions.checkFramebufferStatus|read draw or both
+glGenVertexArrays|void|int out|EMULATED|RENDER_THREAD_ONLY|GlCoreFunctions.nglGenVertexArrays|nonnegative count
+glBindVertexArray|void|int|EMULATED|RENDER_THREAD_ONLY|GlCoreFunctions.glBindVertexArray|generated VAO or zero
+glVertexAttribPointer|void|int int int bool int offset|EMULATED|RENDER_THREAD_ONLY|GlCoreFunctions.nglVertexAttribPointer|valid index, element type and bound buffer
+glEnableVertexAttribArray|void|int|EMULATED|RENDER_THREAD_ONLY|GlCoreFunctions.glEnableVertexAttribArray|attribute index within limit
+glDrawElements|void|int int int offset|VULKAN_TRANSLATED|RENDER_THREAD_ONLY|GlCoreFunctions.nglDrawElements|supported primitive and index type, bounded EBO range
+glShaderSource|void|int int in in|EMULATED|RENDER_THREAD_ONLY|GlCoreFunctions.nglShaderSource|shader, count, strings and optional lengths
+glCreateShader|int|int|EMULATED|RENDER_THREAD_ONLY|GlProgramRuntime.glCreateShader|supported shader stage
+glCompileShader|void|int|EMULATED|RENDER_THREAD_ONLY|GlProgramRuntime.glCompileShader|live shader
+glCreateProgram|int||EMULATED|RENDER_THREAD_ONLY|GlProgramRuntime.glCreateProgram|no parameters
+glAttachShader|void|int int|EMULATED|RENDER_THREAD_ONLY|GlProgramRuntime.glAttachShader|live program and shader
+glLinkProgram|void|int|EMULATED|RENDER_THREAD_ONLY|GlProgramRuntime.glLinkProgram|live program
+glUseProgram|void|int|EMULATED|RENDER_THREAD_ONLY|GlProgramRuntime.glUseProgram|linked program or zero
+glGetShaderiv|void|int int out|EXACT|RENDER_THREAD_ONLY|GlCoreFunctions.nglGetShaderiv|shader and query
+glGetProgramiv|void|int int out|EXACT|RENDER_THREAD_ONLY|GlCoreFunctions.nglGetProgramiv|program and query
+glReadPixels|void|int int int int int int outOrOffset|EMULATED|RENDER_THREAD_ONLY|GlCoreFunctions.nglReadPixels|read framebuffer, supported format and pack range
+glBeginConditionalRender|void|int int|EMULATED|RENDER_THREAD_ONLY|GlCoreFunctions.glBeginConditionalRender|inactive occlusion query and GL query modes
+glEndConditionalRender|void||EMULATED|RENDER_THREAD_ONLY|GlCoreFunctions.glEndConditionalRender|active conditional scope
+glBeginTransformFeedback|void|int|VULKAN_TRANSLATED|RENDER_THREAD_ONLY|GlCoreFunctions.glBeginTransformFeedback|points lines triangles with linked capture outputs
+glEndTransformFeedback|void||VULKAN_TRANSLATED|RENDER_THREAD_ONLY|GlCoreFunctions.glEndTransformFeedback|active feedback scope
+glTransformFeedbackVaryings|void|int int in int|VULKAN_TRANSLATED|RENDER_THREAD_ONLY|GlCoreFunctions.nglTransformFeedbackVaryings|names and interleaved or separate layout
+glGetTransformFeedbackVarying|void|int int int out out out out|EMULATED|RENDER_THREAD_ONLY|GlCoreFunctions.nglGetTransformFeedbackVarying|linked feedback index and bounded name
+glTexImage2DMultisample|void|int int int int int bool|VULKAN_TRANSLATED|RENDER_THREAD_ONLY|GlCoreFunctions.glTexImage2DMultisample|2D multisample image
+glTexImage3DMultisample|void|int int int int int int bool|VULKAN_TRANSLATED|RENDER_THREAD_ONLY|GlCoreFunctions.glTexImage3DMultisample|2D multisample array

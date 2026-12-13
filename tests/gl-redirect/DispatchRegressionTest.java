@@ -204,15 +204,15 @@ public final class DispatchRegressionTest {
         }
         GlProgramRuntime.intResult = 73;
         // 893 Core adapters, seventeen exact hand-written ABIs shared, plus 30 existing audited services.
-        check(methods == 906, "all 906 strict services exercised: " + methods);
+        check(methods == 945, "all 945 strict services exercised: " + methods);
     }
 
     private static void testCapabilities() {
         // The stub's native flags are all true; the compatibility layer must answer from its own policy only.
-        for (String flag : java.util.List.of("OpenGL11", "OpenGL31", "OpenGL33", "GL_ARB_shader_bit_encoding")) {
+        for (String flag : java.util.List.of("OpenGL11", "OpenGL21", "GL_ARB_shader_bit_encoding")) {
             check(GlCallsiteDispatch.capability(flag), "complete capability claimed: " + flag);
         }
-        for (String flag : java.util.List.of("OpenGL30", "OpenGL32", "OpenGL40", "OpenGL43", "GL_KHR_debug", "GL_ARB_compute_shader", "", "nonsense")) {
+        for (String flag : java.util.List.of("OpenGL30", "OpenGL31", "OpenGL32", "OpenGL33", "OpenGL40", "OpenGL43", "GL_KHR_debug", "GL_ARB_compute_shader", "", "nonsense")) {
             check(!GlCallsiteDispatch.capability(flag), "capability answered honestly: " + flag);
         }
         RenderSystem.onRenderThread = false; Renderer.ready = false;

@@ -155,7 +155,7 @@ public final class PerformanceProbe {
         PerformanceScene.settle();
         timeline.clear();passInfo.clear();stage="world";DescriptorCensus.clear(); Phase4Commands.clear(); Phase4Uniforms.clear(); programCosts.clear(); bindingProgram = null;
         name=step;serial=0;previousStart=0;written=false;current=null;
-        frames=new Frame[WARMUP+SAMPLES+12];
+        frames=new Frame[WARMUP+SAMPLES];
         for(int i=0;i<frames.length;i++){frames[i]=new Frame();frames[i].index=i;frames[i].labels[0]="full_frame";}
         if(pool==0)initialize();
         Arrays.fill(slots,null);
@@ -175,7 +175,13 @@ public final class PerformanceProbe {
         }
     }
     public static void cpuBegin() {
-        if(!ENABLED || !armed || written || serial>=frames.length){current=null;return;}
+        if(!ENABLED || !armed || written){current=null;return;}
+        // Drain the last sampled slots without opening queries that complete() could leave half-written.
+        if (serial >= WARMUP + SAMPLES) {
+            current = null;
+            serial++;
+            return;
+        }
         Phase4Commands.resetFrame(); current=frames[serial++];current.start=System.nanoTime();current.intervalNs=previousStart==0?0:current.start-previousStart;previousStart=current.start;
         if (recording != null && current.index >= WARMUP && current.index < WARMUP + SAMPLES) {
             current.event = new RenderInterval(); current.event.frameIndex = current.index; current.event.begin();

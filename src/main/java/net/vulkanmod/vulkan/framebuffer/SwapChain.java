@@ -90,7 +90,7 @@ public class SwapChain extends Framebuffer {
 
             if (extent.width() == 0 && extent.height() == 0) {
                 if (this.swapChainId != VK_NULL_HANDLE) {
-                    this.swapChainImages.forEach(image -> vkDestroyImageView(device, image.getImageView(), null));
+                    this.swapChainImages.forEach(VulkanImage::destroyViews);
                     vkDestroySwapchainKHR(device, this.swapChainId, null);
                     this.swapChainId = VK_NULL_HANDLE;
                 }
@@ -129,7 +129,7 @@ public class SwapChain extends Framebuffer {
                     || Boolean.getBoolean("vulkanmod.devCameraSequence"));
             boolean transferSourceSupported = (surfaceProperties.capabilities.supportedUsageFlags()
                     & VK_IMAGE_USAGE_TRANSFER_SRC_BIT) != 0;
-            this.transferSourceUsageEnabled = captureRequested && transferSourceSupported;
+            this.transferSourceUsageEnabled = transferSourceSupported;
             if (this.transferSourceUsageEnabled) {
                 imageUsage |= VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
             } else if (captureRequested) {
@@ -154,7 +154,7 @@ public class SwapChain extends Framebuffer {
             createInfo.clipped(true);
 
             if (this.swapChainId != VK_NULL_HANDLE) {
-                this.swapChainImages.forEach(image -> vkDestroyImageView(device, image.getImageView(), null));
+                this.swapChainImages.forEach(VulkanImage::destroyViews);
                 vkDestroySwapchainKHR(device, this.swapChainId, null);
             }
 
@@ -253,7 +253,7 @@ public class SwapChain extends Framebuffer {
         }
 
         vkDestroySwapchainKHR(device, this.swapChainId, null);
-        this.swapChainImages.forEach(image -> vkDestroyImageView(device, image.getImageView(), null));
+        this.swapChainImages.forEach(VulkanImage::destroyViews);
 
         this.depthAttachment.free();
     }

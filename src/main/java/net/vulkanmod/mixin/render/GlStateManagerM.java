@@ -965,6 +965,11 @@ public class GlStateManagerM {
     @Overwrite(remap = false)
     public static void _glUseProgram(int i) {
         RenderSystem.assertOnRenderThread();
+        if (i > 0 && VkGlProgram.getProgram(i) == null) {
+            net.vulkanmod.integration.opengl.GlProgramRuntime.glUseProgram(i);
+            return;
+        }
+        net.vulkanmod.integration.opengl.GlProgramRuntime.minecraftShaderSelected();
         VkGlProgram.glUseProgram(i);
     }
 
@@ -985,6 +990,10 @@ public class GlStateManagerM {
     @Overwrite(remap = false)
     public static void glDeleteProgram(int i) {
         RenderSystem.assertOnRenderThread();
+        if (i > 0 && VkGlProgram.getProgram(i) == null) {
+            net.vulkanmod.integration.opengl.GlProgramRuntime.glDeleteProgram(i);
+            return;
+        }
         VkGlProgram.glDeleteProgram(i);
     }
 }

@@ -19,14 +19,17 @@ public final class Initializer {
 	private Initializer() {
 	}
 
-	public static void ensureEarlyConfig(Path configDir, String version) {
+	public static synchronized void ensureEarlyConfig(Path configDir, String version) {
 		if (VERSION == null) {
 			VERSION = version;
 		}
 
-		if (CONFIG == null) {
-			CONFIG = loadConfig(configDir.resolve("vulkanmod_settings.json"));
-		}
+		ensureRenderConfig(configDir);
+	}
+
+	// Forge can construct the mod on a worker after the render thread has selected its GPU.
+	public static synchronized void ensureRenderConfig(Path configDir) {
+		if (CONFIG == null) CONFIG = loadConfig(configDir.resolve("vulkanmod_settings.json"));
 	}
 
 	public static void initClient(Path configDir, String version) {
@@ -45,9 +48,7 @@ public final class Initializer {
 		Platform.init();
 		VideoModeManager.init();
 
-		if (CONFIG == null) {
-			CONFIG = loadConfig(configDir.resolve("vulkanmod_settings.json"));
-		}
+		ensureRenderConfig(configDir);
 		CONFIG.refreshDefaultVideoModeIfNeeded();
 		LOGGER.info("VulkanMod configuration loaded");
 

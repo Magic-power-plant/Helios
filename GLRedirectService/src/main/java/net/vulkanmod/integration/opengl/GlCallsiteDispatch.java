@@ -261,6 +261,40 @@ public final class GlCallsiteDispatch {
             java.util.Map.entry("glLoadMatrixf", new Counters()),
             java.util.Map.entry("glMapBuffer", new Counters()),
             java.util.Map.entry("glMapBufferRange", new Counters()),
+            java.util.Map.entry("glBeginConditionalRender", new Counters()),
+            java.util.Map.entry("glEndConditionalRender", new Counters()),
+            java.util.Map.entry("glBeginTransformFeedback", new Counters()),
+            java.util.Map.entry("glEndTransformFeedback", new Counters()),
+            java.util.Map.entry("nglTransformFeedbackVaryings", new Counters()),
+            java.util.Map.entry("glTransformFeedbackVaryings", new Counters()),
+            java.util.Map.entry("nglGetTransformFeedbackVarying", new Counters()),
+            java.util.Map.entry("glGetTransformFeedbackVarying", new Counters()),
+            java.util.Map.entry("glTexImage2DMultisample", new Counters()),
+            java.util.Map.entry("glTexImage3DMultisample", new Counters()),
+            java.util.Map.entry("glBegin", new Counters()),
+            java.util.Map.entry("glEnd", new Counters()),
+            java.util.Map.entry("glVertex2f", new Counters()),
+            java.util.Map.entry("glVertex3f", new Counters()),
+            java.util.Map.entry("glVertex4f", new Counters()),
+            java.util.Map.entry("glVertex2d", new Counters()),
+            java.util.Map.entry("glVertex3d", new Counters()),
+            java.util.Map.entry("glVertex2i", new Counters()),
+            java.util.Map.entry("glColor3f", new Counters()),
+            java.util.Map.entry("glColor4f", new Counters()),
+            java.util.Map.entry("glNormal3f", new Counters()),
+            java.util.Map.entry("glTexCoord2f", new Counters()),
+            java.util.Map.entry("glTexCoord2d", new Counters()),
+            java.util.Map.entry("glShadeModel", new Counters()),
+            java.util.Map.entry("glAlphaFunc", new Counters()),
+            java.util.Map.entry("glTexEnvi", new Counters()),
+            java.util.Map.entry("glFogf", new Counters()),
+            java.util.Map.entry("glFogi", new Counters()),
+            java.util.Map.entry("glGenLists", new Counters()),
+            java.util.Map.entry("glNewList", new Counters()),
+            java.util.Map.entry("glEndList", new Counters()),
+            java.util.Map.entry("glCallList", new Counters()),
+            java.util.Map.entry("glIsList", new Counters()),
+            java.util.Map.entry("glDeleteLists", new Counters()),
             java.util.Map.entry("glMatrixMode", new Counters()),
             java.util.Map.entry("glMultMatrixf", new Counters()),
             java.util.Map.entry("glMultiDrawArrays", new Counters()),
@@ -766,20 +800,16 @@ public final class GlCallsiteDispatch {
         runService("glGetIntegerv", () -> GlCoreFunctions.glGetIntegerv(pname, values));
     }
 
-    /**
-     * Honest stand-in for LWJGL's capabilities object. Under Vulkan there is no native GL context on any thread, so
-     * the real {@code GL.getCapabilities()} throws. Mods typically probe capabilities from class initialisers or mod
-     * construction, on any thread, so like {@link #capability} this is pure: no render state and no service gate.
-     * Boolean flag reads in redirected classes are answered by {@link #capability}; the object itself has every flag
-     * false and every function address 0, so even an unrewritten read cannot claim a feature.
-     */
+    /** Return the installed semantic table, including addresses for unrewritten consumers. */
     public static org.lwjgl.opengl.GLCapabilities getCapabilities() {
         Counters counters = SERVICE_COUNTERS.get("getCapabilities");
         counters.entered.incrementAndGet();
         try {
-            org.lwjgl.opengl.GLCapabilities empty = EmptyCapabilities.INSTANCE;
+            var installed = GlCompatRuntime.capabilities();
             counters.delegatedReturned.incrementAndGet();
-            return empty;
+            if (installed != null) return installed;
+            reportEarlyProbe("getCapabilities");
+            return EmptyCapabilities.INSTANCE;
         } catch (RuntimeException | LinkageError failure) {
             recordFault("getCapabilities", counters, failure);
             throw failure;
@@ -808,7 +838,17 @@ public final class GlCallsiteDispatch {
      * Pure and thread-safe: it reads no render state.
      */
     public static boolean capability(String name) {
+        if (!GlCompatCapabilities.frozen()) reportEarlyProbe(name);
         return GlCompatCapabilities.isSupported(name);
+    }
+
+    private static void reportEarlyProbe(String name) {
+        if (!REPORTED_REASONS.add("early-capabilities")) return;
+        StackWalker.getInstance().walk(frames -> frames
+                .filter(frame -> !frame.getClassName().equals(GlCallsiteDispatch.class.getName()))
+                .findFirst()).ifPresent(frame -> LOGGER.warn(
+                        "VULKANMOD_GL_REDIRECT stage=before-provider firstProbe={} class={} method={} descriptor={}",
+                        name, frame.getClassName(), frame.getMethodName(), frame.getDescriptor()));
     }
 
     // BEGIN generated core functions (GlCoreFunctions)
@@ -4252,6 +4292,162 @@ public final class GlCallsiteDispatch {
         return callService("glGetSamplerParameterIui", () -> GlCoreFunctions.glGetSamplerParameterIui(sampler, pname));
     }
 
+    public static void glBeginConditionalRender(int id, int mode) {
+        runService("glBeginConditionalRender", () -> GlCoreFunctions.glBeginConditionalRender(id, mode));
+    }
+
+    public static void glEndConditionalRender() {
+        runService("glEndConditionalRender", () -> GlCoreFunctions.glEndConditionalRender());
+    }
+
+    public static void glBeginTransformFeedback(int mode) {
+        runService("glBeginTransformFeedback", () -> GlCoreFunctions.glBeginTransformFeedback(mode));
+    }
+
+    public static void glEndTransformFeedback() {
+        runService("glEndTransformFeedback", () -> GlCoreFunctions.glEndTransformFeedback());
+    }
+
+    public static void nglTransformFeedbackVaryings(int program, int count, long names, int mode) {
+        runService("nglTransformFeedbackVaryings", () -> GlCoreFunctions.nglTransformFeedbackVaryings(program, count, names, mode));
+    }
+
+    public static void glTransformFeedbackVaryings(int program, org.lwjgl.PointerBuffer names, int mode) {
+        runService("glTransformFeedbackVaryings", () -> GlCoreFunctions.glTransformFeedbackVaryings(program, names, mode));
+    }
+
+    public static void glTransformFeedbackVaryings(int program, CharSequence[] names, int mode) {
+        runService("glTransformFeedbackVaryings", () -> GlCoreFunctions.glTransformFeedbackVaryings(program, names, mode));
+    }
+
+    public static void glTransformFeedbackVaryings(int program, CharSequence names, int mode) {
+        runService("glTransformFeedbackVaryings", () -> GlCoreFunctions.glTransformFeedbackVaryings(program, names, mode));
+    }
+
+    public static void nglGetTransformFeedbackVarying(int program, int index, int capacity, long length, long size, long type, long name) {
+        runService("nglGetTransformFeedbackVarying", () -> GlCoreFunctions.nglGetTransformFeedbackVarying(program, index, capacity, length, size, type, name));
+    }
+
+    public static void glGetTransformFeedbackVarying(int program, int index, java.nio.IntBuffer length, java.nio.IntBuffer size, java.nio.IntBuffer type, java.nio.ByteBuffer name) {
+        runService("glGetTransformFeedbackVarying", () -> GlCoreFunctions.glGetTransformFeedbackVarying(program, index, length, size, type, name));
+    }
+
+    public static void glGetTransformFeedbackVarying(int program, int index, int[] length, int[] size, int[] type, java.nio.ByteBuffer name) {
+        runService("glGetTransformFeedbackVarying", () -> GlCoreFunctions.glGetTransformFeedbackVarying(program, index, length, size, type, name));
+    }
+
+    public static String glGetTransformFeedbackVarying(int program, int index, int capacity, java.nio.IntBuffer size, java.nio.IntBuffer type) {
+        return callService("glGetTransformFeedbackVarying", () -> GlCoreFunctions.glGetTransformFeedbackVarying(program, index, capacity, size, type));
+    }
+
+    public static String glGetTransformFeedbackVarying(int program, int index, java.nio.IntBuffer size, java.nio.IntBuffer type) {
+        return callService("glGetTransformFeedbackVarying", () -> GlCoreFunctions.glGetTransformFeedbackVarying(program, index, size, type));
+    }
+
+    public static void glTexImage2DMultisample(int target, int samples, int internal, int width, int height, boolean fixed) {
+        runService("glTexImage2DMultisample", () -> GlCoreFunctions.glTexImage2DMultisample(target, samples, internal, width, height, fixed));
+    }
+
+    public static void glTexImage3DMultisample(int target, int samples, int internal, int width, int height, int depth, boolean fixed) {
+        runService("glTexImage3DMultisample", () -> GlCoreFunctions.glTexImage3DMultisample(target, samples, internal, width, height, depth, fixed));
+    }
+
+    public static void glBegin(int mode) {
+        runService("glBegin", () -> GlCoreFunctions.glBegin(mode));
+    }
+
+    public static void glEnd() {
+        runService("glEnd", () -> GlCoreFunctions.glEnd());
+    }
+
+    public static void glVertex2f(float x, float y) {
+        runService("glVertex2f", () -> GlCoreFunctions.glVertex2f(x, y));
+    }
+
+    public static void glVertex3f(float x, float y, float z) {
+        runService("glVertex3f", () -> GlCoreFunctions.glVertex3f(x, y, z));
+    }
+
+    public static void glVertex4f(float x, float y, float z, float w) {
+        runService("glVertex4f", () -> GlCoreFunctions.glVertex4f(x, y, z, w));
+    }
+
+    public static void glVertex2d(double x, double y) {
+        runService("glVertex2d", () -> GlCoreFunctions.glVertex2d(x, y));
+    }
+
+    public static void glVertex3d(double x, double y, double z) {
+        runService("glVertex3d", () -> GlCoreFunctions.glVertex3d(x, y, z));
+    }
+
+    public static void glVertex2i(int x, int y) {
+        runService("glVertex2i", () -> GlCoreFunctions.glVertex2i(x, y));
+    }
+
+    public static void glColor3f(float r, float g, float b) {
+        runService("glColor3f", () -> GlCoreFunctions.glColor3f(r, g, b));
+    }
+
+    public static void glColor4f(float r, float g, float b, float a) {
+        runService("glColor4f", () -> GlCoreFunctions.glColor4f(r, g, b, a));
+    }
+
+    public static void glNormal3f(float x, float y, float z) {
+        runService("glNormal3f", () -> GlCoreFunctions.glNormal3f(x, y, z));
+    }
+
+    public static void glTexCoord2f(float s, float t) {
+        runService("glTexCoord2f", () -> GlCoreFunctions.glTexCoord2f(s, t));
+    }
+
+    public static void glTexCoord2d(double s, double t) {
+        runService("glTexCoord2d", () -> GlCoreFunctions.glTexCoord2d(s, t));
+    }
+
+    public static void glShadeModel(int mode) {
+        runService("glShadeModel", () -> GlCoreFunctions.glShadeModel(mode));
+    }
+
+    public static void glAlphaFunc(int function, float reference) {
+        runService("glAlphaFunc", () -> GlCoreFunctions.glAlphaFunc(function, reference));
+    }
+
+    public static void glTexEnvi(int target, int pname, int value) {
+        runService("glTexEnvi", () -> GlCoreFunctions.glTexEnvi(target, pname, value));
+    }
+
+    public static void glFogf(int pname, float value) {
+        runService("glFogf", () -> GlCoreFunctions.glFogf(pname, value));
+    }
+
+    public static void glFogi(int pname, int value) {
+        runService("glFogi", () -> GlCoreFunctions.glFogi(pname, value));
+    }
+
+    public static int glGenLists(int count) {
+        return callService("glGenLists", () -> GlCoreFunctions.glGenLists(count));
+    }
+
+    public static void glNewList(int id, int mode) {
+        runService("glNewList", () -> GlCoreFunctions.glNewList(id, mode));
+    }
+
+    public static void glEndList() {
+        runService("glEndList", () -> GlCoreFunctions.glEndList());
+    }
+
+    public static void glCallList(int id) {
+        runService("glCallList", () -> GlCoreFunctions.glCallList(id));
+    }
+
+    public static boolean glIsList(int id) {
+        return callService("glIsList", () -> GlCoreFunctions.glIsList(id));
+    }
+
+    public static void glDeleteLists(int id, int count) {
+        runService("glDeleteLists", () -> GlCoreFunctions.glDeleteLists(id, count));
+    }
+
     public static void glMatrixMode(int mode) {
         runService("glMatrixMode", () -> GlCoreFunctions.glMatrixMode(mode));
     }
@@ -4341,7 +4537,10 @@ public final class GlCallsiteDispatch {
     }
 
     private static void runService(String function, Runnable action) {
-        callService(function, () -> { action.run(); return null; });
+        callService(function, () -> {
+            if (GlCoreFunctions.allowedDuringPrimitive(function)) action.run();
+            return null;
+        });
     }
 
     private static boolean canDispatch(String function, Counters counters) {

@@ -3,7 +3,7 @@ package net.vulkanmod.mixin.render;
 import net.vulkanmod.backend.BackendSelection;
 import net.vulkanmod.backend.VulkanStartFailure;
 import net.vulkanmod.gpu.GpuDevice;
-import net.vulkanmod.integration.opengl.GlCompatRuntime;
+import net.vulkanmod.integration.runtime.RenderIntegrations;
 import com.mojang.blaze3d.pipeline.RenderCall;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.PoseStack;
@@ -66,12 +66,13 @@ public abstract class RenderSystemMixin {
                 // Dev switch for testing the automatic OpenGL fallback.
                 throw new IllegalStateException("Simulated Vulkan start failure (-Dvulkanmod.devFailVulkanStart)");
             }
+            net.vulkanmod.Initializer.ensureRenderConfig(net.minecraftforge.fml.loading.FMLPaths.CONFIGDIR.get());
             VRenderSystem.initRenderer();
             new VkGpuDevice(debugVerbosity, debugSync);
             apiDescription = GpuDevice.getDeviceInfo().implementationInformation();
 
             Renderer.initRenderer();
-            GlCompatRuntime.installIfEnabled();
+            RenderIntegrations.initialize();
         } catch (RuntimeException | Error e) {
             VulkanStartFailure.report(e);
             throw e;

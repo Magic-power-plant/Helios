@@ -216,7 +216,7 @@ public class BuildTask extends ChunkTask {
     }
 
     private <E extends BlockEntity> void handleBlockEntity(CompileResult compileResult, E blockEntity) {
-        if (blockEntity.isRemoved()) {
+        if (blockEntity.isRemoved() || net.vulkanmod.integration.runtime.RenderIntegrations.registration().tryAdd(blockEntity)) {
             return;
         }
         BlockEntityRenderer<E> blockEntityRenderer = Minecraft.getInstance().getBlockEntityRenderDispatcher().getRenderer(blockEntity);

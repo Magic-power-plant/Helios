@@ -406,6 +406,21 @@ public abstract class DeviceManager {
             if (depthClipControl) {
                 enabledExtensions.add(EXTDepthClipControl.VK_EXT_DEPTH_CLIP_CONTROL_EXTENSION_NAME);
             }
+            transformFeedbackEnabled = false;
+            try (var extensions = getAvailableExtension(stack, physicalDevice)) {
+                String extension = EXTTransformFeedback.VK_EXT_TRANSFORM_FEEDBACK_EXTENSION_NAME;
+                if (extensions.stream().anyMatch(e -> extension.equals(e.extensionNameString()))) {
+                    var feedback = VkPhysicalDeviceTransformFeedbackFeaturesEXT.calloc(stack).sType$Default();
+                    var features = VkPhysicalDeviceFeatures2.calloc(stack).sType$Default().pNext(feedback.address());
+                    VK11.vkGetPhysicalDeviceFeatures2(physicalDevice, features);
+                    if (feedback.transformFeedback()) {
+                        feedback.geometryStreams(false);
+                        VkPhysicalDeviceVulkan12Features.npNext(featureChainTail, feedback.address());
+                        enabledExtensions.add(extension);
+                        transformFeedbackEnabled = true;
+                    }
+                }
+            }
             createInfo.ppEnabledExtensionNames(asPointerBuffer(enabledExtensions));
 
 //            Configuration.DEBUG_FUNCTIONS.set(true);
@@ -442,25 +457,19 @@ public abstract class DeviceManager {
     }
 
     /** True after device creation when pipelines may request GL's [-1, 1] clip-space depth. */
+    public static boolean transformFeedbackEnabled;
     public static boolean depthClipControlEnabled;
 
     private static boolean supportsDepthClipControl(VkPhysicalDevice physicalDevice, MemoryStack stack) {
         depthClipControlEnabled = false;
         if (Vulkan.isCompatibilityInstanceMode()) return false;
-        IntBuffer count = stack.ints(0);
-        vkEnumerateDeviceExtensionProperties(physicalDevice, (String) null, count, null);
-        VkExtensionProperties.Buffer extensions = VkExtensionProperties.malloc(count.get(0), stack);
-        vkEnumerateDeviceExtensionProperties(physicalDevice, (String) null, count, extensions);
-        boolean listed = false;
-        for (VkExtensionProperties extension : extensions) {
-            if (EXTDepthClipControl.VK_EXT_DEPTH_CLIP_CONTROL_EXTENSION_NAME.equals(extension.extensionNameString())) {
-                listed = true;
-                break;
+        // Large extension lists can exceed the remaining LWJGL thread stack during device creation.
+        try (var extensions = getAvailableExtension(stack, physicalDevice)) {
+            if (extensions.stream().noneMatch(extension ->
+                    EXTDepthClipControl.VK_EXT_DEPTH_CLIP_CONTROL_EXTENSION_NAME.equals(extension.extensionNameString()))) {
+                Initializer.LOGGER.warn("VK_EXT_depth_clip_control unavailable: GL clip-space depth below 0 will be clipped.");
+                return false;
             }
-        }
-        if (!listed) {
-            Initializer.LOGGER.warn("VK_EXT_depth_clip_control unavailable: GL clip-space depth below 0 will be clipped.");
-            return false;
         }
         VkPhysicalDeviceDepthClipControlFeaturesEXT query = VkPhysicalDeviceDepthClipControlFeaturesEXT.calloc(stack).sType$Default();
         VkPhysicalDeviceFeatures2 features = VkPhysicalDeviceFeatures2.calloc(stack).sType$Default();
@@ -527,16 +536,17 @@ public abstract class DeviceManager {
         Vulkan.checkResult(countResult, "Failed to enumerate device extension count");
 
         VkExtensionProperties.Buffer availableExtensions = VkExtensionProperties.malloc(extensionCount.get(0));
-        Initializer.LOGGER.debug("DeviceManager: enumerate device extensions properties");
-        int propertiesResult = vkEnumerateDeviceExtensionProperties(device, (String) null, extensionCount, availableExtensions);
-        Initializer.LOGGER.debug(
-                "DeviceManager: enumerate device extensions properties result={} count={}",
-                propertiesResult,
-                extensionCount.get(0)
-        );
-        Vulkan.checkResult(propertiesResult, "Failed to enumerate device extensions");
-
-        return availableExtensions;
+        try {
+            int result = vkEnumerateDeviceExtensionProperties(device, (String) null, extensionCount, availableExtensions);
+            Initializer.LOGGER.debug("DeviceManager: enumerate device extensions properties result={} count={}",
+                    result, extensionCount.get(0));
+            Vulkan.checkResult(result, "Failed to enumerate device extensions");
+            availableExtensions.limit(extensionCount.get(0));
+            return availableExtensions;
+        } catch (RuntimeException | Error failure) {
+            availableExtensions.free();
+            throw failure;
+        }
     }
 
     private static Set<String> diagnosticExtensions(MemoryStack stack) {

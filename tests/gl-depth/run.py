@@ -6,10 +6,16 @@ import uuid
 ROOT = Path(__file__).resolve().parents[2]
 OUT = ROOT / 'build' / 'gl-depth-tests' / ('run-' + uuid.uuid4().hex)
 STUBS = {
+ 'net/vulkanmod/integration/opengl/GlFrameSync.java': '''package net.vulkanmod.integration.opengl;
+public final class GlFrameSync {
+    public static <T> T submitAndWait(java.util.function.Supplier<T> read) {
+        throw new AssertionError("CPU test must not submit GPU work");
+    }
+}''',
  'com/mojang/blaze3d/systems/RenderSystem.java': '''package com.mojang.blaze3d.systems; public final class RenderSystem { public static boolean isOnRenderThread(){return true;} }''',
  'net/vulkanmod/integration/opengl/GlCompatState.java': '''package net.vulkanmod.integration.opengl; public final class GlCompatState { public int getInteger(int p){return 0;} public int readFramebuffer(){return 0;} public int drawFramebuffer(){return 0;} public int viewportX(){return 0;} public int viewportY(){return 0;} public int viewportWidth(){return 0;} public int viewportHeight(){return 0;} public int scissorX(){return 0;} public int scissorY(){return 0;} public int scissorWidth(){return 0;} public int scissorHeight(){return 0;} public boolean scissorEnabled(){return false;} public boolean cullEnabled(){return false;} }''',
  'net/vulkanmod/gl/VkGlBuffer.java': '''package net.vulkanmod.gl; public final class VkGlBuffer { public static Object getPixelPackBufferBound(){return null;} }''',
- 'net/vulkanmod/gl/VkGlFramebuffer.java': '''package net.vulkanmod.gl; import net.vulkanmod.vulkan.texture.VulkanImage; public final class VkGlFramebuffer { public static VulkanImage getReadDepthAttachment(){VulkanImage image=new VulkanImage(); image.width=854; image.height=480; image.format=126; return image;} public static void bindFramebuffer(int t,int id){throw new AssertionError("CPU test must not bind GPU");} }''',
+ 'net/vulkanmod/gl/VkGlFramebuffer.java': '''package net.vulkanmod.gl; import net.vulkanmod.vulkan.texture.VulkanImage; public final class VkGlFramebuffer { public static boolean readUsesGlRows(){return false;} public static VulkanImage getReadDepthAttachment(){VulkanImage image=new VulkanImage(); image.width=854; image.height=480; image.format=126; return image;} public static void bindFramebuffer(int t,int id){throw new AssertionError("CPU test must not bind GPU");} }''',
  'net/vulkanmod/vulkan/texture/VulkanImage.java': '''package net.vulkanmod.vulkan.texture; public final class VulkanImage { public int width,height,format; public long getId(){return 0;} }''',
  'net/vulkanmod/vulkan/texture/ImageUtil.java': '''package net.vulkanmod.vulkan.texture; import java.nio.ByteBuffer; public final class ImageUtil { public static ByteBuffer downloadDepthPixel(VulkanImage i,int x,int y){throw new AssertionError("CPU test must not call GPU copy");} }''',
  'net/vulkanmod/vulkan/shader/Pipeline.java': '''package net.vulkanmod.vulkan.shader; public class Pipeline {}''',

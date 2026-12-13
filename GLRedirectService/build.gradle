@@ -15,34 +15,40 @@ sourceSets {
     main {
         java.srcDirs = ['src/service/java']
         resources.srcDirs = ['src/service/resources']
+        resources.exclude 'glredirect/vulkanmod_gl_redirect_mappings.json'
     }
 }
+
+// Keep bootstrap logic identical without a split package between ModLauncher's SERVICE and GAME layers.
+def launchSources = tasks.register('prepareLaunchSources', Sync) {
+    from(rootProject.file('src/main/java')) {
+        include 'net/vulkanmod/backend/BackendSelection.java', 'net/vulkanmod/backend/RenderBackend.java',
+                'net/vulkanmod/integration/embeddium/EmbeddiumRendererToggle.java'
+    }
+    from('src/main/java') { include '**/GlRedirectLaunchState.java', '**/integration/launch/*.java' }
+    filteringCharset = 'UTF-8'
+    filter { line -> line.replace('net.vulkanmod.', 'net.vulkanmod.glredirect.bootstrap.') }
+    into layout.buildDirectory.dir('generated/launch')
+}
+sourceSets.main.java.srcDir(launchSources)
 
 tasks.withType(JavaCompile).configureEach {
     options.encoding = 'UTF-8'
     options.release = 17
 }
 
-// Launcher APIs are provided by the BOOT layer at runtime and never bundled. They are referenced from the local
-// Gradle cache (already populated by ForgeGradle for Forge 47.4.10) so this module never triggers a download.
-def cachedJar = { String group, String artifact, String version ->
-    def directory = new File(gradle.gradleUserHomeDir, "caches/modules-2/files-2.1/${group}/${artifact}/${version}")
-    def jars = directory.isDirectory() ? fileTree(directory) { include "**/${artifact}-${version}.jar" }.files : [] as Set
-    if (jars.size() != 1) {
-        throw new GradleException("Expected exactly one cached ${group}:${artifact}:${version} jar under ${directory}; found ${jars.size()}. No download is attempted.")
-    }
-    return jars.iterator().next()
-}
-
+// Launcher APIs are provided by the BOOT layer at runtime and never bundled.
+// Resolve them from remote Maven repositories so clean builds do not depend on prepopulated local caches.
 dependencies {
-    compileOnly files(
-            cachedJar('cpw.mods', 'modlauncher', '10.0.9'),
-            cachedJar('cpw.mods', 'securejarhandler', '2.1.10'),
-            cachedJar('net.minecraftforge', 'fmlloader', '1.20.1-47.4.10'),
-            cachedJar('net.minecraftforge', 'forgespi', '7.0.1'),
-            cachedJar('org.ow2.asm', 'asm', '9.8'),
-            cachedJar('org.ow2.asm', 'asm-tree', '9.8'),
-            cachedJar('org.apache.logging.log4j', 'log4j-api', '2.19.0'))
+    compileOnly('org.apache.maven:maven-artifact:3.8.5') { transitive = false }
+    compileOnly('cpw.mods:modlauncher:10.0.9') { transitive = false }
+    compileOnly('cpw.mods:securejarhandler:2.1.10') { transitive = false }
+    compileOnly('net.minecraftforge:mergetool:1.1.7:api') { transitive = false }
+    compileOnly('net.minecraftforge:fmlloader:1.20.1-47.4.10') { transitive = false }
+    compileOnly('net.minecraftforge:forgespi:7.0.1') { transitive = false }
+    compileOnly('org.ow2.asm:asm:9.8') { transitive = false }
+    compileOnly('org.ow2.asm:asm-tree:9.8') { transitive = false }
+    compileOnly('org.apache.logging.log4j:log4j-api:2.19.0') { transitive = false }
 }
 
 tasks.named('jar', Jar).configure {

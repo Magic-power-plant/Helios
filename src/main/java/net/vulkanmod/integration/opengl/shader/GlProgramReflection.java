@@ -113,7 +113,9 @@ public final class GlProgramReflection {
         };
     }
     private static int samplerGlType(String type) {
-        return switch(type){case "sampler2D"->0x8B5E;case "sampler3D"->0x8B5F;case "samplerCube"->0x8B60;case "sampler2DShadow"->0x8B62;case "sampler2DArray"->0x8DC1;case "sampler2DArrayShadow"->0x8DC4;case "samplerCubeShadow"->0x8DC5;
+        return switch(type){case "sampler2DMS" -> 0x9108; case "isampler2DMS" -> 0x9109; case "usampler2DMS" -> 0x910A;
+            case "sampler2DMSArray" -> 0x910B; case "isampler2DMSArray" -> 0x910C; case "usampler2DMSArray" -> 0x910D;
+            case "sampler2D"->0x8B5E;case "sampler3D"->0x8B5F;case "samplerCube"->0x8B60;case "sampler2DShadow"->0x8B62;case "sampler2DArray"->0x8DC1;case "sampler2DArrayShadow"->0x8DC4;case "samplerCubeShadow"->0x8DC5;
             case "isampler2D"->0x8DCA;case "isampler3D"->0x8DCB;case "isamplerCube"->0x8DCC;case "isampler2DArray"->0x8DCF;
             case "usampler2D"->0x8DD2;case "usampler3D"->0x8DD3;case "usamplerCube"->0x8DD4;case "usampler2DArray"->0x8DD7;
             case "sampler1D"->0x8B5D;case "sampler1DShadow"->0x8B61;case "isampler1D"->0x8DC9;case "usampler1D"->0x8DD1;

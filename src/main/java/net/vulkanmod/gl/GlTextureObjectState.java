@@ -23,7 +23,8 @@ public final class GlTextureObjectState {
         return switch(dims){case 1->t==TEXTURE_1D;case 2->t==TEXTURE_2D||cubeFace(t);case 3->t==TEXTURE_3D||t==TEXTURE_2D_ARRAY;default->false;};
     }
     /** Every target BindTexture accepts: image targets plus buffer textures, which own no image. */
-    public static boolean bindableTarget(int t){return supportedTarget(t)||t==TEXTURE_BUFFER;}
+    public static boolean multisample(int t) { return t == 0x9100 || t == 0x9102; }
+    public static boolean bindableTarget(int t){return supportedTarget(t)||multisample(t)||t==TEXTURE_BUFFER;}
     public static boolean cubeFace(int t){return t>=POSITIVE_X&&t<=NEGATIVE_Z;}
     public static int bindingTarget(int t){return cubeFace(t)?TEXTURE_CUBE_MAP:t;}
     private static void changed(){net.vulkanmod.integration.opengl.GlDrawStateVersion.resourceChanged();}

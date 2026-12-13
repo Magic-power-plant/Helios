@@ -802,6 +802,14 @@ public class VulkanImage {
             }
         }
 
+        destroyViews();
+        MemoryManager.freeImage(this.id, this.allocation);
+        this.id = 0L;
+        this.allocation = 0L;
+    }
+
+    /** Swapchain images also own views created by GL framebuffer queries. */
+    public void destroyViews() {
         vkDestroyImageView(Vulkan.getVkDevice(), this.mainImageView, null);
         this.mainImageView = 0L;
 
@@ -820,11 +828,6 @@ public class VulkanImage {
         }
         for (long view : this.subresourceViews.values()) vkDestroyImageView(Vulkan.getVkDevice(), view, null);
         this.subresourceViews.clear();
-
-        MemoryManager.freeImage(this.id, this.allocation);
-
-        this.id = 0L;
-        this.allocation = 0L;
     }
 
     /** Legacy callers inspect the base mip; this does not imply uniform mip layouts. */

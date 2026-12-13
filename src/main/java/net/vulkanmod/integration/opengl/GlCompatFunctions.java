@@ -29,14 +29,20 @@ public final class GlCompatFunctions {
     }
 
     public static void enable(int cap) {
-        VRenderSystem.enableCapability(cap);
+        if (cap == 0x8C89) { GlTransformFeedback.discard = true; return; }
+        if (GlLegacy.context.capability(cap)) { GlLegacy.context.enable(cap, true); return; }
+        if (!GlLegacy.context.capture(() -> VRenderSystem.enableCapability(cap))) VRenderSystem.enableCapability(cap);
     }
 
     public static void disable(int cap) {
-        VRenderSystem.disableCapability(cap);
+        if (cap == 0x8C89) { GlTransformFeedback.discard = false; return; }
+        if (GlLegacy.context.capability(cap)) { GlLegacy.context.enable(cap, false); return; }
+        if (!GlLegacy.context.capture(() -> VRenderSystem.disableCapability(cap))) VRenderSystem.disableCapability(cap);
     }
 
     public static boolean isEnabled(int cap) {
+        if (cap == 0x8C89) return GlTransformFeedback.discard;
+        if (GlLegacy.context.capability(cap)) return GlLegacy.context.enabled(cap);
         return VRenderSystem.getCompatState().isEnabled(cap);
     }
 

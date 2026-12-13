@@ -11,6 +11,7 @@ New-Item -ItemType Directory -Force -Path $classes | Out-Null
 $inputs = @(Get-ChildItem (Join-Path $PSScriptRoot 'stubs') -Recurse -File -Filter '*.java' | ForEach-Object FullName)
 $inputs += Join-Path $repo 'src/main/java/net/vulkanmod/integration/OpenGlOnlyMixinGate.java'
 $inputs += Join-Path $repo 'src/main/java/net/vulkanmod/integration/immediatelyfast/ImmediatelyFastApiBridge.java'
+$inputs += Join-Path $repo 'GLRedirectService/src/main/java/net/vulkanmod/integration/launch/MixinCancellations.java'
 $inputs += Join-Path $PSScriptRoot 'ImmediatelyFastRegressionTest.java'
 & $Javac '--release' '17' '-encoding' 'UTF-8' '-cp' $jar '-d' $classes @inputs
 if ($LASTEXITCODE -ne 0) { throw "ImmediatelyFast test compilation failed ($LASTEXITCODE)" }

@@ -1,55 +1,44 @@
 package net.vulkanmod.integration;
 
 import com.bawnorton.mixinsquared.canceller.MixinCancellerRegistrar;
+import net.vulkanmod.integration.launch.MixinCancellations;
+
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.util.regex.Pattern;
 
 public final class OpenGlOnlyMixinGate {
-    private OpenGlOnlyMixinGate() {
+    private static final Pattern LEGACY = Pattern.compile("(^|[.])(iris|oculus|iris_like)[.]", Pattern.CASE_INSENSITIVE);
+    private static final System.Logger LOG = System.getLogger("VulkanMod");
+    private static boolean registered;
+
+    private OpenGlOnlyMixinGate() {}
+
+    public static synchronized void register(MixinCancellations index) {
+        if (registered) return;
+        MixinCancellerRegistrar.register((targets, mixin) -> {
+            String source = index.source(mixin);
+            boolean legacy = !mixin.startsWith("net.vulkanmod.") && LEGACY.matcher(mixin).find();
+            if (source == null && legacy && dependsOnIris(mixin)) source = "oculus.shaders";
+            if (legacy && source == null)
+                LOG.log(System.Logger.Level.INFO, "VULKANMOD_MIXIN_DELTA legacy=cancel current=allow mixin={0}", mixin);
+            if (source != null)
+                LOG.log(System.Logger.Level.DEBUG, "VULKANMOD_MIXIN_CANCEL rule={0} mixin={1}", source, mixin);
+            return source != null;
+        });
+        registered = true;
     }
 
-    public static void registerFabricRendererBridge() {
-        // Keep the API's BakedModel interface and Indigo's renderer/material registration.
-        // These four hooks own Indigo-specific contexts or vanilla chunk building; Vulkan supplies them instead.
-        MixinCancellerRegistrar.register((targets, mixin) ->
-                mixin.equals("net.fabricmc.fabric.mixin.client.indigo.renderer.BakedModelMixin")
-                        || mixin.equals("net.fabricmc.fabric.mixin.client.indigo.renderer.BlockModelRendererMixin")
-                        || mixin.equals("net.fabricmc.fabric.mixin.client.indigo.renderer.ItemRendererMixin")
-                        || mixin.equals("net.fabricmc.fabric.mixin.client.indigo.renderer.ChunkBuilderBuiltChunkRebuildTaskMixin"));
-    }
-
-    public static void register() {
-        // TODO: 光影待处理。接入 Vulkan 光影管线后再启用相应的 Oculus 渲染阶段。
-        MixinCancellerRegistrar.register((targets, mixin) ->
-                mixin.startsWith("net.irisshaders.iris.mixin.")
-                        || (mixin.startsWith("net.irisshaders.iris.compat.") && mixin.contains(".mixin."))
-                        || mixin.startsWith("net.irisshaders.batchedentityrendering.mixin.")
-                        || mixin.startsWith("top.leonx.irisflw.mixin.")
-                        || mixin.startsWith("top.leonx.irisflw.forge.mixin.")
-                        || mixin.startsWith("me.srrapero720.chloride.mixins.")
-                        || mixin.startsWith("com.moepus.flerovium.mixins.")
-                        // Third-party mixins that target the mixins cancelled above (MixinSquared) would fail to
-                        // find their handler with defaultRequire 1, so they go with them.
-                        || mixin.startsWith("forge.fun.qu_an.minecraft.asyncparticles.client.mixin.compat.forge.flerovium.")
-                        // Other mods' Oculus/Iris compat mixins assume Oculus's mixins applied (e.g. casting
-                        // RenderType to its BlendingStateHolder duck interface, ShoulderSurfing's SheetsMixin).
-                        // With those cancelled, treat Oculus as absent for every such compat package.
-                        || isOculusCompatMixin(mixin)
-                        // Accelerated Rendering replaces MC buffers with GL compute/DSA/SSBO paths. Its own
-                        // availability switch is forced off separately so reload listeners skip GL setup.
-                        || mixin.startsWith("com.github.argon4w.acceleratedrendering.")
-                        // Cancel rendering hooks, not ImmediatelyFast's plugin or Forge mod construction.
-                        || mixin.startsWith("net.raphimc.immediatelyfast.injection.mixins.")
-                        || mixin.startsWith("net.raphimc.immediatelyfast.forge.injection.mixins."));
-    }
-
-    /** A third-party mixin in a package segment named iris, oculus or iris_like (any case). */
-    static boolean isOculusCompatMixin(String mixin) {
-        if (mixin.startsWith("net.vulkanmod.")) return false;
-        String[] segments = mixin.split("\\.");
-        // The last segment is the class name; only packages count.
-        for (int i = 0; i < segments.length - 1; i++) {
-            String s = segments[i].toLowerCase(java.util.Locale.ROOT);
-            if (s.equals("iris") || s.equals("oculus") || s.equals("iris_like")) return true;
+    // Read the original class resource, without initializing an optional mod or its mixin.
+    private static boolean dependsOnIris(String name) {
+        try (var input = OpenGlOnlyMixinGate.class.getClassLoader().getResourceAsStream(name.replace('.', '/') + ".class")) {
+            if (input == null) return false;
+            String constants = new String(input.readAllBytes(), StandardCharsets.ISO_8859_1).replace('/', '.');
+            return constants.contains("net.irisshaders.iris.") || constants.contains("net.coderbot.iris.")
+                    || constants.contains("net.irisshaders.batchedentityrendering.");
+        } catch (IOException error) {
+            LOG.log(System.Logger.Level.WARNING, "Cannot inspect " + name, error);
+            return false;
         }
-        return false;
     }
 }

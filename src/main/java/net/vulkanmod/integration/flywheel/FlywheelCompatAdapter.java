@@ -8,7 +8,7 @@ import java.lang.reflect.Method;
 
 /**
  * Read-only boundary for optional Flywheel versions. Flywheel chooses its own backend from the capabilities the GL
- * compat layer reports (OpenGL 3.3 core + GL_ARB_shader_bit_encoding selects its instancing backend); nothing here
+ * compat layer reports. Nothing here
  * forces a backend or initializes Flywheel classes. Its GlCompat must initialize only after the semantic provider is
  * installed, so it is never touched before then.
  */

@@ -220,7 +220,12 @@ public final class GlProgramNativeTest {
                 default -> "vec3(0.25,0.5,0.75)";
             };
             // Buffer textures have no filtered lookup: texelFetch is their only access.
-            String lookup=type.buffer()?"texelFetch(image,3)":"texture(image,"+coordinate+")";
+            boolean ms = type.target() == 0x9100 || type.target() == 0x9102;
+            String lookup = switch (type.target()) {
+                case 0x9100 -> "texelFetch(image,ivec2(1),0)";
+                case 0x9102 -> "texelFetch(image,ivec3(1),0)";
+                default -> type.buffer() ? "texelFetch(image,3)" : "texture(image," + coordinate + ")";
+            };
             int fragment=shader(store,0x8B30,"#version 330 core\nuniform "+type.glsl()+" image; out vec4 color; void main(){color=vec4("+lookup+");}");
             int p=program(store,vertex,fragment);store.useProgram(p);var exe=store.currentExecutable();
             check(exe.samplers().size()==1,"one native active sampler "+type);
@@ -228,7 +233,7 @@ public final class GlProgramNativeTest {
             check(sampler.type().equals(type.glsl())&&sampler.target()==type.target()&&sampler.typeInfo()==type,"real sampler type/target "+sampler);
             check(sampler.integer()==type.integer()&&sampler.unsigned()==type.unsigned()&&sampler.shadow()==type.shadow(),"numeric/shadow metadata "+type);
             check(sampler.image().dim()==type.dim()&&sampler.image().arrayed()==type.arrayed()&&sampler.image().depth()==(type.shadow()?1:0),"actual OpTypeImage dimensions "+type);
-            check(sampler.image().numericType()==type.numericType()&&sampler.image().width()==32&&!sampler.image().multisampled(),"actual sampled scalar type "+type);
+            check(sampler.image().numericType()==type.numericType()&&sampler.image().width()==32&&sampler.image().multisampled()==ms,"actual sampled scalar type "+type);
             check(sampler.stages()==16,"optimized unused vertex prefix absent "+type);
             var reflected=net.vulkanmod.integration.opengl.shader.GlSamplerReflection.reflect(exe.fragmentSpirv());
             check(reflected.get(sampler.binding()).equals(sampler.image()),"metadata comes from emitted SPIRV "+type);
@@ -270,7 +275,7 @@ public final class GlProgramNativeTest {
         store.uniformInts(store.getUniformLocation(mp,"second"),1);check(me.samplerUnitsCompatible(),"different units resolve type conflict");
         int same=shader(store,0x8B30,"#version 330 core\nuniform samplerCube first;uniform samplerCube second;out vec4 color;void main(){color=texture(first,vec3(1))+texture(second,vec3(1));}");
         int sp=program(store,vertex,same);store.useProgram(sp);check(store.currentExecutable().samplerUnitsCompatible(),"same sampler type may share unit");
-        for(String type:List.of("sampler1DArray","sampler2DMS","sampler2DRect")) {
+        for(String type:List.of("sampler1DArray","sampler2DRect")) {
             int f=shader(store,0x8B30,"#version 330 core\nuniform "+type+" image;out vec4 color;void main(){color=vec4(1);}");
             int p=store.createProgram();store.attachShader(p,vertex);store.attachShader(p,f);store.linkProgram(p);
             check(store.getProgrami(p,0x8B82)==0&&store.getProgramInfoLog(p,65536).contains("unsupported sampler"),"phase two sampler rejected "+type);

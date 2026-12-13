@@ -117,14 +117,14 @@ public final class VkDeviceBackend implements GpuDeviceBackend {
             return () -> {};
         }
         VkCommandBuffer commandBuffer = Renderer.getCommandBuffer();
-        long frame = Renderer.getInstance().getFrameSerial();
+        long submission = Renderer.getInstance().getSubmissionSerial();
         try (MemoryStack stack = MemoryStack.stackPush()) {
             var debugLabel = VkDebugUtilsLabelEXT.calloc(stack).sType$Default().pLabelName(stack.UTF8(label));
             vkCmdBeginDebugUtilsLabelEXT(commandBuffer, debugLabel);
         }
         return () -> {
             if (Renderer.isRecording() && Renderer.getCommandBuffer() == commandBuffer
-                    && Renderer.getInstance().getFrameSerial() == frame) {
+                    && Renderer.getInstance().getSubmissionSerial() == submission) {
                 vkCmdEndDebugUtilsLabelEXT(commandBuffer);
             }
         };
@@ -248,7 +248,7 @@ public final class VkDeviceBackend implements GpuDeviceBackend {
                     0, null, barrier, null);
 
             src.image.transitionImageLayout(stack, commandBuffer, mipLevel, previousLayout);
-            MemoryManager.getInstance().addSubmissionOp(renderer.getFrameSerial(), () -> {
+            MemoryManager.getInstance().addSubmissionOp(renderer.getSubmissionSerial(), () -> {
                 try {
                     if (this.closed) {
                         onCancel.run();

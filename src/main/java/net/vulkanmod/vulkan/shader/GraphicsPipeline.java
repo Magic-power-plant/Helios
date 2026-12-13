@@ -42,8 +42,10 @@ public class GraphicsPipeline extends Pipeline {
      * separate so compatibility state cannot invert stock Minecraft meshes.
      */
     private final int frontFace;
+    private final boolean rasterizerDiscard;
     GraphicsPipeline(Builder builder) {
         super(builder.shaderPath);
+        rasterizerDiscard = builder.rasterizerDiscard;
         this.buffers = builder.UBOs;
         this.storageBuffers = builder.storageBuffers;
         if (builder.texelBuffers != null) this.texelBuffers = builder.texelBuffers;
@@ -111,7 +113,7 @@ public class GraphicsPipeline extends Pipeline {
             boolean hasTessellation = tessControlShaderModule != 0 || tessEvaluationShaderModule != 0;
             Validate.isTrue(!hasTessellation || (tessControlShaderModule != 0 && tessEvaluationShaderModule != 0),
                     "Tessellation pipeline is missing one of its shader stages");
-            int shaderStageCount = 2 + (hasTessellation ? 2 : 0) + (geomShaderModule != 0 ? 1 : 0);
+            int shaderStageCount = (rasterizerDiscard ? 1 : 2) + (hasTessellation ? 2 : 0) + (geomShaderModule != 0 ? 1 : 0);
             VkPipelineShaderStageCreateInfo.Buffer shaderStages = VkPipelineShaderStageCreateInfo.calloc(shaderStageCount, stack);
 
             VkPipelineShaderStageCreateInfo vertShaderStageInfo = shaderStages.get(0);
@@ -143,12 +145,13 @@ public class GraphicsPipeline extends Pipeline {
                 geomShaderStageInfo.pName(entryPoint);
             }
 
-            VkPipelineShaderStageCreateInfo fragShaderStageInfo = shaderStages.get(nextStageIndex);
-
-            fragShaderStageInfo.sType(VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO);
-            fragShaderStageInfo.stage(VK_SHADER_STAGE_FRAGMENT_BIT);
-            fragShaderStageInfo.module(fragShaderModule);
-            fragShaderStageInfo.pName(entryPoint);
+            if (!rasterizerDiscard) {
+                shaderStages.get(nextStageIndex)
+                        .sType(VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO)
+                        .stage(VK_SHADER_STAGE_FRAGMENT_BIT)
+                        .module(fragShaderModule)
+                        .pName(entryPoint);
+            }
 
             // ===> VERTEX STAGE <===
 
@@ -199,7 +202,7 @@ public class GraphicsPipeline extends Pipeline {
             VkPipelineRasterizationStateCreateInfo rasterizer = VkPipelineRasterizationStateCreateInfo.calloc(stack);
             rasterizer.sType(VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO);
             rasterizer.depthClampEnable(false);
-            rasterizer.rasterizerDiscardEnable(false);
+            rasterizer.rasterizerDiscardEnable(rasterizerDiscard);
             net.vulkanmod.integration.opengl.GlSmallStateDescription.rasterization(rasterizer,polygonMode);
             rasterizer.lineWidth(1.0f);
             rasterizer.cullMode(cullMode);
@@ -253,8 +256,8 @@ public class GraphicsPipeline extends Pipeline {
             VkPipelineDynamicStateCreateInfo dynamicStates = VkPipelineDynamicStateCreateInfo.calloc(stack);
             dynamicStates.sType(VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO);
 
-            dynamicStates.pDynamicStates(stack.ints(net.vulkanmod.integration.opengl.GlSmallStateDescription.dynamicStates(
-                    topology == VK_PRIMITIVE_TOPOLOGY_LINE_LIST || polygonMode == VK_POLYGON_MODE_LINE)));
+            // Renderer replays line width on every small-state change, including triangle draws.
+            dynamicStates.pDynamicStates(stack.ints(net.vulkanmod.integration.opengl.GlSmallStateDescription.dynamicStates(true)));
 
             VkGraphicsPipelineCreateInfo.Buffer pipelineInfo = VkGraphicsPipelineCreateInfo.calloc(1, stack);
             pipelineInfo.sType(VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO);

@@ -3,19 +3,13 @@ package net.vulkanmod.integration.opengl;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL20;
 
-/**
- * The one set of identification strings the compatibility layer reports, shared by the semantic function provider
- * (native glGetString) and the call-site dispatch (LWJGL's String-returning glGetString), so a mod sees the same
- * answer on either path. The context reports OpenGL 3.3 core profile; {@link #EXTENSION_NAMES} lists every advertised
- * extension (GL_EXTENSIONS through glGetStringi, as core contexts require).
- */
+/** The semantic provider and call-site wrappers read the same frozen identity. */
 public final class GlCompatStrings {
     public static final String VENDOR = "VulkanMod";
     public static final String RENDERER = "VulkanMod Vulkan Compatibility Renderer";
-    public static final String VERSION = "3.3 VulkanMod Compatibility";
     public static final String SHADING_LANGUAGE_VERSION = "3.30 VulkanMod Compatibility";
     /** GL_ARB_shader_bit_encoding: floatBitsToInt/intBitsToFloat family, part of the GLSL 3.30 the compiler accepts. */
-    public static final java.util.List<String> EXTENSION_NAMES = java.util.List.of("GL_ARB_shader_bit_encoding");
+    public static final java.util.List<String> EXTENSION_NAMES = GlCompatCapabilities.current().extensions();
     public static final String EXTENSIONS = String.join(" ", EXTENSION_NAMES);
 
     private GlCompatStrings() {
@@ -26,7 +20,7 @@ public final class GlCompatStrings {
         return switch (name) {
             case GL11.GL_VENDOR -> VENDOR;
             case GL11.GL_RENDERER -> RENDERER;
-            case GL11.GL_VERSION -> VERSION;
+            case GL11.GL_VERSION -> GlCompatCapabilities.current().version();
             case GL20.GL_SHADING_LANGUAGE_VERSION -> SHADING_LANGUAGE_VERSION;
             case GL11.GL_EXTENSIONS -> EXTENSIONS;
             default -> null;

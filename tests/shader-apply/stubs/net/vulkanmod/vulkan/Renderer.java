@@ -4,6 +4,7 @@ import test.shaderapply.Trace;
 public class Renderer {
  private static final Renderer INSTANCE=new Renderer(); private static final Drawer DRAWER=new Drawer(); public Pipeline bound; public boolean failBind,failUbo,failDraw; public GraphicsPipeline uploaded;
  public static Renderer getInstance(){return INSTANCE;}
+ public void uploadAndBindUBOsScoped(GraphicsPipeline p){throw new AssertionError("Unexpected GL scope");}
  public static Drawer getDrawer(){return DRAWER;}
  public net.vulkanmod.vulkan.framebuffer.Framebuffer framebuffer;
  public net.vulkanmod.vulkan.framebuffer.Framebuffer getBoundFramebuffer(){return framebuffer;}

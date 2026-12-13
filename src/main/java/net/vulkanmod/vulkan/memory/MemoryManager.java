@@ -332,8 +332,8 @@ public class MemoryManager {
 
     public synchronized void addGpuRetirementOp(Runnable runnable) {
         Renderer renderer = Renderer.getInstance();
-        if (renderer != null && renderer.getFrameSerial() > 0L) {
-            this.retirementQueue.retireAfterSubmission(renderer.getFrameSerial(), runnable);
+        if (renderer != null && renderer.getSubmissionSerial() > 0L) {
+            this.retirementQueue.retireAfterSubmission(renderer.getSubmissionSerial(), runnable);
         } else {
             this.retirementQueue.retireAfterFrame(currentFrame, runnable);
         }

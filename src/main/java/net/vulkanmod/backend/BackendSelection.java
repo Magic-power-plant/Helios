@@ -1,6 +1,8 @@
 package net.vulkanmod.backend;
 
 import net.minecraftforge.fml.loading.FMLPaths;
+import net.minecraftforge.fml.loading.LoadingModList;
+import net.vulkanmod.integration.opengl.GlRedirectLaunchState;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
@@ -44,10 +46,15 @@ public final class BackendSelection {
     private BackendSelection() {
     }
 
+    /** The transformation service runs before Embeddium reads its mixin settings. */
+    public static synchronized void prepareBeforeScan() {
+        if (active == null) resolve(true);
+    }
+
     /** Backend used by this session. Fixed after the first call. */
     public static synchronized RenderBackend active() {
         if (active == null) {
-            resolve();
+            resolve(false);
         }
         return active;
     }
@@ -63,7 +70,7 @@ public final class BackendSelection {
     /** Backend the next launch will use. */
     public static synchronized RenderBackend next() {
         if (active == null) {
-            resolve();
+            resolve(false);
         }
         return next;
     }
@@ -116,7 +123,15 @@ public final class BackendSelection {
         }
     }
 
-    private static void resolve() {
+    private static void resolve(boolean beforeScan) {
+        var frozen = GlRedirectLaunchState.current();
+        if (frozen != null) {
+            active = frozen.vulkanBackend() ? RenderBackend.VULKAN : RenderBackend.OPENGL;
+            next = frozen.nextVulkan() ? RenderBackend.VULKAN : RenderBackend.OPENGL;
+            fellBackToOpenGl = frozen.fallback();
+            embeddiumNeedsRestart = frozen.embeddiumRestart();
+            return;
+        }
         RenderBackend fromFile = readFile();
         next = fromFile != null ? fromFile : DEFAULT;
 
@@ -143,7 +158,14 @@ public final class BackendSelection {
             LOGGER.info("Rendering backend: {} (from {})", active.id(), fromFile != null ? FILE_NAME : "default");
         }
 
-        if (net.vulkanmod.integration.embeddium.EmbeddiumCompat.isLoaded()) {
+        if (hasEmbeddium()) {
+            if (beforeScan) {
+                // The current override may differ from the saved next launch. Oculus also reads these
+                // mixin decisions, so configure this launch before publishing the renderer choice.
+                net.vulkanmod.integration.embeddium.EmbeddiumRendererToggle.sync(configDir(), active == RenderBackend.VULKAN);
+                if (active == RenderBackend.OPENGL
+                        || net.vulkanmod.integration.embeddium.EmbeddiumRendererToggle.isRendererDisabled(configDir())) return;
+            }
             // Embeddium read its mixin settings at this launch's start (or is about to): if they still enable its
             // renderer, running Vulkan alongside it would crash. Use OpenGL once; the settings are fixed below.
             if (active == RenderBackend.VULKAN
@@ -159,9 +181,16 @@ public final class BackendSelection {
 
     /** Embeddium's mixin settings follow the backend of the next launch. */
     private static void syncEmbeddium() {
-        if (net.vulkanmod.integration.embeddium.EmbeddiumCompat.isLoaded()) {
+        if (hasEmbeddium()) {
             net.vulkanmod.integration.embeddium.EmbeddiumRendererToggle.sync(configDir(), next == RenderBackend.VULKAN);
         }
+    }
+
+    private static boolean hasEmbeddium() {
+        var launch = GlRedirectLaunchState.current();
+        if (launch != null) return launch.mods().has("embeddium");
+        var mods = LoadingModList.get();
+        return mods != null && mods.getModFileById("embeddium") != null;
     }
 
     private static RenderBackend readFile() {

@@ -249,7 +249,7 @@ public final class ServiceRegressionTest implements Opcodes {
         check(signatures == 158, "all 158 phase-one LWJGL 3.3.1 texture signatures audited: " + signatures);
         check(rules.isMapped("org/lwjgl/opengl/GL11C", "glTexImage1D", "(IIIIIIIJ)V"), "1D textures mapped");
         check(rules.isMapped("org/lwjgl/opengl/GL30C", "glFramebufferTexture1D", "(IIIII)V"), "1D framebuffer attachment mapped");
-        check(!rules.isMapped("org/lwjgl/opengl/GL32C", "glTexImage2DMultisample", "(IIIIIZ)V"), "multisample textures remain a phase-two gap");
+        check(rules.isMapped("org/lwjgl/opengl/GL32C", "glTexImage2DMultisample", "(IIIIIZ)V"), "multisample texture storage is mapped");
         check(rules.isMapped("org/lwjgl/opengl/GL31C", "glTexBuffer", "(III)V"), "texture buffers mapped");
     }
 
@@ -404,14 +404,21 @@ public final class ServiceRegressionTest implements Opcodes {
         verify(covered);
         check(rewriter.rewrite(covered).outcome() == GlCallRewriter.Outcome.NO_GL, "second pass is a no-op");
 
+        ClassNode legacy = newClass("thirdparty/Legacy");
+        direct(legacy, "immediate", "org/lwjgl/opengl/GL11", "glBegin", "(I)V");
+        direct(legacy, "end", "org/lwjgl/opengl/GL11", "glEnd", "()V");
+        check(rewriter.rewrite(legacy).direct() == 2 && legacy.visibleAnnotations.size() == 1
+                && legacy.visibleAnnotations.get(0).desc.endsWith("/GlLegacyEntry;"), "legacy scope marker");
+        check(rewriter.rewrite(legacy).outcome() == GlCallRewriter.Outcome.NO_GL, "legacy second pass");
+
         ClassNode mixed = newClass("thirdparty/Mixed");
         direct(mixed, "bind", "org/lwjgl/opengl/GL30", "glBindFramebuffer", "(II)V");
-        direct(mixed, "tf", "org/lwjgl/opengl/GL30", "glEndTransformFeedback", "()V"); // transform feedback stays unmapped
+        direct(mixed, "compute", "org/lwjgl/opengl/GL43", "glDispatchCompute", "(III)V");
         byte[] before = bytes(mixed);
         result = rewriter.rewrite(mixed);
         check(result.outcome() == GlCallRewriter.Outcome.INCOMPLETE && result.unmapped() == 1, "mixed class incomplete: " + result);
         check(Arrays.equals(before, bytes(mixed)), "incomplete class bytecode untouched");
-        check(result.missing().equals(List.of("org/lwjgl/opengl/GL30.glEndTransformFeedback()V")), "missing signature reported: " + result.missing());
+        check(result.missing().equals(List.of("org/lwjgl/opengl/GL43.glDispatchCompute(III)V")), "missing signature reported: " + result.missing());
         check(result.direct() == 0, "no rewrite counted for an incomplete class");
 
         ClassNode wrongShape = newClass("thirdparty/WrongShape");
@@ -460,6 +467,16 @@ public final class ServiceRegressionTest implements Opcodes {
 
     private static void testScanner() throws Exception {
         GlCandidateScanner scanner = new GlCandidateScanner(rules);
+        var guarded = new GlCandidateScanner(rules, Map.of("icyllis.modernui.", "native-bridge"),
+                Map.of("icyllis.arc3d.opengl.GLCaps_GL", "modernui.context"));
+        var candidates = new HashSet<String>();
+        var exclusions = new HashMap<String, String>();
+        for (String name : List.of("icyllis/arc3d/opengl/GLCaps_GL", "icyllis/modernui/Test", "icyllis/modernui2/Test")) {
+            guarded.scanClass(withCall(name, "org/lwjgl/opengl/GL11", "glEnable", "(I)V").bytes,
+                    candidates, new HashMap<>(), exclusions);
+        }
+        check(candidates.equals(Set.of("icyllis.modernui2.Test")), "native prefix boundary");
+        check("modernui.context".equals(exclusions.get("icyllis.arc3d.opengl.GLCaps_GL")), "explicit Arc3D protection");
         Path root = Files.createTempDirectory("glredirect-scan");
         try {
             write(root, plain("thirdparty/Plain"));
@@ -581,15 +598,12 @@ public final class ServiceRegressionTest implements Opcodes {
                 List<String> gaps = unmapped.apply(version.group(1));
                 check(gaps.isEmpty(), claimed + " claimed but not fully mapped: " + gaps);
             }
-            // The guard really measures: GL 3.0 (transform feedback, conditional render) and GL 3.2 (multisample
-            // textures) still have unmapped entry points, so they stay unclaimed while 3.3 is complete and claimed.
-            for (String open : List.of("30", "32")) {
+            for (String open : List.of("30", "31", "32", "33")) {
                 List<String> gaps = unmapped.apply(open);
-                check(!gaps.isEmpty() && !net.vulkanmod.integration.opengl.GlCompatCapabilities.isSupported("OpenGL" + open),
-                        "OpenGL" + open + " is not claimed while " + gaps.size() + " functions are unmapped: " + gaps);
+                check(gaps.isEmpty(), "unmapped GL" + open + " functions: " + gaps);
+                check(!net.vulkanmod.integration.opengl.GlCompatCapabilities.isSupported("OpenGL" + open),
+                        "GL" + open + " requires device and semantic review before publication");
             }
-            check(net.vulkanmod.integration.opengl.GlCompatCapabilities.isSupported("OpenGL33") && unmapped.apply("33").isEmpty(),
-                    "OpenGL33 claimed and fully mapped");
         }
     }
 

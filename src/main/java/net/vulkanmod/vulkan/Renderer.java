@@ -245,6 +245,7 @@ public class Renderer {
     private static int lastReset = -1;
     private final SwapchainSyncState acquiredImageState = new SwapchainSyncState();
     private long frameSerial;
+    private long submissionSerial;
     private VkCommandBuffer currentCmdBuffer;
     private final DynamicDepthBiasState depthBiasState = new DynamicDepthBiasState(
             (constant, slope) -> vkCmdSetDepthBias(currentCmdBuffer, constant, 0.0F, slope));
@@ -442,6 +443,7 @@ public class Renderer {
 
     /** Opens a frame for GPU work issued before Minecraft's own frame start (render target binds, render passes). */
     public void beginFrameOnDemand() {
+        if (this.recordingCmds || this.recursion != 0) return;
         beginFrame();
         if (this.recordingCmds) this.frameOpenedOnDemand = true;
     }
@@ -554,6 +556,7 @@ public class Renderer {
     }
 
     private void beginMainRenderPass(MemoryStack stack) {
+        frameSerial++;
         beginRecordingCommands(stack);
         mainPass.begin(currentCmdBuffer, stack);
     }
@@ -571,7 +574,7 @@ public class Renderer {
         }
 
         recordingCmds = true;
-        frameSerial++;
+        submissionSerial++;
         net.vulkanmod.dev.PerformanceProbe.gpuBegin(commandBuffer, currentFrame);
         // Pass startup may already draw; initialize the new command buffer first.
         resetDynamicState(commandBuffer);
@@ -651,7 +654,7 @@ public class Renderer {
                 vkResetFences(device, inFlightFences.get(currentFrame));
                 throw new RuntimeException("Failed to submit draw command buffer: %s".formatted(VkResult.decode(vkResult)));
             }
-            frameSubmissionSerials[currentFrame] = frameSerial;
+            frameSubmissionSerials[currentFrame] = submissionSerial;
 
             finishSafeDevCaptureAfterSubmit(stack);
 
@@ -947,7 +950,7 @@ public class Renderer {
                 vkResetFences(device, inFlightFences.get(currentFrame));
                 throw new RuntimeException("Failed to submit draw command buffer: %s".formatted(VkResult.decode(vkResult)));
             }
-            frameSubmissionSerials[currentFrame] = frameSerial;
+            frameSubmissionSerials[currentFrame] = submissionSerial;
 
             int frameFenceResult = vkWaitForFences(device, inFlightFences.get(currentFrame), true, VUtil.UINT64_MAX);
             if (frameFenceResult == VkResult.VK_ERROR_DEVICE_LOST) {
@@ -957,7 +960,7 @@ public class Renderer {
             if (frameFenceResult != VK_SUCCESS) {
                 throw new RuntimeException("Frame fence wait failed: " + VkResult.decode(frameFenceResult));
             }
-            MemoryManager.getInstance().drainCompletedSubmission(frameSerial);
+            MemoryManager.getInstance().drainCompletedSubmission(submissionSerial);
 
             this.beginRecordingCommands(stack);
             if (beginMainPass) {
@@ -1048,7 +1051,7 @@ public class Renderer {
 
     public void addUsedPipeline(Pipeline pipeline) {
         usedPipelines.add(pipeline);
-        pipeline.markUsed(frameSerial);
+        pipeline.markUsed(submissionSerial);
     }
 
     public void removeUsedPipeline(Pipeline pipeline) {
@@ -1445,6 +1448,11 @@ public class Renderer {
         return frameSerial;
     }
 
+    /** A readback can split one frame into several independently retired submissions. */
+    public long getSubmissionSerial() {
+        return submissionSerial;
+    }
+
     public SwapChain getSwapChain() {
         return swapChain;
     }
@@ -1503,6 +1511,9 @@ public class Renderer {
                     errors.record(0x502); return false;
                 }
                 attachments.get(i).set(attachment.get(0));
+                if (boundFramebuffer.glRowOrder) {
+                    rectangle.get(0).rect().offset().y(region.y());
+                }
                 rectangles.get(i).set(rectangle.get(0));
             }
             for (int i = 0; i < plan.clears().size(); i++) {
@@ -1698,11 +1709,12 @@ public class Renderer {
         try (MemoryStack stack = stackPush()) {
             int framebufferHeight = INSTANCE.boundFramebuffer.getHeight();
 
-            x = Math.max(0, x);
-
+            var region = new net.vulkanmod.integration.opengl.GlClearPlan.Rect(x, y, width, height)
+                    .intersect(INSTANCE.boundFramebuffer.getWidth(), framebufferHeight);
             VkRect2D.Buffer scissor = VkRect2D.malloc(1, stack);
-            scissor.offset().set(x, INSTANCE.boundFramebuffer.glRowOrder ? Math.max(0, y) : framebufferHeight - (y + height));
-            scissor.extent().set(width, height);
+            int top = INSTANCE.boundFramebuffer.glRowOrder ? region.y() : framebufferHeight - region.y() - region.height();
+            scissor.offset().set(region.x(), top);
+            scissor.extent().set(region.width(), region.height());
             INSTANCE.trackScissor(scissor.get(0));
 
             { long commandStart = net.vulkanmod.dev.PerformanceProbe.start(net.vulkanmod.dev.PerformanceProbe.Cpu.COMMAND_SCISSOR);

@@ -37,7 +37,16 @@ public final class GlCandidateScanner {
     private final GlRedirectRules rules;
     private final List<String> gsmSelectors;
 
+    private final Map<String, String> prefixes;
+    private final Map<String, String> protectedTargets;
+
     public GlCandidateScanner(GlRedirectRules rules) {
+        this(rules, Map.of(), Map.of());
+    }
+
+    public GlCandidateScanner(GlRedirectRules rules, Map<String, String> prefixes, Map<String, String> protectedTargets) {
+        this.prefixes = Map.copyOf(prefixes);
+        this.protectedTargets = Map.copyOf(protectedTargets);
         this.rules = rules;
         this.gsmSelectors = List.copyOf(rules.glStateManagerNames());
     }
@@ -69,15 +78,31 @@ public final class GlCandidateScanner {
         String dotted = node.name.replace('/', '.');
         AnnotationNode mixin = mixinAnnotation(node);
         if (mixin != null) {
-            for (String target : mixinTargets(mixin)) mixinExcluded.putIfAbsent(target, dotted);
+            for (String target : mixinTargets(mixin)) mixinExcluded.merge(target, dotted, GlCandidateScanner::combine);
             return;
         }
-        GlRedirectRules.Exclusion exclusion = rules.exclusionFor(dotted);
+        String exclusion = exclusionFor(dotted);
         if (exclusion != null) {
-            excluded.put(dotted, exclusion.id());
+            excluded.put(dotted, exclusion);
             return;
         }
         candidates.add(dotted);
+    }
+
+    static String combine(String first, String second) {
+        return first.equals(second) ? first : first + "," + second;
+    }
+
+    String exclusionFor(String name) {
+        var reasons = new LinkedHashSet<String>();
+        if (protectedTargets.containsKey(name)) reasons.add(protectedTargets.get(name));
+        prefixes.forEach((prefix, id) -> {
+            if (name.startsWith(prefix)) reasons.add(id);
+        });
+        for (var rule : rules.exclusions()) {
+            if (rule.prefixes().stream().anyMatch(name::startsWith)) reasons.add(rule.id());
+        }
+        return reasons.isEmpty() ? null : String.join(",", reasons);
     }
 
     /** Constant-pool text prefilter: GL owners, or GlStateManager together with a mapped method name. */

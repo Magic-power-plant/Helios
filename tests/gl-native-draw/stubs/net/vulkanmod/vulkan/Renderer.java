@@ -1,6 +1,7 @@
 package net.vulkanmod.vulkan;
 import java.nio.*;
 import com.mojang.blaze3d.vertex.VertexFormat;
+import net.vulkanmod.vulkan.shader.GraphicsPipeline;
 /** Device boundary only: captures what REAL runtime sends, without duplicating its gates. */
 public final class Renderer {
     public static final Renderer INSTANCE=new Renderer();
@@ -13,6 +14,9 @@ public final class Renderer {
     public Pass getBoundRenderPass(){return pass.present?pass:null;}
     public void restoreGraphicsPipeline(Object pipeline){restored=pipeline;}
     public static Drawer getDrawer(){return DRAWER;}
+    public void bindGraphicsPipeline(GraphicsPipeline pipeline) { throw new AssertionError("Unexpected device bind"); }
+    public void uploadAndBindUBOs(GraphicsPipeline pipeline) { throw new AssertionError("Unexpected UBO upload"); }
+    public void uploadAndBindUBOsScoped(GraphicsPipeline pipeline) { throw new AssertionError("Unexpected GL upload"); }
     public static final class Pass { public boolean present=true,active=true;public boolean isActive(){return active;} }
     public static final class Drawer {
         public int nativeCalls,mcCalls;

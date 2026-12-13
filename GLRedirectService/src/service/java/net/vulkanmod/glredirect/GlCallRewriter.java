@@ -121,6 +121,17 @@ public final class GlCallRewriter {
         }
         if (edits.isEmpty()) return new Result(Outcome.NO_GL, 0, 0, 0, 0, 0, missingList, 0);
         edits.forEach(Runnable::run);
+        legacy:
+        for (MethodNode method : node.methods) {
+            for (AbstractInsnNode instruction : method.instructions) {
+                if (instruction instanceof MethodInsnNode call && call.owner.equals(GlRedirectRules.DISPATCH)
+                        && (call.name.equals("glBegin") || call.name.equals("glNewList")
+                        || call.name.equals("glMatrixMode") || call.name.equals("glCallList"))) {
+                    node.visitAnnotation("Lnet/vulkanmod/integration/opengl/GlLegacyEntry;", true).visitEnd();
+                    break legacy;
+                }
+            }
+        }
         return new Result(Outcome.REWRITTEN, counts[0], counts[1], counts[2], 0, 0, missingList, counts[5]);
     }
 

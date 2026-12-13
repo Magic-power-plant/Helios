@@ -21,7 +21,8 @@ final class GlProgramCompiler implements AutoCloseable {
     record Linked(byte[] vertex,byte[] fragment,LinkedHashMap<String,Uniform> uniforms,int size,
                   List<GlShaderProgramStore.Input> inputs,List<GlShaderProgramStore.Sampler> samplers,
                   List<GlShaderProgramStore.UniformBlock> blocks,List<Integer> blockBindings,
-                  List<GlShaderProgramStore.FragmentOutput> fragmentOutputs,String log,GlProgramReflection.Result reflection) { }
+                  List<GlShaderProgramStore.FragmentOutput> fragmentOutputs,String log,GlProgramReflection.Result reflection,
+                  List<GlShaderProgramStore.FeedbackOutput> feedback) { }
     private record Declaration(String qualifier,String storage,String type,String name,int count,boolean array,Integer location,Integer index,String initial,int start,int end) { }
     /** One layout qualifier of a global in/out: location, or a fragment output's dual-source index. */
     private static final Pattern LAYOUT_PART=Pattern.compile("(location|index)\\s*=\\s*(\\d+)");
@@ -139,6 +140,11 @@ final class GlProgramCompiler implements AutoCloseable {
     /** {@code fragmentIndices}: dual-source index per BindFragDataLocationIndexed name (absent = 0). */
     Linked link(String vertex,String fragment,Map<String,Integer> attributeBindings,Map<String,Integer> fragmentBindings,
                 Map<String,Integer> fragmentIndices) {
+        return link(vertex, fragment, attributeBindings, fragmentBindings, fragmentIndices, List.of(), 0x8C8C);
+    }
+
+    Linked link(String vertex, String fragment, Map<String,Integer> attributeBindings, Map<String,Integer> fragmentBindings,
+                Map<String,Integer> fragmentIndices, List<String> names, int mode) {
         var vertexDeclarations=declarations(vertex);var fragmentDeclarations=declarations(fragment);
         // Real unoptimized OpenGL artifacts retain GLSL initializer constant bits. Never evaluate GLSL arithmetic in Java.
         var vertexInitial=GlProgramReflection.initializers(compile(vertex,0x8B31,false));
@@ -219,6 +225,50 @@ final class GlProgramCompiler implements AutoCloseable {
             blocks.add(new GlShaderProgramStore.UniformBlock(index,b.name(),b.size(),binding,members));
             blockBindings.add(b.initialBinding()==null?0:b.initialBinding());
         }
+        List<GlShaderProgramStore.FeedbackOutput> feedback = new ArrayList<>();
+        int[] strides = new int[4];
+        Set<String> captured = new HashSet<>();
+        StringBuilder outputs = new StringBuilder(), assignments = new StringBuilder();
+        for (String name : names) {
+            String base = name.replaceFirst("\\[\\d+\\]$", "");
+            var output = vertexOutputs.get(base);
+            boolean position = base.equals("gl_Position"), pointSize = base.equals("gl_PointSize");
+            if (output == null && !position && !pointSize) throw new Failure("missing feedback output " + name);
+            String type = position ? "vec4" : pointSize ? "float" : output.type;
+            boolean element = !base.equals(name);
+            int first = 0;
+            if (element) {
+                try { first = Integer.parseInt(name.substring(base.length() + 1, name.length() - 1)); }
+                catch (NumberFormatException ex) { throw new Failure("feedback array index " + name); }
+                if (output == null || !output.array || first >= output.count) throw new Failure("feedback array index " + name);
+            }
+            int count = element || output == null ? 1 : output.count;
+            int buffer = mode == 0x8C8C ? 0 : feedback.size();
+            int bytes = 4 * components(type) * count;
+            if (bytes <= 0 || bytes > (mode == 0x8C8C ? 256 : 16) - strides[buffer])
+                throw new Failure("feedback component limit exceeded by " + name);
+            for (int i = 0; i < count; i++) {
+                if (!captured.add(base + "[" + (first + i) + "]")) throw new Failure("duplicate feedback output " + name);
+            }
+            feedback.add(new GlShaderProgramStore.FeedbackOutput(name, GlProgramReflection.glType(type),
+                    count, buffer, strides[buffer], bytes));
+            strides[buffer] += bytes;
+        }
+        // Dedicated outputs preserve the original stage interface, including array elements and built-ins.
+        for (int i = 0; i < feedback.size(); i++) {
+            var field = feedback.get(i);
+            String base = field.name().split("\\[")[0];
+            var source = vertexOutputs.get(base);
+            String type = source == null ? (base.equals("gl_Position") ? "vec4" : "float") : source.type;
+            String variable = "vulkanmodFeedback" + i;
+            outputs.append("layout(location=").append(varying).append(",xfb_buffer=").append(field.buffer())
+                    .append(",xfb_offset=").append(field.offset()).append(",xfb_stride=").append(strides[field.buffer()])
+                    .append(") out ").append(type).append(' ').append(variable);
+            if (source != null && source.array && base.equals(field.name())) outputs.append('[').append(field.size()).append(']');
+            outputs.append(";\n");
+            assignments.append(variable).append('=').append(field.name()).append(";\n");
+            varying += Math.max(1, columns(type)) * field.size();
+        }
         String probe=translate(vertex,vertexDeclarations,prefix,varyingLocations,inputs,true,descriptors);
         Set<Integer> active=activeInputLocations(compile(probe,0x8B31,true,true));
         List<GlShaderProgramStore.Input> activeInputs=allocateInputs(vd,inputs,active,attributeBindings);
@@ -229,6 +279,10 @@ final class GlProgramCompiler implements AutoCloseable {
             unusedLocation+=input.locationWidth();
         }
         String vs=translate(vertex,vertexDeclarations,prefix,varyingLocations,translatedInputs,true,descriptors);
+        if (!feedback.isEmpty()) {
+            vs = vs.replaceFirst("\\bvoid\\s+main\\s*\\(", "void vulkanmodVertex(")
+                    + "\n" + outputs + "void main(){ vulkanmodVertex();\n" + assignments + "}\n";
+        }
         Map<String,Integer> probeOutputLocations=new LinkedHashMap<>();int probeLocation=0;
         for(var declaration:fd)if(declaration.storage.equals("out")) {
             if(!declaration.type.matches("(?:float|int|uint|[iu]?vec[234])"))
@@ -253,7 +307,7 @@ final class GlProgramCompiler implements AutoCloseable {
         fragmentOutputs=verifyFinalOutputs(fragmentOutputs,reflectOutputs(fragmentBytes));
         var reflected=reflectLinked(uniforms,samplers,blocks,blockBindings,mergedBlocks,vertexLayout,fragmentLayout,vertexBytes,fragmentBytes);
         return new Linked(vertexBytes,fragmentBytes,uniforms,size,activeInputs,samplers,reflected.blocks,reflected.bindings,
-                fragmentOutputs,vertexLog+fragmentLog,reflected.reflection);
+                fragmentOutputs,vertexLog+fragmentLog,reflected.reflection,feedback);
     }
     private static Map<Integer,GlFragmentOutputReflection.Output> reflectOutputs(byte[] bytes) {
         try {return GlFragmentOutputReflection.reflect(bytes);}

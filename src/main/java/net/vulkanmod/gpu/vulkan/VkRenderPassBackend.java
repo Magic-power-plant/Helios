@@ -17,6 +17,8 @@ import net.vulkanmod.vulkan.DrawState;
 import net.vulkanmod.vulkan.shader.descriptor.ImageDescriptor;
 import net.vulkanmod.interfaces.ShaderMixed;
 import net.vulkanmod.render.PipelineManager;
+import net.vulkanmod.vulkan.DrawRecorder;
+import net.vulkanmod.vulkan.DrawRecorder.Textures;
 import net.vulkanmod.vulkan.Renderer;
 import net.vulkanmod.vulkan.framebuffer.Framebuffer;
 import net.vulkanmod.vulkan.VRenderSystem;
@@ -257,34 +259,15 @@ final class VkRenderPassBackend implements RenderPassBackend {
         Renderer renderer = Renderer.getInstance();
         if (pipeline.legacy() == RenderPipeline.Legacy.BOUND) {
             GraphicsPipeline bound = renderer.getBoundPipeline() instanceof GraphicsPipeline graphics ? graphics : null;
-            GraphicsPipeline graphicsPipeline;
-            if (streamed) {
-                // BufferUploader.draw: apply()/a direct bind selects the program;
-                // the actual draw supplies topology and refreshes its resources.
-                graphicsPipeline = bound;
-                if (graphicsPipeline == null) {
-                    return;
-                }
-                VRenderSystem.setPrimitiveTopologyGL(pipeline.vertexFormatMode().asGLMode);
-                renderer.bindGraphicsPipeline(graphicsPipeline);
-                // Shader apply or the direct caller owns the prepared selectors.
-            } else {
-                // VertexBuffer.draw: explicit apply/direct binding wins over
-                // RenderSystem's potentially unrelated current shader.
-                ShaderInstance current = RenderSystem.getShader();
-                GraphicsPipeline requested = bound != null ? bound
-                        : current != null ? ShaderMixed.of(current).getPipeline() : null;
-                graphicsPipeline = routeVertexFormat(requested);
-                if (graphicsPipeline == null) {
-                    return;
-                }
-                VRenderSystem.setPrimitiveTopologyGL(pipeline.vertexFormatMode().asGLMode);
-                renderer.bindGraphicsPipeline(graphicsPipeline);
-                if (graphicsPipeline != requested) {
-                    VTextureSelector.bindShaderTextures(graphicsPipeline);
-                }
+            ShaderInstance current = RenderSystem.getShader();
+            GraphicsPipeline requested = bound;
+            if (!streamed && requested == null && current != null) {
+                requested = ShaderMixed.of(current).getPipeline();
             }
-            renderer.uploadAndBindUBOs(graphicsPipeline);
+            GraphicsPipeline graphicsPipeline = streamed ? requested : routeVertexFormat(requested);
+            if (graphicsPipeline == null) return;
+            DrawRecorder.prepare(graphicsPipeline, pipeline.vertexFormatMode(),
+                    graphicsPipeline == requested ? Textures.PREPARED : Textures.SHADER_SLOTS);
             drawCommands.accept(graphicsPipeline);
             return;
         }
@@ -320,12 +303,8 @@ final class VkRenderPassBackend implements RenderPassBackend {
             if (streamed) {
                 net.vulkanmod.dev.GuiFinalAudit.draw(shader.getName(), graphicsPipeline);
             }
-            VRenderSystem.setPrimitiveTopologyGL(pipeline.vertexFormatMode().asGLMode);
-            renderer.bindGraphicsPipeline(graphicsPipeline);
-            if (graphicsPipeline != ShaderMixed.of(shader).getPipeline()) {
-                VTextureSelector.bindShaderTextures(graphicsPipeline);
-            }
-            renderer.uploadAndBindUBOs(graphicsPipeline);
+            DrawRecorder.prepare(graphicsPipeline, pipeline.vertexFormatMode(),
+                    graphicsPipeline == ShaderMixed.of(shader).getPipeline() ? Textures.PREPARED : Textures.SHADER_SLOTS);
             drawCommands.accept(graphicsPipeline);
         } finally {
             if (explicit) {
@@ -425,8 +404,6 @@ final class VkRenderPassBackend implements RenderPassBackend {
                 savedUniforms = VkDrawUniforms.apply(uniforms.projection(), uniforms.transforms());
             }
 
-            VRenderSystem.setPrimitiveTopologyGL(mode.asGLMode);
-            renderer.bindGraphicsPipeline(graphicsPipeline);
             if (custom == null) {
                 if (graphicsPipeline != shaderPipeline) {
                     VTextureSelector.bindShaderTextures(graphicsPipeline);
@@ -448,7 +425,7 @@ final class VkRenderPassBackend implements RenderPassBackend {
                     VTextureSelector.bindSampledView(slot, texture.image, texture.samplingView(view));
                 }
             }
-            renderer.uploadAndBindUBOs(graphicsPipeline);
+            DrawRecorder.prepare(graphicsPipeline, mode, Textures.PREPARED);
             drawCommands.accept(graphicsPipeline);
         } finally {
             try {

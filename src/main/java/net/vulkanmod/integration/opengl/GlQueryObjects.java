@@ -29,8 +29,7 @@ import static org.lwjgl.vulkan.VK10.*;
  *     and closed by {@link #onPassBegin}/{@link #onPassEnd} on the frame command buffer. Results are summed
  *     (ORed for ANY_SAMPLES_PASSED).</li>
  * <li>TIME_ELAPSED / TIMESTAMP: {@code vkCmdWriteTimestamp} at BOTTOM_OF_PIPE, converted to nanoseconds.</li>
- * <li>TRANSFORM_FEEDBACK_PRIMITIVES_WRITTEN: transform feedback is not implemented, so nothing is ever
- *     written and the exact result is 0.</li>
+ * <li>TRANSFORM_FEEDBACK_PRIMITIVES_WRITTEN counts complete primitives captured by the recorder.</li>
  * </ul>
  * Slots are reset on the host (Vulkan 1.2 hostQueryReset) right before use and only reused once the GPU is
  * done with them. A segment recorded into a command buffer that never executes stays unavailable; after a
@@ -64,6 +63,7 @@ public final class GlQueryObjects {
         final List<Segment> segments = new ArrayList<>();
         int beginStamp = -1, endStamp = -1;   // timestamp slots; -1 = not written yet
         boolean beginPending, endPending;
+        long primitivesWritten;
         Long cached;
 
         Query(int name) { this.name = name; }
@@ -73,6 +73,38 @@ public final class GlQueryObjects {
     }
 
     // --- object lifetime -------------------------------------------------------------------------------------------
+
+    private static boolean conditional, skipRendering;
+
+    static void captured(long count) {
+        Query query = ACTIVE.get(TF_PRIMITIVES_WRITTEN);
+        if (query != null) query.primitivesWritten += count;
+    }
+
+    public static void beginConditional(int id, int mode) {
+        if (mode < 0x8E13 || mode > 0x8E16) {
+            error(GlCompatErrors.GL_INVALID_ENUM);
+            return;
+        }
+        Query query = QUERIES.get(id);
+        if (conditional || query == null || query.active || !isOcclusion(query.target)) {
+            error(GlCompatErrors.GL_INVALID_OPERATION);
+            return;
+        }
+        // A pending NO_WAIT query permits unconditional execution. BY_REGION may use the whole target.
+        Long samples = result(query, mode == 0x8E13 || mode == 0x8E15);
+        skipRendering = samples != null && samples == 0;
+        conditional = true;
+    }
+
+    public static void endConditional() {
+        if (!conditional) error(GlCompatErrors.GL_INVALID_OPERATION);
+        conditional = skipRendering = false;
+    }
+
+    public static boolean skipRendering() {
+        return skipRendering;
+    }
 
     public static int gen() {
         while (QUERIES.containsKey(nextName) || nextName == 0) nextName++;
@@ -151,6 +183,7 @@ public final class GlQueryObjects {
         query.target = target;
         query.active = true;
         query.lost = false;
+        query.primitivesWritten = 0;
         ACTIVE.put(target, query);
         if (target == TIME_ELAPSED) {
             query.beginPending = true;
@@ -320,7 +353,7 @@ public final class GlQueryObjects {
 
     /** null while any part is still pending; with {@code settled}, unavailable parts never executed and read as 0. */
     private static Long read(Query query, boolean settled) {
-        if (query.target == TF_PRIMITIVES_WRITTEN) return 0L;
+        if (query.target == TF_PRIMITIVES_WRITTEN) return query.primitivesWritten;
         if (query.target == TIMESTAMP || query.target == TIME_ELAPSED) {
             // A stamp that was never written or never executed: pending until settled, then the result is 0.
             Long end = query.endPending ? null : stampValue(query.endStamp);
@@ -477,6 +510,7 @@ public final class GlQueryObjects {
     public static void destroy() {
         for (SlotPool pool : new SlotPool[]{occlusion, statistics, timestamps}) if (pool != null) pool.destroy();
         occlusion = statistics = timestamps = null;
+        conditional = skipRendering = false;
         QUERIES.clear();
         ACTIVE.clear();
         OPEN.clear();

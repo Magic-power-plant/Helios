@@ -83,7 +83,7 @@ final class VkGpuBuffer extends GpuBuffer {
             java.util.Arrays.fill(this.frameUsed, -1L);
         }
         int frame = Renderer.getCurrentFrame();
-        long serial = Renderer.getInstance().getFrameSerial();
+        long serial = Renderer.getInstance().getSubmissionSerial();
         Buffer copy = this.frameCopies[frame];
         if (copy == null || this.frameVersions[frame] != this.version) {
             if (copy != null && this.frameUsed[frame] == serial) {

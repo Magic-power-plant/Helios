@@ -3,11 +3,7 @@ package net.vulkanmod.integration.opengl;
 import com.mojang.blaze3d.systems.RenderSystem;
 import net.vulkanmod.backend.BackendSelection;
 import net.vulkanmod.Initializer;
-import net.vulkanmod.integration.CompatEnvironment;
-import net.vulkanmod.integration.CompatModDetection;
 import net.vulkanmod.integration.GlProviderActivationMode;
-import net.vulkanmod.integration.flywheel.FlywheelCompatAdapter;
-import net.vulkanmod.integration.modernui.ModernUiCompatibility;
 import net.vulkanmod.vulkan.VRenderSystem;
 import org.lwjgl.glfw.GLFW;
 import org.lwjgl.opengl.GL;
@@ -17,43 +13,41 @@ import org.lwjgl.opengl.GLCapabilities;
 public final class GlCompatRuntime {
     public static final String PROVIDER_PROPERTY = "vulkanmod.glCompatProvider";
     public static final String PROBE_PROPERTY = "vulkanmod.devGlProviderProbe";
-    /** AUTO installs independently of optional-mod versions; Flywheel is forced off separately. */
     public static final GlProviderActivationMode DEFAULT_ACTIVATION_MODE = GlProviderActivationMode.AUTO;
 
-    private static SemanticGlFunctionProvider provider;
-    private static GLCapabilities capabilities;
+    private static volatile SemanticGlFunctionProvider provider;
+    private static volatile GLCapabilities capabilities;
+    private static java.util.function.Supplier<String> diagnostics = () -> "";
     private static int installCount;
     private static long generation;
-    private static CompatEnvironment environment;
     private static GlProviderActivationMode activationMode = DEFAULT_ACTIVATION_MODE;
 
     private GlCompatRuntime() {
     }
 
-    public static void installIfEnabled() {
-        installAccordingToPolicy();
+    public static void setDiagnostics(java.util.function.Supplier<String> source) {
+        diagnostics = source;
     }
 
-    /**
-     * Resolve activation mode and install the semantic provider independently of optional-mod versions.
-     * Flywheel preparation is best-effort; only provider installation failures disable it.
-     */
-    public static void installAccordingToPolicy() {
-        if (!BackendSelection.isVulkan()) return;
-        if (ModernUiCompatibility.isEnabled()) {
-            // Modern UI needs native capabilities for its offscreen context. Create them while LWJGL still uses
-            // its native function provider; the bridge swaps them in per scope, so the semantic provider can
-            // serve every other raw GL caller (mods not covered by the GL redirect) at the same time.
+    public static void prepareCapabilities() {
+        // The Java path also needs device limits when native callbacks have been explicitly disabled.
+        if (!GlCompatCapabilities.frozen()) {
+            var catalog = new GlFunctionRegistry(new GlProviderDiagnostics());
             try {
-                net.vulkanmod.integration.modernui.ModernUiBridge.prepareNativeContext();
-                Initializer.LOGGER.info("Modern UI bridge: native offscreen context prepared; semantic GL provider stays enabled");
-            } catch (Throwable failure) {
-                activationMode = GlProviderActivationMode.OFF;
-                Initializer.LOGGER.error("Modern UI native context could not be prepared; retaining LWJGL's native GL "
-                        + "function provider (raw GL calls outside the GL redirect will fail)", failure);
-                return;
+                freezeCapabilities(catalog.freeze());
+            } finally {
+                catalog.shutdown();
             }
         }
+    }
+
+    public static void retainNativeProvider() {
+        activationMode = GlProviderActivationMode.OFF;
+    }
+
+    public static void installAccordingToPolicy() {
+        if (!BackendSelection.isVulkan() || isInstalled()) return;
+        prepareCapabilities();
         String configured = System.getProperty(PROVIDER_PROPERTY);
         boolean developmentProbe = Boolean.getBoolean(PROBE_PROPERTY);
         try {
@@ -75,19 +69,6 @@ public final class GlCompatRuntime {
             return;
         }
 
-        environment = CompatModDetection.snapshot();
-        logEnvironment(environment);
-        if (environment.detectionFailed()) {
-            Initializer.LOGGER.warn("VulkanMod compatibility detection was incomplete; continuing semantic GL provider installation independently of optional-mod metadata");
-        }
-        if (environment.flywheelLoaded()) {
-            try {
-                FlywheelCompatAdapter.prepareBeforeProvider(environment);
-            } catch (Throwable failure) {
-                Initializer.LOGGER.warn("Flywheel preparation failed; semantic GL provider installation will continue", failure);
-            }
-        }
-
         try {
             install();
         } catch (Throwable failure) {
@@ -95,26 +76,9 @@ public final class GlCompatRuntime {
             shutdown();
             return;
         }
-        if (environment.flywheelLoaded()) {
-            try {
-                FlywheelCompatAdapter.verifyProviderIsolation();
-            } catch (Throwable failure) {
-                Initializer.LOGGER.warn("Flywheel isolation diagnostics failed; installed semantic GL provider is retained", failure);
-            }
-        }
-        Initializer.LOGGER.info("VULKANMOD_GL_PROVIDER_ACTIVATION mode={} installed={} nativeOpenGl={} flywheelLoaded={} flywheelVersion={}",
-                activationMode, isInstalled(), GlCapabilityPolicy.nativeOpenGlAvailable(),
-                environment.flywheelLoaded(), environment.flywheelVersion());
         if (developmentProbe) {
             GlProviderRuntimeProbe.run();
         }
-    }
-
-    private static void logEnvironment(CompatEnvironment detected) {
-        Initializer.LOGGER.info("VULKANMOD_COMPAT_ENV createLoaded={} createVersion={} flywheelLoaded={} flywheelVersion={} flywheelPolicy={} connectorLoaded={} connectorVersion={} indigoLoaded={} indigoVersion={}",
-                detected.createLoaded(), detected.createVersion(), detected.flywheelLoaded(), detected.flywheelVersion(),
-                detected.flywheelPolicyCompatibility(), detected.connectorLoaded(), detected.connectorVersion(),
-                detected.indigoLoaded(), detected.indigoVersion());
     }
 
     public static void install() {
@@ -142,12 +106,17 @@ public final class GlCompatRuntime {
 
         SemanticGlFunctionProvider candidate = new SemanticGlFunctionProvider();
         try {
+            var functions = candidate.registry().freeze();
+            if (!GlCompatCapabilities.frozen()) freezeCapabilities(functions);
+            if (!GlCompatCapabilities.current().functions().equals(functions)) {
+                throw new IllegalStateException("GL registry differs from the device snapshot");
+            }
             GL.create(candidate);
-            // Forward-compatible: LWJGL checks a version's deprecated entry points before its core ones with a
-            // short-circuit (fc || deprecated) && core, so a missing glBegin left every core GL11..GL30 address
-            // (glGetError, glBindTexture, ...) at 0 and raw calls aborted the JVM. The layer emulates no deprecated
-            // fixed-function entry point, so skipping them describes it honestly.
-            capabilities = GL.createCapabilities(true);
+            // Resolve the core table first. Seed only our verified legacy slots, independently of
+            // LWJGL's all-or-nothing check for a complete compatibility profile.
+            var table = GL.createCapabilities(true, count -> addressBuffer(candidate, count));
+            verifyCapabilities(candidate, table);
+            capabilities = table;
             provider = candidate;
             installCount++;
             generation++;
@@ -158,14 +127,107 @@ public final class GlCompatRuntime {
         } catch (Throwable throwable) {
             GL.setCapabilities(null);
             GL.destroy();
+            candidate.free();
+            capabilities = null;
+            provider = null;
             GlCapabilityPolicy.markProviderUnavailable();
             throw new IllegalStateException("Semantic GL provider installation failed", throwable);
         }
     }
 
+    private static void freezeCapabilities(java.util.Set<String> functions) {
+        var state = VRenderSystem.getCompatState();
+        var device = net.vulkanmod.vulkan.device.DeviceManager.deviceProperties.limits();
+        int sampled = (int) Math.min(state.samplers().unitCount(), Math.min(
+                Integer.toUnsignedLong(device.maxPerStageDescriptorSampledImages()),
+                Integer.toUnsignedLong(device.maxPerStageDescriptorSamplers())));
+        var limits = java.util.Map.of(
+                0x0D33, device.maxImageDimension2D(), 0x8073, device.maxImageDimension3D(),
+                0x851C, device.maxImageDimensionCube(), 0x88FF, device.maxImageArrayLayers(),
+                0x8872, sampled, 0x8B4C, sampled, 0x8B4D, state.samplers().unitCount(),
+                0x8824, state.maxDrawBuffers(),
+                0x88FC, Math.min(1, net.vulkanmod.vulkan.device.DeviceManager.dualSourceDrawBuffers));
+        GlCompatCapabilities.freeze(functions, limits, GlCoreRequirements.FUNCTIONS);
+        var snapshot = GlCompatCapabilities.current();
+        Initializer.LOGGER.info("VULKANMOD_GL_CAPABILITIES version={} limits={} excluded={}",
+                snapshot.version(), snapshot.limits(), snapshot.exclusions());
+    }
+
+    /**
+     * LWJGL skips entire version blocks above GL_VERSION. Seed their supported core slots before
+     * construction so raw GLxxC calls, public address fields and the provider agree. Read the slot
+     * from the actual constructor's PointerBuffer.get(index) rather than assuming reflection order.
+     */
+    private static org.lwjgl.PointerBuffer addressBuffer(SemanticGlFunctionProvider candidate, int count) {
+        var addresses = org.lwjgl.BufferUtils.createPointerBuffer(count);
+        var type = new org.objectweb.asm.tree.ClassNode();
+        try (var stream = GLCapabilities.class.getResourceAsStream("GLCapabilities.class")) {
+            if (stream == null) throw new IllegalStateException("Missing LWJGL capabilities bytecode");
+            new org.objectweb.asm.ClassReader(stream).accept(type,
+                    org.objectweb.asm.ClassReader.SKIP_DEBUG | org.objectweb.asm.ClassReader.SKIP_FRAMES);
+        } catch (java.io.IOException failure) {
+            throw new IllegalStateException("Cannot read LWJGL capability slots", failure);
+        }
+        var additional = new java.util.HashSet<String>();
+        GlCoreRequirements.FUNCTIONS.forEach((version, names) -> {
+            if (!GlCompatCapabilities.isSupported("OpenGL" + version)) additional.addAll(names);
+        });
+        additional.addAll(legacyFunctions());
+        additional.retainAll(GlCompatCapabilities.current().functions());
+        for (var method : type.methods) {
+            if (!method.name.equals("<init>")) continue;
+            for (var instruction : method.instructions) {
+                if (!(instruction instanceof org.objectweb.asm.tree.FieldInsnNode field)
+                        || field.getOpcode() != org.objectweb.asm.Opcodes.PUTFIELD || !additional.contains(field.name)) continue;
+                if (!(field.getPrevious() instanceof org.objectweb.asm.tree.MethodInsnNode get)
+                        || !get.owner.equals("org/lwjgl/PointerBuffer") || !get.name.equals("get") || !get.desc.equals("(I)J")
+                        ) {
+                    throw new IllegalStateException("Unknown LWJGL slot for " + field.name);
+                }
+                int slot = get.getPrevious() instanceof org.objectweb.asm.tree.IntInsnNode constant
+                        ? constant.operand : get.getPrevious().getOpcode() - org.objectweb.asm.Opcodes.ICONST_0;
+                if (slot < 0 || slot >= count) throw new IllegalStateException("Invalid GL slot for " + field.name);
+                addresses.put(slot, candidate.getFunctionAddress(field.name));
+                additional.remove(field.name);
+            }
+        }
+        if (!additional.isEmpty()) throw new IllegalStateException("Missing LWJGL slots " + additional);
+        return addresses;
+    }
+
+    private static java.util.Set<String> legacyFunctions() {
+        var legacy = new java.util.HashSet<String>();
+        for (var method : org.lwjgl.opengl.GL11.class.getDeclaredMethods()) {
+            if (java.lang.reflect.Modifier.isNative(method.getModifiers())) {
+                legacy.add(method.getName().replaceFirst("^ngl", "gl"));
+            }
+        }
+        GlCoreRequirements.FUNCTIONS.values().forEach(legacy::removeAll);
+        legacy.retainAll(GlCompatCapabilities.current().functions());
+        return legacy;
+    }
+
+    private static void verifyCapabilities(SemanticGlFunctionProvider candidate, GLCapabilities table)
+            throws IllegalAccessException {
+        var functions = GlCompatCapabilities.current().functions();
+        var core = legacyFunctions();
+        GlCoreRequirements.FUNCTIONS.values().forEach(core::addAll);
+        var mismatches = new java.util.ArrayList<String>();
+        for (var field : GLCapabilities.class.getFields()) {
+            String name = field.getName();
+            if (field.getType() == long.class && core.contains(name)
+                    && field.getLong(table) != (functions.contains(name) ? candidate.getFunctionAddress(name) : 0L)) {
+                mismatches.add(name);
+            }
+            if (field.getType() == boolean.class && (name.startsWith("OpenGL") || name.startsWith("GL_"))
+                    && field.getBoolean(table) != GlCompatCapabilities.isSupported(name)) {
+                throw new IllegalStateException("LWJGL capability mismatch: " + field.getName());
+            }
+        }
+        if (!mismatches.isEmpty()) throw new IllegalStateException("LWJGL address mismatch: " + mismatches);
+    }
+
     public static void shutdown() {
-        if (RenderSystem.isOnRenderThread() && net.minecraftforge.fml.ModList.get().isLoaded("sdmcore"))
-            net.vulkanmod.integration.sdmcore.SdmCoreBridge.shutdown();
         if (RenderSystem.isOnRenderThread()) GlProgramRuntime.shutdown();
         if (provider == null) return;
         if (!RenderSystem.isOnRenderThread()) {
@@ -190,10 +252,26 @@ public final class GlCompatRuntime {
             return;
         }
         Initializer.LOGGER.info(
-                "VULKANMOD_GL_PROVIDER_CHECKPOINT stage={} installed={} installCount={} generation={} nativeOpenGlAvailable={} capabilitiesPresent={} advertised={} providerMode={} flywheelBackend={}",
+                "VULKANMOD_GL_PROVIDER_CHECKPOINT stage={} installed={} installCount={} generation={} nativeOpenGlAvailable={} capabilitiesPresent={} advertised={} providerMode={} {}",
                 stage, isInstalled(), installCount, generation, GlCapabilityPolicy.nativeOpenGlAvailable(),
                 capabilities != null, provider == null ? 0 : provider.registry().advertisedCount(), activationMode,
-                environment != null && environment.flywheelLoaded() ? FlywheelCompatAdapter.lastBackendId() : "[flywheel-absent]");
+                diagnostics.get());
+    }
+
+    public static java.util.Set<String> missingFunctions(java.util.Set<String> names, GLCapabilities table) {
+        var missing = new java.util.TreeSet<String>();
+        if (!isInstalled() || !GlCompatCapabilities.frozen() || table == null) return names;
+        var available = GlCompatCapabilities.current().functions();
+        for (String name : names) {
+            try {
+                long address = GLCapabilities.class.getField(name).getLong(table);
+                if (!available.contains(name) || address == 0 || address != provider.getFunctionAddress(name))
+                    missing.add(name);
+            } catch (ReflectiveOperationException | IllegalArgumentException failure) {
+                missing.add(name);
+            }
+        }
+        return java.util.Set.copyOf(missing);
     }
 
     public static boolean isInstalled() {
@@ -214,10 +292,6 @@ public final class GlCompatRuntime {
 
     public static long generation() {
         return generation;
-    }
-
-    public static CompatEnvironment environment() {
-        return environment;
     }
 
     public static GlProviderActivationMode activationMode() {

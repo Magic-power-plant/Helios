@@ -4,6 +4,10 @@ import cpw.mods.modlauncher.api.IEnvironment;
 import cpw.mods.modlauncher.api.ITransformationService;
 import cpw.mods.modlauncher.api.ITransformer;
 import net.minecraftforge.fml.loading.LoadingModList;
+import net.minecraftforge.fml.loading.FMLLoader;
+import net.minecraftforge.api.distmarker.Dist;
+import net.vulkanmod.glredirect.bootstrap.integration.opengl.GlRedirectLaunchState;
+import net.vulkanmod.glredirect.bootstrap.backend.BackendSelection;
 import net.minecraftforge.fml.loading.moddiscovery.ModFileInfo;
 import net.minecraftforge.forgespi.language.IModInfo;
 import org.apache.logging.log4j.LogManager;
@@ -60,7 +64,12 @@ public final class GlRedirectTransformationService implements ITransformationSer
             LOGGER.error("VULKANMOD_GL_REDIRECT_SCAN no mod list available; nothing will be redirected");
             return List.of();
         }
-        GlCandidateScanner scanner = new GlCandidateScanner(rules);
+        boolean client = FMLLoader.getDist() == Dist.CLIENT;
+        if (client) BackendSelection.prepareBeforeScan();
+        var launch = GlRedirectLaunchState.freeze(client, modList);
+        LOGGER.info("VULKANMOD_GL_REDIRECT stage=before-scan decision={}", launch);
+        if (!launch.vulkanBackend()) return List.of();
+        GlCandidateScanner scanner = new GlCandidateScanner(rules, launch.plan().excludedPrefixes, launch.plan().protectedTargets);
         Set<String> candidates = new LinkedHashSet<>();
         Map<String, String> mixinExcluded = new LinkedHashMap<>();
         Map<String, Integer> excludedById = new LinkedHashMap<>();
@@ -70,22 +79,21 @@ public final class GlRedirectTransformationService implements ITransformationSer
             Set<String> ids = new LinkedHashSet<>();
             for (IModInfo mod : info.getMods()) ids.add(mod.getModId());
             if (ids.stream().anyMatch(SKIPPED_MODS::contains)) continue;
-            GlRedirectRules.Exclusion blacklisted = rules.exclusionForMods(ids);
-            if (blacklisted != null) {
-                // Blacklisted mods are never conversion candidates. Their files are still read for mixin annotations
-                // only, so their own GL injection points elsewhere stay protected; no class of theirs is targeted.
-                LOGGER.info("VULKANMOD_GL_REDIRECT_SCAN blacklisted mods={} exclusion={}", ids, blacklisted.id());
-                excludedById.merge(blacklisted.id(), 1, Integer::sum);
+            var blacklisted = rules.exclusions().stream()
+                    .filter(rule -> rule.mods().stream().anyMatch(ids::contains)).toList();
+            for (var exclusion : blacklisted) {
+                LOGGER.info("VULKANMOD_GL_REDIRECT_SCAN blacklisted mods={} exclusion={}", ids, exclusion.id());
+                excludedById.merge(exclusion.id(), 1, Integer::sum);
             }
             try {
                 GlCandidateScanner.Result result = scanner.scan(info.getFile().getSecureJar().getRootPath());
                 files++;
                 classes += result.classes();
                 // Own classes are never targets, but own mixins still protect their GL injection points.
-                if (!ids.contains(OWN_MOD) && blacklisted == null) candidates.addAll(result.candidates());
-                result.mixinExcluded().forEach(mixinExcluded::putIfAbsent);
+                if (!ids.contains(OWN_MOD) && blacklisted.isEmpty()) candidates.addAll(result.candidates());
+                result.mixinExcluded().forEach((target, reason) -> mixinExcluded.merge(target, reason, GlCandidateScanner::combine));
                 result.excluded().values().forEach(id -> excludedById.merge(id, 1, Integer::sum));
-                if (!result.candidates().isEmpty() && !ids.contains(OWN_MOD) && blacklisted == null) {
+                if (!result.candidates().isEmpty() && !ids.contains(OWN_MOD) && blacklisted.isEmpty()) {
                     LOGGER.debug("VULKANMOD_GL_REDIRECT_SCAN mods={} candidates={}", ids, result.candidates().size());
                 }
             } catch (Exception e) {
@@ -103,6 +111,6 @@ public final class GlRedirectTransformationService implements ITransformationSer
                 (System.nanoTime() - start) / 1_000_000);
         GlRedirectStats.scanned(candidates.size());
         if (candidates.isEmpty()) return List.of();
-        return List.of(new GlRedirectTransformer(rules, candidates));
+        return List.of(new GlRedirectTransformer(rules, candidates, scanner));
     }
 }

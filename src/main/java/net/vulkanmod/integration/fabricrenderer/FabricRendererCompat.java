@@ -11,8 +11,8 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.BlockAndTintGetter;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraftforge.client.model.data.ModelData;
-import net.minecraftforge.fml.ModList;
-import net.vulkanmod.backend.BackendSelection;
+import net.vulkanmod.integration.launch.RenderPlan;
+import net.vulkanmod.integration.opengl.GlRedirectLaunchState;
 import net.vulkanmod.render.chunk.build.frapi.mesh.MutableQuadViewImpl;
 
 import java.util.function.Consumer;
@@ -23,16 +23,13 @@ import java.util.function.Predicate;
  * Generic Fabric renderer API (FRAPI) bridge. Our renderers replace the vanilla paths Indigo hooks,
  * so any FabricBakedModel that is not a plain vanilla adapter is emitted here instead (Constancy,
  * Connector/FFAPI ports, ...). Optional boundary: no Fabric classes appear in descriptors loaded
- * by the core renderer. Enabled under the same condition as MixinPlugin.fabricRendererBridge().
+ * by the core renderer.
  */
 public final class FabricRendererCompat {
     private FabricRendererCompat() {}
 
     private static final class Availability {
-        static final boolean ENABLED = !BackendSelection.isOpenGl()
-                && ModList.get() != null
-                && ModList.get().isLoaded("fabric_renderer_api_v1")
-                && ModList.get().isLoaded("fabric_renderer_indigo");
+        static final boolean ENABLED = GlRedirectLaunchState.current().plan().enabled(RenderPlan.Rule.FABRIC);
     }
 
     public static boolean handles(BakedModel model) {

@@ -48,7 +48,7 @@ public class VkGlTexture {
     public int[] swizzle() { return objectState.swizzle(); }
     public static VkGlTexture getBoundTexture(int target) {
         int binding=GlTextureObjectState.bindingTarget(target);
-        if(!GlTextureObjectState.supportedTarget(binding)) { compatError(0x500);return null; }
+        if(!GlTextureObjectState.supportedTarget(binding) && !GlTextureObjectState.multisample(binding)) { compatError(0x500);return null; }
         return map.get(VRenderSystem.getCompatState().textureBinding(vulkanmod$activeTextureIndex(),binding));
     }
     public static void bindTexture(int target,int id) {
@@ -1031,13 +1031,56 @@ public class VkGlTexture {
         for(int i=0;i<values.length;i++)out[i]=(float)values[i];
             return true;
     }
+    private boolean fixedLocations = true;
+
+    boolean fixedLocations() { return fixedLocations; }
+
+    public static void multisample(int target, int samples, int internal, int width, int height, int layers,
+                                   boolean fixed, boolean array) {
+        if (target != (array ? 0x9102 : 0x9100)) { compatError(0x500); return; }
+        if (samples <= 0 || width < 0 || height < 0 || layers < 0) { compatError(0x501); return; }
+        VkGlTexture texture = getBoundTexture(target);
+        if (texture == null) { compatError(0x502); return; }
+        int format;
+        try { format = VkGlRenderbuffer.storageFormat(internal); }
+        catch (IllegalArgumentException | IllegalStateException invalid) { compatError(0x500); return; }
+        int view = array ? VK_IMAGE_VIEW_TYPE_2D_ARRAY : VK_IMAGE_VIEW_TYPE_2D;
+        int usage = imageUsage(format);
+        int mask = VulkanImage.supportedSampleCounts(format, view, usage, Math.max(width, 1), Math.max(height, 1),
+                1, Math.max(layers, 1), 1);
+        // SPIR-V multisampled images require a sample count greater than one.
+        int selected = VulkanImage.chooseSupportedSampleCount(samples, mask & ~VK_SAMPLE_COUNT_1_BIT);
+        if (selected == 0) { compatError(0x501); return; }
+        completeTransfer(() -> {
+            VulkanImage replacement = width == 0 || height == 0 || layers == 0 ? null :
+                    new VulkanImage.Builder(width, height).setFormat(format).setViewType(view).setSamples(selected)
+                            .setArrayLayers(layers).setMipLevels(1).setUsage(usage)
+                            .setName("GL multisample texture " + texture.id).createVulkanImage();
+            VulkanImage old = texture.vulkanImage;
+            texture.vulkanImage = replacement;
+            texture.width = width;
+            texture.height = height;
+            texture.vkFormat = format;
+            texture.fixedLocations = fixed;
+            texture.allocatedLevels = 1;
+            texture.objectState.define(target, 0, new GlTextureObjectState.Level(width, height, layers, internal, false, 0));
+            VkGlFramebuffer.onImageReplaced(old, replacement, true);
+            return true;
+        }, false);
+    }
+
     public static int textureLevelParameter(int target,int level,int pname) {
         Integer value=textureLevelParameterValue(target,level,pname);return value==null?0:value;
     }
     public static Integer textureLevelParameterValue(int target,int level,int pname) {
         if(target==GlTextureObjectState.TEXTURE_BUFFER)return net.vulkanmod.integration.opengl.GlTexelBuffers.levelParameter(level,pname);
-        VkGlTexture t=editable(target);if(t==null)return null;
-        if(target!=0x0DE0&&target!=0x0DE1&&target!=0x806F&&target!=0x8C1A&&!GlTextureObjectState.cubeFace(target)){compatError(0x500);return null;}
+        boolean multisample = GlTextureObjectState.multisample(target);
+        if (multisample && level != 0) { compatError(0x501); return null; }
+        VkGlTexture t = multisample ? getBoundTexture(target) : editable(target);
+        if (t == null) return null;
+        if (pname == 0x9106) return multisample && t.vulkanImage != null ? t.vulkanImage.samples : 0;
+        if (pname == 0x9107) return t.fixedLocations ? 1 : 0;
+        if(!multisample&&target!=0x0DE0&&target!=0x0DE1&&target!=0x806F&&target!=0x8C1A&&!GlTextureObjectState.cubeFace(target)){compatError(0x500);return null;}
         if(level<0||level>30){compatError(0x501);return null;}
         var l=t.objectState.level(target,level);
         if(pname==0x1000)return l==null?0:l.width();
@@ -1229,6 +1272,7 @@ public class VkGlTexture {
     }
 
     public boolean samplingComplete(net.vulkanmod.integration.opengl.GlSamplerParameters effective) {
+        if (GlTextureObjectState.multisample(getTarget())) return vulkanImage != null;
         int base=genericParameters?baseLevel():0;
         int max=genericParameters?maxLevel():Math.max(0,vulkanImage==null?0:vulkanImage.mipLevels-1);
         if(vulkanImage==null||base>max)return false;

@@ -10,6 +10,7 @@ $classes = Join-Path $output ('classes-' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Force -Path $classes | Out-Null
 $fixtures = @(Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot 'stubs') -Recurse -File -Filter '*.java' | ForEach-Object FullName)
 $production = @(
+    'net/vulkanmod/vulkan/DrawRecorder.java',
     'net/vulkanmod/mixin/render/ShaderInstanceM.java',
     'net/vulkanmod/mixin/render/vertex/BufferUploaderM.java',
     'net/vulkanmod/gpu/VanillaShaders.java',

@@ -43,6 +43,7 @@ $sources=@(Get-ChildItem $nativeStubs -Recurse -File -Filter '*.java' | Where-Ob
 $sources+=@(Get-ChildItem (Join-Path $PSScriptRoot 'stubs') -Recurse -File -Filter '*.java' | Where-Object Name -ne 'Initializer.java' | ForEach-Object FullName)
 $sources+=@(Get-ChildItem (Join-Path $repo 'src/main/java/net/vulkanmod/integration/opengl/shader') -File -Filter '*.java' | ForEach-Object FullName)
 $sources+=@(
+ 'src/main/java/net/vulkanmod/vulkan/DrawRecorder.java',
  'src/main/java/net/vulkanmod/integration/opengl/GlProgramRuntime.java',
  'src/main/java/net/vulkanmod/integration/opengl/GlUniformFunctions.java',
  'src/main/java/net/vulkanmod/integration/opengl/GlShaderSources.java',

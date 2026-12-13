@@ -2,12 +2,14 @@ package net.vulkanmod.mixin.render.vertex;
 
 import com.mojang.blaze3d.vertex.BufferBuilder;
 import com.mojang.blaze3d.vertex.VertexBuffer;
+import com.mojang.blaze3d.vertex.VertexFormat;
 import net.minecraft.client.renderer.ShaderInstance;
 import net.vulkanmod.render.vertex.MeshUploadData;
 import net.vulkanmod.render.VBO;
 import org.joml.Matrix4f;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Overwrite;
+import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
@@ -16,6 +18,9 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 @Mixin(VertexBuffer.class)
 public class VertexBufferM {
+    @Shadow private VertexFormat format;
+    @Shadow private int arrayObjectId;
+
     @Unique
     private VBO vulkanmod$vbo;
     @Unique
@@ -62,17 +67,15 @@ public class VertexBufferM {
      */
     @Overwrite
     public void upload(BufferBuilder.RenderedBuffer renderedBuffer) {
-        if (this.vulkanmod$mesh != null) {
-            try {
-                this.vulkanmod$mesh.upload(renderedBuffer);
-            } finally {
-                renderedBuffer.release();
-            }
-            return;
-        }
         try {
+            if (this.arrayObjectId == -1) return;
             BufferBuilder.DrawState drawState = renderedBuffer.drawState();
-            java.nio.ByteBuffer explicitIndexBuffer = drawState.sequentialIndex() || drawState.indexOnly()
+            if (this.vulkanmod$mesh != null) {
+                this.vulkanmod$mesh.upload(renderedBuffer);
+                this.format = drawState.format();
+                return;
+            }
+            java.nio.ByteBuffer explicitIndexBuffer = drawState.sequentialIndex()
                     ? null
                     : renderedBuffer.indexBuffer();
             MeshUploadData meshData = MeshUploadData.borrowed(
@@ -85,10 +88,11 @@ public class VertexBufferM {
                             drawState.indexOnly(),
                             drawState.sequentialIndex()
                     ),
-                    renderedBuffer.vertexBuffer(),
+                    drawState.indexOnly() ? null : renderedBuffer.vertexBuffer(),
                     explicitIndexBuffer
             );
             this.vulkanmod$vbo.upload(meshData);
+            this.format = drawState.format();
         } finally {
             renderedBuffer.release();
         }
@@ -126,6 +130,8 @@ public class VertexBufferM {
      */
     @Overwrite
     public void close() {
+        if (this.arrayObjectId == -1) return;
+        this.arrayObjectId = -1;
         if (this.vulkanmod$mesh != null) {
             this.vulkanmod$mesh.close();
             return;

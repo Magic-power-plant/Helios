@@ -10,6 +10,7 @@ version = project.mod_version
 // On by default (gradle.properties glRedirectService=true): run the dev client with the ModLauncher GL redirect
 // service (automatic redirection for every mod). -PglRedirectService=false leaves only the profile-based JS fallback.
 def glRedirectServiceInDev = project.findProperty('glRedirectService') == 'true'
+def withCreate = providers.gradleProperty('withCreate').map { !it.equalsIgnoreCase('false') }.getOrElse(false)
 
 group = project.maven_group
 
@@ -167,6 +168,10 @@ repositories {
         content { includeGroup 'maven.modrinth' }
     }
     maven {
+        url = 'https://maven.createmod.net'
+        content { includeGroup 'dev.engine-room.flywheel' }
+    }
+    maven {
         url = 'https://cursemaven.com'
         content { includeGroup 'curse.maven' }
     }
@@ -211,6 +216,17 @@ dependencies {
     compileOnly 'io.github.llamalad7:mixinextras-common:0.4.1'
     implementation(jarJar('io.github.llamalad7:mixinextras-forge:0.4.1')) {
         jarJar.ranged(it, '[0.4.1,)')
+    }
+
+    // Opt-in development runtime only; these optional mods are never bundled.
+    if (withCreate) {
+        def createVersionId = providers.gradleProperty('createVersionId').getOrElse('8amzvn9x')
+        developmentMods fg.deobf("maven.modrinth:LNytGWDc:${createVersionId}")
+        developmentMods fg.deobf('maven.modrinth:ndHYMY2K:dE1A45cG')
+        // A standalone Flywheel jar supersedes the older version nested in Create.
+        if (providers.gradleProperty('flywheelVersion').isPresent()) {
+            developmentMods fg.deobf("dev.engine-room.flywheel:flywheel-forge-1.20.1:${providers.gradleProperty('flywheelVersion').get()}")
+        }
     }
 
     def bundleLibrary = { String fixedNotation ->
@@ -346,6 +362,7 @@ tasks.matching { it.name == 'reobfJar' }.configureEach {
 // excludes them from mod loading, so the release jar IS the GL redirect service, carrying the mod jar inside.
 // Its EmbeddedModLocator hands the embedded mod to FML; Vulkan is enabled together with automatic GL redirection.
 evaluationDependsOn(':GLRedirectService')
+apply from: 'GLRedirectService/gl-contracts.gradle'
 def releaseJar = tasks.register('releaseJar', Jar) {
     group = 'build'
     description = 'Builds the single installable jar: GL redirect service with the VulkanMod mod embedded.'
@@ -392,12 +409,18 @@ tasks.register('verifyReleaseJar') {
                 throw new GradleException("${jar.name}: GL redirect transformation service not declared")
             if (!services('net.minecraftforge.forgespi.locating.IModLocator').contains('net.vulkanmod.glredirect.EmbeddedModLocator'))
                 throw new GradleException("${jar.name}: embedded mod locator not declared")
+            if (!zip.getEntry('glredirect/vulkanmod_gl_redirect_mappings.json'))
+                throw new GradleException('GL redirect mappings missing from service')
             def embedded = zip.getEntry('META-INF/vulkanmod/vulkanmod-mod.jar')
             if (embedded == null) throw new GradleException("${jar.name}: embedded mod jar missing")
             def inner = File.createTempFile('vulkanmod-embedded', '.jar')
             try {
                 zip.getInputStream(embedded).withCloseable { input -> inner.withOutputStream { it << input } }
                 new java.util.zip.ZipFile(inner).withCloseable { mod ->
+                    for (def name : ['GlEntryContracts', 'GlCoreRequirements']) {
+                        if (!mod.getEntry("net/vulkanmod/integration/opengl/${name}.class"))
+                            throw new GradleException("Generated GL class missing: $name")
+                    }
                     if (mod.getEntry('META-INF/mods.toml') == null) throw new GradleException('embedded jar has no mods.toml')
                     if (mod.getEntry('META-INF/services/cpw.mods.modlauncher.api.ITransformationService') != null)
                         throw new GradleException('embedded mod must not declare a transformation service (FML would skip it)')
@@ -561,6 +584,34 @@ tasks.register('pruneRuntimeJar', Delete) {
 }
 
 // Isolated fixtures are deliberately outside sourceSets: never package fake optional-mod classes.
+tasks.register('compileRenderPlanTests', JavaCompile) {
+    dependsOn tasks.named('classes')
+    source = fileTree('tests/render-plan') { include '**/*.java' }
+    classpath = sourceSets.main.output + sourceSets.main.compileClasspath
+    destinationDirectory = layout.buildDirectory.dir('render-plan-tests')
+    options.release = 17
+    options.encoding = 'UTF-8'
+    options.compilerArgs += ['-proc:none']
+}
+
+tasks.register('verifyRenderPlan', JavaExec) {
+    group = 'verification'
+    dependsOn tasks.named('compileRenderPlanTests'), ':GLRedirectService:jar'
+    classpath = files(layout.buildDirectory.dir('render-plan-tests')) + sourceSets.main.output + sourceSets.main.compileClasspath
+    mainClass = 'net.vulkanmod.integration.opengl.RenderPlanTest'
+    javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(17) }
+    doFirst {
+        def config = new groovy.json.JsonSlurper().parse(file('src/main/resources/vulkanmod.mixins.json'))
+        def optional = (config.client + (config.mixins ?: []) + (config.server ?: [])).findAll {
+            it.startsWith('compatibility.') && !it.startsWith('compatibility.gl.') && it != 'compatibility.PostPassM'
+        }.collect { it.substring('compatibility.'.length()) }
+        args project(':GLRedirectService').tasks.jar.archiveFile.get().asFile.absolutePath
+        args optional
+    }
+}
+
+tasks.named('verifyReleaseJar') { dependsOn tasks.named('verifyRenderPlan') }
+
 tasks.register('compileFlywheelCompatTests', JavaCompile) {
     source = files(
             'src/main/java/net/vulkanmod/integration/flywheel/FlywheelCompatAdapter.java',

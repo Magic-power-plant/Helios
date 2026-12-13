@@ -224,22 +224,21 @@ public abstract class VRenderSystem {
 
     public static void clear(int mask) {
         int supportedMask = GL11.GL_COLOR_BUFFER_BIT | GL11.GL_DEPTH_BUFFER_BIT | GL11.GL_STENCIL_BUFFER_BIT;
-        if ((mask & ~supportedMask) != 0 || mask == 0) {
+        if ((mask & ~supportedMask) != 0) {
             COMPAT_STATE.errors().record(net.vulkanmod.integration.opengl.GlCompatErrors.GL_INVALID_VALUE);
             return;
         }
         Renderer renderer = Renderer.getInstance();
-        if (renderer == null) {
+        if (mask == 0 || renderer == null || Renderer.skipRendering || !Renderer.isRecording()) {
             return;
         }
 
-        // The swapchain render pass already clears via load ops. Issuing vkCmdClearAttachments
-        // against the main target during startup is what is currently crashing the Forge port.
-        if (renderer.getBoundFramebuffer() == renderer.getSwapChain()) {
-            return;
+        // The frame-opening clear is a load op. Subsequent Blaze3D clears use
+        // the same scissor, write masks and attachment selection as glClear.
+        var pass = renderer.getBoundRenderPass();
+        if (pass != null && pass.isActive()) {
+            net.vulkanmod.gl.VkGlFramebuffer.clear(mask);
         }
-
-        Renderer.clearAttachments(mask);
     }
 
     public static void clearDepth(double depth) {

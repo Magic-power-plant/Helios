@@ -2,6 +2,8 @@ package net.vulkanmod.render;
 
 import net.vulkanmod.render.vertex.MeshUploadData;
 import com.mojang.blaze3d.vertex.VertexFormat;
+import net.vulkanmod.vulkan.DrawRecorder;
+import net.vulkanmod.vulkan.DrawRecorder.Textures;
 import net.vulkanmod.vulkan.Renderer;
 import net.vulkanmod.vulkan.memory.*;
 import net.vulkanmod.vulkan.memory.buffer.IndexBuffer;
@@ -13,7 +15,6 @@ import net.vulkanmod.interfaces.ShaderMixed;
 import net.vulkanmod.vulkan.shader.GraphicsPipeline;
 import net.vulkanmod.vulkan.shader.Pipeline;
 import net.vulkanmod.vulkan.VRenderSystem;
-import net.vulkanmod.vulkan.texture.VTextureSelector;
 import org.joml.Matrix4f;
 
 import com.mojang.blaze3d.systems.RenderSystem;
@@ -40,6 +41,11 @@ public class VBO {
 
     public void upload(MeshUploadData meshData) {
         MeshUploadData.DrawState parameters = meshData.drawState();
+        if (parameters.vertexCount() == 0 && !parameters.indexOnly()) {
+            close();
+            meshData.close();
+            return;
+        }
 
         this.indexCount = parameters.indexCount();
         this.vertexCount = parameters.vertexCount();
@@ -103,6 +109,7 @@ public class VBO {
                 this.indexBuffer.scheduleFree();
             }
 
+            this.indexBuffer = null;
             if (autoIndexBuffer != null) {
                 autoIndexBuffer.checkCapacity(this.vertexCount);
                 this.indexBuffer = autoIndexBuffer.getIndexBuffer();
@@ -131,10 +138,7 @@ public class VBO {
         this.lastBoundSelection = selection;
         pipeline = selection.pipeline;
         if (pipeline == null) return;
-        Renderer renderer = Renderer.getInstance();
-        renderer.bindGraphicsPipeline(pipeline);
-        VTextureSelector.bindShaderTextures(pipeline);
-        renderer.uploadAndBindUBOs(pipeline);
+        DrawRecorder.bind(pipeline, Textures.SHADER_SLOTS);
     }
 
     private VertexBuffer verticesFor(Pipeline pipeline) {
@@ -255,22 +259,11 @@ public class VBO {
         if (pipeline == null) return;
 
         VRenderSystem.applyMVP(modelView, projection);
-        VRenderSystem.setPrimitiveTopologyGL(this.mode.asGLMode);
-
-        Renderer renderer = Renderer.getInstance();
-        renderer.bindGraphicsPipeline(pipeline);
-        if (prepareTextures) {
-            VTextureSelector.bindShaderTextures(pipeline);
+        try {
+            drawPrepared(pipeline, prepareTextures);
+        } finally {
+            VRenderSystem.applyMVP(RenderSystem.getModelViewMatrix(), RenderSystem.getProjectionMatrix());
         }
-        renderer.uploadAndBindUBOs(pipeline);
-
-        if (this.indexBuffer != null) {
-            Renderer.getDrawer().drawIndexed(verticesFor(pipeline), this.indexBuffer, this.indexCount);
-        } else {
-            Renderer.getDrawer().draw(verticesFor(pipeline), this.vertexCount);
-        }
-
-        VRenderSystem.applyMVP(RenderSystem.getModelViewMatrix(), RenderSystem.getProjectionMatrix());
     }
 
     public void draw() {
@@ -300,18 +293,17 @@ public class VBO {
                 recordRoute(selection, shaderName);
             }
             if (!(pipeline instanceof GraphicsPipeline graphicsPipeline)) return;
-            VRenderSystem.setPrimitiveTopologyGL(this.mode.asGLMode);
-            renderer.bindGraphicsPipeline(graphicsPipeline);
-            if (graphicsPipeline != rendererBoundPipeline) {
-                VTextureSelector.bindShaderTextures(graphicsPipeline);
-            }
-            renderer.uploadAndBindUBOs(graphicsPipeline);
+            drawPrepared(graphicsPipeline, graphicsPipeline != rendererBoundPipeline);
+        }
+    }
 
-            if (this.indexBuffer != null) {
-                Renderer.getDrawer().drawIndexed(verticesFor(graphicsPipeline), this.indexBuffer, this.indexCount);
-            } else {
-                Renderer.getDrawer().draw(verticesFor(graphicsPipeline), this.vertexCount);
-            }
+    private void drawPrepared(GraphicsPipeline pipeline, boolean prepareTextures) {
+        DrawRecorder.prepare(pipeline, this.mode, prepareTextures ? Textures.SHADER_SLOTS : Textures.PREPARED);
+        VertexBuffer vertices = verticesFor(pipeline);
+        if (this.indexBuffer != null) {
+            Renderer.getDrawer().drawIndexed(vertices, this.indexBuffer, this.indexCount);
+        } else {
+            Renderer.getDrawer().draw(vertices, this.vertexCount);
         }
     }
 
@@ -323,16 +315,15 @@ public class VBO {
         if (this.tangentVertexBuffer != null) this.tangentVertexBuffer.scheduleFree();
         this.tangentVertexBuffer = null;
         this.entityVertexBytes = null;
-        if (this.vertexCount <= 0)
-            return;
-
-        this.vertexBuffer.scheduleFree();
+        this.lastBoundSelection = null;
+        this.sourceVertexFormat = null;
+        if (this.vertexBuffer != null) this.vertexBuffer.scheduleFree();
         this.vertexBuffer = null;
 
-        if (!this.autoIndexed) {
+        if (!this.autoIndexed && this.indexBuffer != null) {
             this.indexBuffer.scheduleFree();
-            this.indexBuffer = null;
         }
+        this.indexBuffer = null;
 
         this.vertexCount = 0;
         this.indexCount = 0;

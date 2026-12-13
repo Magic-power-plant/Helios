@@ -6,15 +6,14 @@ import net.minecraft.client.renderer.ShaderInstance;
 import net.vulkanmod.gl.VkGlProgram;
 import net.vulkanmod.interfaces.ShaderMixed;
 import net.vulkanmod.render.PipelineManager;
+import net.vulkanmod.vulkan.DrawRecorder;
+import net.vulkanmod.vulkan.DrawRecorder.Textures;
 import net.vulkanmod.vulkan.Renderer;
 import net.vulkanmod.vulkan.VRenderSystem;
 import net.vulkanmod.vulkan.shader.GraphicsPipeline;
-import net.vulkanmod.vulkan.texture.VTextureSelector;
 import com.mojang.blaze3d.systems.RenderSystem;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Overwrite;
-
-import java.nio.ByteBuffer;
 
 @Mixin(BufferUploader.class)
 public class BufferUploaderM {
@@ -69,27 +68,13 @@ public class BufferUploaderM {
             VRenderSystem.applyProjectionMatrix(RenderSystem.getProjectionMatrix());
             VRenderSystem.calculateMVP();
             net.vulkanmod.dev.GuiFinalAudit.draw(shader.getName(), pipeline);
-            VRenderSystem.setPrimitiveTopologyGL(drawState.mode().asGLMode);
-
-            Renderer renderer = Renderer.getInstance();
-            renderer.bindGraphicsPipeline(pipeline);
-            if (pipeline != ShaderMixed.of(shader).getPipeline()) {
-                VTextureSelector.bindShaderTextures(pipeline);
+            try {
+                DrawRecorder.prepare(pipeline, drawState.mode(),
+                        pipeline == ShaderMixed.of(shader).getPipeline() ? Textures.PREPARED : Textures.SHADER_SLOTS);
+                DrawRecorder.drawImmediate(renderedBuffer, drawState);
+            } finally {
+                shader.clear();
             }
-            renderer.uploadAndBindUBOs(pipeline);
-
-                ByteBuffer explicitIndexBuffer = vulkanmod$getExplicitIndexBuffer(renderedBuffer, drawState);
-            Renderer.getDrawer().draw(
-                    renderedBuffer.vertexBuffer(),
-                    explicitIndexBuffer,
-                    drawState.mode(),
-                    drawState.format(),
-                    drawState.vertexCount(),
-                    drawState.indexCount(),
-                    drawState.indexType()
-            );
-
-            shader.clear();
         }
         finally {
             renderedBuffer.release();
@@ -137,34 +122,10 @@ public class BufferUploaderM {
             // Explicit ShaderInstance.apply() (or a direct pipeline bind) selects
             // the program. Do not guess from RenderSystem.getShader() or apply it
             // again: framebuffer callers own their matrices, color and alpha.
-            VRenderSystem.setPrimitiveTopologyGL(drawState.mode().asGLMode);
-            renderer.bindGraphicsPipeline(pipeline);
-            // apply() prepared shader images; direct pipeline callers (post
-            // effects) prepare selectors themselves, not RenderSystem's array.
-            renderer.uploadAndBindUBOs(pipeline);
-
-                ByteBuffer explicitIndexBuffer = vulkanmod$getExplicitIndexBuffer(renderedBuffer, drawState);
-            Renderer.getDrawer().draw(
-                    renderedBuffer.vertexBuffer(),
-                    explicitIndexBuffer,
-                    drawState.mode(),
-                    drawState.format(),
-                    drawState.vertexCount(),
-                    drawState.indexCount(),
-                    drawState.indexType()
-            );
+            DrawRecorder.prepare(pipeline, drawState.mode(), Textures.PREPARED);
+            DrawRecorder.drawImmediate(renderedBuffer, drawState);
         } finally {
             renderedBuffer.release();
         }
     }
-
-    private static ByteBuffer vulkanmod$getExplicitIndexBuffer(BufferBuilder.RenderedBuffer renderedBuffer, BufferBuilder.DrawState drawState) {
-        if (drawState.sequentialIndex() || drawState.indexOnly()) {
-            return null;
-        }
-
-        ByteBuffer explicitIndexBuffer = renderedBuffer.indexBuffer();
-        return explicitIndexBuffer != null && explicitIndexBuffer.hasRemaining() ? explicitIndexBuffer : null;
-    }
-
 }

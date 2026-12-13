@@ -26,6 +26,7 @@ New-Item -ItemType Directory -Path $output -Force | Out-Null
 $sources=@(Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot 'stubs') -Recurse -File -Filter '*.java' | ForEach-Object FullName)
 $sources+=@(Get-ChildItem -LiteralPath (Join-Path $repo 'src/main/java/net/vulkanmod/integration/opengl/shader') -File -Filter '*.java' | ForEach-Object FullName)
 $sources+=@(
+    'src/main/java/net/vulkanmod/vulkan/DrawRecorder.java',
     'src/main/java/net/vulkanmod/integration/opengl/GlProgramRuntime.java',
     'src/main/java/net/vulkanmod/integration/opengl/GlUniformFunctions.java',
     'src/main/java/net/vulkanmod/integration/opengl/GlShaderSources.java',

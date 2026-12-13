@@ -289,7 +289,9 @@ public final class GlCoreFunctions {
 
     // --- textures ----------------------------------------------------------------------------------------------
     public static void glActiveTexture(int texture) { GlCompatFunctions.activeTexture(texture); }
-    public static void glBindTexture(int target, int texture) { VkGlTexture.bindTexture(target, texture); }
+    public static void glBindTexture(int target, int texture) {
+        if (!GlLegacy.context.capture(() -> VkGlTexture.bindTexture(target, texture))) VkGlTexture.bindTexture(target, texture);
+    }
     /** GL 3.1 buffer texture store; sampled as a Vulkan uniform texel buffer. */
     public static void glTexBuffer(int target, int internalformat, int buffer) { GlTexelBuffers.texBuffer(target, internalformat, buffer); }
     public static int glGenTextures() { return VkGlTexture.genTextureId(); }
@@ -998,21 +1000,178 @@ public final class GlCoreFunctions {
     // Minecraft 1.17+ runs a 3.2 core, forward-compatible context, where the fixed-function matrix stack does not
     // exist: such calls generate GL_INVALID_OPERATION and change nothing (GL 3.0 spec, appendix E). The layer behaves
     // like that context instead of inventing a matrix stack that nothing in a core pipeline would consume.
-    public static void glMatrixMode(int mode) { removed(); }
-    public static void glPushMatrix() { removed(); }
-    public static void glPopMatrix() { removed(); }
-    public static void glLoadIdentity() { removed(); }
-    public static void glOrtho(double left, double right, double bottom, double top, double zNear, double zFar) { removed(); }
-    public static void glTranslatef(float x, float y, float z) { removed(); }
-    public static void glTranslated(double x, double y, double z) { removed(); }
-    public static void glScalef(float x, float y, float z) { removed(); }
-    public static void glScaled(double x, double y, double z) { removed(); }
-    public static void glRotatef(float angle, float x, float y, float z) { removed(); }
-    public static void glRotated(double angle, double x, double y, double z) { removed(); }
-    public static void glMultMatrixf(FloatBuffer matrix) { removed(); }
-    public static void glLoadMatrixf(FloatBuffer matrix) { removed(); }
+    static boolean allowedDuringPrimitive(String name) { return GlLegacy.context.allow(name); }
 
-    private static void removed() { error(GlCompatErrors.GL_INVALID_OPERATION); }
+    public static void glBeginConditionalRender(int id, int mode) {
+        GlQueryObjects.beginConditional(id, mode);
+    }
+
+    public static void glEndConditionalRender() {
+        GlQueryObjects.endConditional();
+    }
+
+    public static void glBeginTransformFeedback(int mode) {
+        GlTransformFeedback.begin(mode);
+    }
+
+    public static void glEndTransformFeedback() {
+        GlTransformFeedback.end();
+    }
+
+    public static void nglTransformFeedbackVaryings(int program, int count, long names, int mode) {
+        GlTransformFeedback.varyings(program, count, names, mode);
+    }
+
+    public static void glTransformFeedbackVaryings(int program, org.lwjgl.PointerBuffer names, int mode) {
+        GlTransformFeedback.varyings(program, names, mode);
+    }
+
+    public static void glTransformFeedbackVaryings(int program, CharSequence[] names, int mode) {
+        GlTransformFeedback.varyings(program, names, mode);
+    }
+
+    public static void glTransformFeedbackVaryings(int program, CharSequence names, int mode) {
+        GlTransformFeedback.varyings(program, new CharSequence[]{names}, mode);
+    }
+
+    public static void nglGetTransformFeedbackVarying(int program, int index, int capacity, long length, long size, long type, long name) {
+        GlTransformFeedback.get(program, index, capacity, length, size, type, name);
+    }
+
+    public static void glGetTransformFeedbackVarying(int program, int index, java.nio.IntBuffer length, java.nio.IntBuffer size, java.nio.IntBuffer type, java.nio.ByteBuffer name) {
+        GlTransformFeedback.get(program, index, name.remaining(), length, size, type, name);
+    }
+
+    public static void glGetTransformFeedbackVarying(int program, int index, int[] length, int[] size, int[] type, java.nio.ByteBuffer name) {
+        GlTransformFeedback.get(program, index, name.remaining(), length == null ? null : IntBuffer.wrap(length), IntBuffer.wrap(size), IntBuffer.wrap(type), name);
+    }
+
+    public static String glGetTransformFeedbackVarying(int program, int index, int capacity, java.nio.IntBuffer size, java.nio.IntBuffer type) {
+        return GlTransformFeedback.get(program, index, capacity, null, size, type, null);
+    }
+
+    public static String glGetTransformFeedbackVarying(int program, int index, java.nio.IntBuffer size, java.nio.IntBuffer type) {
+        return GlTransformFeedback.get(program, index, Integer.MAX_VALUE, null, size, type, null);
+    }
+
+    public static void glTexImage2DMultisample(int target, int samples, int internal, int width, int height, boolean fixed) {
+        VkGlTexture.multisample(target, samples, internal, width, height, 1, fixed, false);
+    }
+
+    public static void glTexImage3DMultisample(int target, int samples, int internal, int width, int height, int depth, boolean fixed) {
+        VkGlTexture.multisample(target, samples, internal, width, height, depth, fixed, true);
+    }
+
+    public static void glBegin(int mode) {
+        GlLegacy.context.begin(mode);
+    }
+
+    public static void glEnd() {
+        GlLegacy.context.end();
+    }
+
+    public static void glVertex2f(float x, float y) {
+        GlLegacy.context.vertex(x, y, 0, 1);
+    }
+
+    public static void glVertex3f(float x, float y, float z) {
+        GlLegacy.context.vertex(x, y, z, 1);
+    }
+
+    public static void glVertex4f(float x, float y, float z, float w) {
+        GlLegacy.context.vertex(x, y, z, w);
+    }
+
+    public static void glVertex2d(double x, double y) {
+        GlLegacy.context.vertex((float) x, (float) y, 0, 1);
+    }
+
+    public static void glVertex3d(double x, double y, double z) {
+        GlLegacy.context.vertex((float) x, (float) y, (float) z, 1);
+    }
+
+    public static void glVertex2i(int x, int y) {
+        GlLegacy.context.vertex(x, y, 0, 1);
+    }
+
+    public static void glColor3f(float r, float g, float b) {
+        GlLegacy.context.color(r, g, b, 1);
+    }
+
+    public static void glColor4f(float r, float g, float b, float a) {
+        GlLegacy.context.color(r, g, b, a);
+    }
+
+    public static void glNormal3f(float x, float y, float z) {
+        GlLegacy.context.normal(x, y, z);
+    }
+
+    public static void glTexCoord2f(float s, float t) {
+        GlLegacy.context.texCoord(s, t);
+    }
+
+    public static void glTexCoord2d(double s, double t) {
+        GlLegacy.context.texCoord((float) s, (float) t);
+    }
+
+    public static void glShadeModel(int mode) {
+        GlLegacy.context.shadeModel(mode);
+    }
+
+    public static void glAlphaFunc(int function, float reference) {
+        GlLegacy.context.alphaFunc(function, reference);
+    }
+
+    public static void glTexEnvi(int target, int pname, int value) {
+        GlLegacy.context.texEnv(target, pname, value);
+    }
+
+    public static void glFogf(int pname, float value) {
+        GlLegacy.context.fog(pname, value);
+    }
+
+    public static void glFogi(int pname, int value) {
+        GlLegacy.context.fog(pname, value);
+    }
+
+    public static int glGenLists(int count) {
+        return GlLegacy.context.genLists(count);
+    }
+
+    public static void glNewList(int id, int mode) {
+        GlLegacy.context.newList(id, mode);
+    }
+
+    public static void glEndList() {
+        GlLegacy.context.endList();
+    }
+
+    public static void glCallList(int id) {
+        GlLegacy.context.callList(id);
+    }
+
+    public static boolean glIsList(int id) {
+        return GlLegacy.context.isList(id);
+    }
+
+    public static void glDeleteLists(int id, int count) {
+        GlLegacy.context.deleteLists(id, count);
+    }
+
+    public static void glMatrixMode(int mode) { GlLegacy.context.matrixMode(mode); }
+    public static void glPushMatrix() { GlLegacy.context.push(); }
+    public static void glPopMatrix() { GlLegacy.context.pop(); }
+    public static void glLoadIdentity() { GlLegacy.context.matrix(new org.joml.Matrix4d(), false); }
+    public static void glOrtho(double left, double right, double bottom, double top, double zNear, double zFar) { GlLegacy.context.ortho(left, right, bottom, top, zNear, zFar); }
+    public static void glTranslatef(float x, float y, float z) { GlLegacy.context.matrix(new org.joml.Matrix4d().translation(x, y, z), true); }
+    public static void glTranslated(double x, double y, double z) { GlLegacy.context.matrix(new org.joml.Matrix4d().translation(x, y, z), true); }
+    public static void glScalef(float x, float y, float z) { GlLegacy.context.matrix(new org.joml.Matrix4d().scaling(x, y, z), true); }
+    public static void glScaled(double x, double y, double z) { GlLegacy.context.matrix(new org.joml.Matrix4d().scaling(x, y, z), true); }
+    public static void glRotatef(float angle, float x, float y, float z) { GlLegacy.context.rotate(angle, x, y, z); }
+    public static void glRotated(double angle, double x, double y, double z) { GlLegacy.context.rotate(angle, x, y, z); }
+    public static void glMultMatrixf(FloatBuffer matrix) { GlLegacy.context.matrix(matrix, true); }
+    public static void glLoadMatrixf(FloatBuffer matrix) { GlLegacy.context.matrix(matrix, false); }
+
 
     // --- unadvertised entry points --------------------------------------------------------------------------------
     // KHR_debug / GL 4.3 are not advertised (GlCompatCapabilities), so calling these is a client error. They have no

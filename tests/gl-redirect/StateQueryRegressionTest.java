@@ -54,7 +54,7 @@ public final class StateQueryRegressionTest {
             check(nativeOut.get(0)==1&&nativeOut.get(1)==1&&nativeOut.get(2)==1&&nativeOut.get(3)==1,"GLboolean writes one byte per component");
             errorsAndOutputs(nativeOut);indexedAndBuffers(nativeOut);conversionBoundaries();directOutputOrder();
             check("GL_ARB_shader_bit_encoding".equals(GlCompatQueries.glGetStringi(0x1F03,0)),"extension index0 is the one advertised extension");error(GL_NO_ERROR,"extension index0 valid");
-            check(GlCompatQueries.scalar(0x821D)==1&&GlCompatQueries.scalar(0x821B)==3&&GlCompatQueries.scalar(0x821C)==3,"GL_NUM_EXTENSIONS 1, version 3.3");
+            check(GlCompatQueries.scalar(0x821D)==1&&GlCompatQueries.scalar(0x821B)==2&&GlCompatQueries.scalar(0x821C)==1,"GL_NUM_EXTENSIONS 1, version 2.1");
             check(GlCompatQueries.scalar(0x9126)==1&&GlCompatQueries.scalar(0x821E)==0,"core profile mask, no context flags");
             check(GlCompatQueries.glGetStringi(0x1F03,1)==null,"index past GL_NUM_EXTENSIONS returns no string");error(GL_INVALID_VALUE,"extension index1 invalid");
             GlCompatQueries.glGetStringi(0x1F03,-1);error(GL_INVALID_VALUE,"unsigned extension index out of range");
@@ -86,7 +86,7 @@ public final class StateQueryRegressionTest {
         error(GL_NO_ERROR,"valid shared-source query");
     }
     private static void errorsAndOutputs(ByteBuffer nativeOut){
-        for(int pname:new int[]{-1,0x8C8F,0xDEADBEEF}){
+        for(int pname:new int[]{-1,0xDEADBEEF}){
             int[] ints={41,42,43,44};long[] longs={41,42,43,44};float[] floats={41,42,43,44};double[] doubles={41,42,43,44};byte[] bytes={41,42,43,44};
             check(!GlCompatQueries.glGetIntegerv(pname,ints),"unknown int query fails");error(GL_INVALID_ENUM,"unknown int enum");
             check(!GlCompatQueries.glGetInteger64v(pname,longs),"unknown int64 fails");error(GL_INVALID_ENUM,"unknown int64 enum");
@@ -111,7 +111,9 @@ public final class StateQueryRegressionTest {
         check(!GlCompatQueries.scalarBoolean(0x0BE2,7),"indexed blend independent from generic0");check(GlCompatQueries.scalarBoolean(0x0BE2),"generic blend is index0");
         check(GlCompatQueries.scalarInteger64(0x8E52,1)==0x81234567L,"sample mask unsigned bits preserved in int64");
         state().configureDrawBufferLimit(4);Arrays.fill(im,91);check(!GlCompatQueries.glGetIntegeri_v(0x0C23,7,im),"indexed device clamp enforced");error(GL_INVALID_VALUE,"index beyond physical draw limit");check(im[0]==91,"index failure output preserved");state().configureDrawBufferLimit(8);
-        for(int pname:new int[]{0x8919,0x8C8F,-1}){check(!GlCompatQueries.glGetIntegeri_v(pname,0,im),"GL4 sampler or deferred TF target rejected");error(GL_INVALID_ENUM,"indexed illegal target");}
+        check(GlCompatQueries.scalar(0x8C8F)==0 && GlCompatQueries.glGetIntegeri_v(0x8C8F,0,im),
+                "initial generic and indexed transform feedback bindings");
+        for(int pname:new int[]{0x8919,-1}){check(!GlCompatQueries.glGetIntegeri_v(pname,0,im),"GL4 sampler or invalid target rejected");error(GL_INVALID_ENUM,"indexed illegal target");}
         int id=VkGlBuffer.glGenBuffers();VkGlBuffer.glBindBuffer(GL_UNIFORM_BUFFER,id);VkGlBuffer.glBufferData(GL_UNIFORM_BUFFER,64,GL_STATIC_DRAW);VkGlBuffer.glBindBufferBase(GL_UNIFORM_BUFFER,3,id);
         check(GlCompatQueries.scalarInteger(0x8A28,3)==id&&GlCompatQueries.scalarInteger64(0x8A29,3)==0&&GlCompatQueries.scalarInteger64(0x8A2A,3)==64,"base UBO queries use real CPU store");
         VkGlBuffer.glBufferData(GL_UNIFORM_BUFFER,96,GL_STATIC_DRAW);check(GlCompatQueries.scalarInteger64(0x8A2A,3)==96,"base query follows storage resize");

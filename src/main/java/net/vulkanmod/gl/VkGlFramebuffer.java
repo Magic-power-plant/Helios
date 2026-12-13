@@ -103,7 +103,7 @@ public class VkGlFramebuffer {
     public static void framebufferTexture2D(int t,int a,int textureTarget,int texture,int level){
         if(!validateAttachmentOwner(t,a))return;
         if(texture==0){selected(t).replaceAttachment(a,null);return;}
-        if(textureTarget!=0xDE1&&!GlTextureObjectState.cubeFace(textureTarget)){error(0x500);return;}
+        if(textureTarget!=0xDE1&&textureTarget!=0x9100&&!GlTextureObjectState.cubeFace(textureTarget)){error(0x500);return;}
         attachTexture(selected(t),a,textureTarget,texture,level,0,false);
     }
     public static void framebufferTexture1D(int t,int a,int textureTarget,int texture,int level){
@@ -123,7 +123,7 @@ public class VkGlFramebuffer {
         if(texture==0){selected(t).replaceAttachment(a,null);return;}
         VkGlTexture object=VkGlTexture.getTexture(texture);
         if(object==null||!VkGlTexture.isTexture(texture)){error(0x502);return;}
-        if(object.getTarget()!=0x806F&&object.getTarget()!=0x8C1A){error(0x502);return;}
+        if(object.getTarget()!=0x806F&&object.getTarget()!=0x8C1A&&object.getTarget()!=0x9102){error(0x502);return;}
         attachTexture(selected(t),a,object.getTarget(),texture,level,layer,false);
     }
     public static void framebufferTexture(int t,int a,int texture,int level){
@@ -132,12 +132,12 @@ public class VkGlFramebuffer {
         VkGlTexture object=VkGlTexture.getTexture(texture);
         if(object==null||!VkGlTexture.isTexture(texture)){error(0x502);return;}
         int textureTarget=object.getTarget();
-        if(!GlTextureObjectState.supportedTarget(textureTarget)){error(0x502);return;}
+        if(!GlTextureObjectState.supportedTarget(textureTarget)&&!GlTextureObjectState.multisample(textureTarget)){error(0x502);return;}
         // Only 3D, array and cube textures attach layered; 1D and 2D attach their single image.
-        attachTexture(selected(t),a,textureTarget,texture,level,0,textureTarget!=0xDE1&&textureTarget!=GlTextureObjectState.TEXTURE_1D);
+        attachTexture(selected(t),a,textureTarget,texture,level,0,textureTarget!=0xDE1&&textureTarget!=0x9100&&textureTarget!=GlTextureObjectState.TEXTURE_1D);
     }
     private static void attachTexture(VkGlFramebuffer f,int a,int textureTarget,int name,int level,int layer,boolean layered){
-        if(level<0||level>30||layer<0){error(0x501);return;}
+        if(level<0||level>30||layer<0||level!=0&&GlTextureObjectState.multisample(textureTarget)){error(0x501);return;}
         VkGlTexture object=VkGlTexture.getTexture(name);
         if(object==null||!VkGlTexture.isTexture(name)||object.getTarget()!=GlTextureObjectState.bindingTarget(textureTarget)){error(0x502);return;}
         f.replaceAttachment(a,new Ref(0x1702,name,object,textureTarget,level,GlTextureObjectState.cubeFace(textureTarget)?GlTextureObjectState.face(textureTarget):layer,layered,object.getVulkanImage()));
@@ -275,8 +275,13 @@ public class VkGlFramebuffer {
     private static GlFramebufferPlan.Attachment describe(Ref ref,boolean views){
         if(ref==null)return null;VulkanImage image=ref.image;
         int width=0,height=0,layers=1,samples=0;boolean defined=false;
+        boolean fixed = true;
         if(ref.type==0x1702){
             VkGlTexture object=(VkGlTexture)ref.owner;
+            if (GlTextureObjectState.multisample(ref.textureTarget) && image != null) {
+                samples = image.samples;
+                fixed = object == null || object.fixedLocations();
+            }
             GlTextureObjectState.Level level=object==null?null:object.definedLevel(ref.textureTarget==0x8513?0x8515:ref.textureTarget,ref.level);
             // Deleted GL names may remain attached; the retained image still defines the attached object's storage.
             if(level!=null){width=level.width();height=level.height();defined=width>0&&height>0&&level.depth()>0;}
@@ -292,7 +297,7 @@ public class VkGlFramebuffer {
         long view=0;
         if(views&&renderable){int type=ref.layered?VK_IMAGE_VIEW_TYPE_2D_ARRAY:ref.textureTarget==GlTextureObjectState.TEXTURE_1D?VK_IMAGE_VIEW_TYPE_1D:VK_IMAGE_VIEW_TYPE_2D;
             view=image.getSubresourceView(type,aspect,ref.level,1,ref.layered?0:ref.layer,ref.layered?layers:1,VK_COMPONENT_SWIZZLE_IDENTITY,VK_COMPONENT_SWIZZLE_IDENTITY,VK_COMPONENT_SWIZZLE_IDENTITY,VK_COMPONENT_SWIZZLE_IDENTITY);}
-        return new GlFramebufferPlan.Attachment(ref.type,ref.name,image,ref.textureTarget,ref.level,ref.layer,ref.layered,layers,width,height,samples,true,image==null?0:image.format,category(image),aspect,image==null?0:image.getId(),view,renderable);
+        return new GlFramebufferPlan.Attachment(ref.type,ref.name,image,ref.textureTarget,ref.level,ref.layer,ref.layered,layers,width,height,samples,fixed,image==null?0:image.format,category(image),aspect,image==null?0:image.getId(),view,renderable);
     }
     private static VulkanImage mainColor(){Renderer r=Renderer.getInstance();if(r==null)return null;if(r.getMainPass()!=null&&r.getMainPass().getColorAttachment() instanceof net.vulkanmod.render.engine.VkGpuTexture t)return t.getVulkanImage();return r.getSwapChain()==null?null:r.getSwapChain().getColorAttachment();}
     private static VulkanImage mainDepth(){Renderer r=Renderer.getInstance();if(r==null)return null;if(r.getMainPass()!=null&&r.getMainPass().getDepthAttachment() instanceof net.vulkanmod.render.engine.VkGpuTexture t)return t.getVulkanImage();return r.getSwapChain()==null?null:r.getSwapChain().getDepthAttachment();}
@@ -325,7 +330,7 @@ public class VkGlFramebuffer {
         if(pname==0x8DA7)return ref.layered?1:0;
         if(pname==0x8CD2||pname==0x8CD3||pname==0x8CD4){
             if(ref.type!=0x1702){error(0x500);return null;}
-            return switch(pname){case 0x8CD2->ref.level;case 0x8CD3->GlTextureObjectState.cubeFace(ref.textureTarget)?ref.textureTarget:0;default->ref.textureTarget==0x806F||ref.textureTarget==0x8C1A?ref.layer:0;};
+            return switch(pname){case 0x8CD2->ref.level;case 0x8CD3->GlTextureObjectState.cubeFace(ref.textureTarget)?ref.textureTarget:0;default->ref.textureTarget==0x806F||ref.textureTarget==0x8C1A||ref.textureTarget==0x9102?ref.layer:0;};
         }
         return imageParameter(ref.image,pname,a>=COLOR0&&a<COLOR0+8?VK_IMAGE_ASPECT_COLOR_BIT:a==DEPTH?VK_IMAGE_ASPECT_DEPTH_BIT:a==STENCIL?VK_IMAGE_ASPECT_STENCIL_BIT:VK_IMAGE_ASPECT_DEPTH_BIT|VK_IMAGE_ASPECT_STENCIL_BIT);
     }
@@ -348,8 +353,20 @@ public class VkGlFramebuffer {
     public static boolean getFramebufferAttachmentParameteriv(int t,int a,int pname,int[] out){Integer value=attachmentParameterValue(t,a,pname);if(value==null)return false;if(out==null||out.length==0){error(0x501);return false;}out[0]=value;return true;}
     public static boolean getFramebufferAttachmentParameteriv(int t,int a,int pname,IntBuffer out){Integer value=attachmentParameterValue(t,a,pname);if(value==null)return false;if(out==null||out.isReadOnly()||!out.hasRemaining()){error(0x501);return false;}out.put(out.position(),value);return true;}
 
-    private static boolean rowOrderGl(VkGlFramebuffer f){return f!=null&&f.glRowOrder&&f.apiTarget==null;}
+    private static boolean rowOrderGl(VkGlFramebuffer f) {
+        return f != null && f.glRowOrder;
+    }
+
+    public static boolean readUsesGlRows() {
+        return rowOrderGl(readFramebuffer);
+    }
+
+    public void useGlRows() {
+        glRowOrder = true;
+        if (framebuffer != null) framebuffer.glRowOrder = true;
+    }
     public static void glBlitFramebuffer(int sx0,int sy0,int sx1,int sy1,int dx0,int dy0,int dx1,int dy1,int mask,int filter){
+        if (net.vulkanmod.integration.opengl.GlQueryObjects.skipRendering() || net.vulkanmod.integration.opengl.GlCompatFunctions.isEnabled(0x8C89)) return;
         GlFramebufferPlan source=readPlan(),destination=drawPlan();
         var state=VRenderSystem.getCompatState();GlClearPlan.Rect scissor=state.scissorEnabled()?new GlClearPlan.Rect(state.scissorX(),state.scissorY(),state.scissorWidth(),state.scissorHeight()):null;
         // Rows are addressed as stored. When exactly one side keeps GL row order, mirror the other side's
@@ -369,6 +386,7 @@ public class VkGlFramebuffer {
     public static void clearBufferfv(int buffer,int drawbuffer,float[] values){if(clearComponents(buffer,drawbuffer,true,false)==0)return;clear(buffer,drawbuffer,GlClearPlan.Value.floating(values));}
     public static void clearBufferfi(int buffer,int drawbuffer,float depth,int stencil){clear(buffer,drawbuffer,GlClearPlan.Value.depthStencil(depth,stencil));}
     private static void clear(int buffer,int drawbuffer,GlClearPlan.Value value){
+        if (net.vulkanmod.integration.opengl.GlQueryObjects.skipRendering() || net.vulkanmod.integration.opengl.GlCompatFunctions.isEnabled(0x8C89)) return;
         if(!validateDrawFramebuffer())return;
         var state=VRenderSystem.getCompatState();int[] masks=new int[8];for(int i=0;i<state.maxDrawBuffers();i++)masks[i]=state.indexedColorMask(i);
         GlClearPlan.Rect scissor=state.scissorEnabled()?new GlClearPlan.Rect(state.scissorX(),state.scissorY(),state.scissorWidth(),state.scissorHeight()):null;
@@ -396,9 +414,10 @@ public class VkGlFramebuffer {
 
     /** Generic GL clear: validate every selected output before submitting the first clear. */
     public static void clear(int mask) {
+        if (net.vulkanmod.integration.opengl.GlQueryObjects.skipRendering() || net.vulkanmod.integration.opengl.GlCompatFunctions.isEnabled(0x8C89)) return;
         if((mask&~(0x4000|0x100|0x400))!=0){error(0x501);return;}
         if(!validateDrawFramebuffer())return;
-        GlFramebufferPlan framebuffer=drawPlan();if(framebuffer==null){error(0x506);return;}
+        GlFramebufferPlan framebuffer=currentPlan(false, false);if(framebuffer==null){error(0x506);return;}
         var state=VRenderSystem.getCompatState();int[] masks=new int[8];for(int i=0;i<state.maxDrawBuffers();i++)masks[i]=state.indexedColorMask(i);
         GlClearPlan.Rect scissor=state.scissorEnabled()?new GlClearPlan.Rect(state.scissorX(),state.scissorY(),state.scissorWidth(),state.scissorHeight()):null;
         java.util.List<GlClearPlan> operations=new java.util.ArrayList<>();
@@ -444,7 +463,15 @@ public class VkGlFramebuffer {
         for(int i=1;i<8;i++)legacy&=refs[i]==null&&drawBuffers[i]==0;
         if(refs[8]!=null)legacy&=refs[8].level==0&&!refs[8].layered;
         legacy&=build.plan().samples()==0;
-        if(TargetGpuRouting.ENABLED&&legacy){apiTarget=VulkanTextures.compatibilityTarget(colorAttachment,depthAttachment);if(apiTarget!=null){framebuffer=apiTarget.framebuffer();needsUpdate=false;return;}}
+        if (TargetGpuRouting.ENABLED && legacy) {
+            apiTarget = VulkanTextures.compatibilityTarget(colorAttachment, depthAttachment);
+            if (apiTarget != null) {
+                framebuffer = apiTarget.framebuffer();
+                framebuffer.glRowOrder = glRowOrder;
+                needsUpdate = false;
+                return;
+            }
+        }
         VulkanImage[] images=build.plan().physicalAttachments().stream().map(a->(VulkanImage)a.identity()).toArray(VulkanImage[]::new);
         framebuffer=Framebuffer.builder(build.plan(),images).build();framebuffer.glRowOrder=glRowOrder;
         loadRenderPass=RenderPass.builder(framebuffer).setLoadOp(VK_ATTACHMENT_LOAD_OP_LOAD).build();

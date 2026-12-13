@@ -25,7 +25,7 @@ public record CompatEnvironment(
     }
 
     public boolean flywheelVersionSupported() {
-        return flywheelLoaded && VALIDATED_FLYWHEEL_VERSION.equals(flywheelVersion);
+        return flywheelLoaded && (VALIDATED_FLYWHEEL_VERSION.equals(flywheelVersion) || "1.0.6".equals(flywheelVersion));
     }
 
     public String flywheelPolicyCompatibility() {

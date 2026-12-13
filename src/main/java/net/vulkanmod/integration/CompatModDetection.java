@@ -1,10 +1,8 @@
 package net.vulkanmod.integration;
 
-import net.vulkanmod.Initializer;
-import net.minecraftforge.fml.loading.FMLLoader;
+import net.vulkanmod.integration.launch.ModSnapshot;
+import net.vulkanmod.integration.opengl.GlRedirectLaunchState;
 import net.minecraftforge.fml.loading.LoadingModList;
-
-import java.util.Locale;
 
 /** Shared early-safe Forge mod metadata detection for compatibility policy. */
 public final class CompatModDetection {
@@ -16,67 +14,19 @@ public final class CompatModDetection {
     private CompatModDetection() {
     }
 
+    public static ModSnapshot metadata() {
+        var launch = GlRedirectLaunchState.current();
+        return launch == null ? ModSnapshot.discover(LoadingModList.get()) : launch.mods();
+    }
+
     public static CompatEnvironment snapshot() {
-        try {
-            LoadingModList loadingModList = FMLLoader.getLoadingModList();
-            if (loadingModList == null) {
-                loadingModList = LoadingModList.get();
-            }
-            if (loadingModList == null) {
-                return new CompatEnvironment(false, null, false, null, false, null,
-                        false, null, true);
-            }
-
-            ModMetadata create = find(loadingModList, CREATE_MOD_ID);
-            ModMetadata flywheel = find(loadingModList, FLYWHEEL_MOD_ID);
-            ModMetadata connector = find(loadingModList, CONNECTOR_MOD_ID);
-            ModMetadata indigo = find(loadingModList, INDIGO_MOD_ID);
-            return new CompatEnvironment(
-                    create != null, create == null ? null : create.version,
-                    flywheel != null, flywheel == null ? null : flywheel.version,
-                    connector != null, connector == null ? null : connector.version,
-                    indigo != null, indigo == null ? null : indigo.version,
-                    false);
-        } catch (Throwable failure) {
-            Initializer.LOGGER.warn("VulkanMod compatibility-mod detection failed; optional integrations may be unavailable (GL provider installation is independent)", failure);
-            return new CompatEnvironment(false, null, false, null, false, null,
-                    false, null, true);
-        }
+        var mods = metadata();
+        return new CompatEnvironment(mods.has(CREATE_MOD_ID), mods.version(CREATE_MOD_ID),
+                mods.has(FLYWHEEL_MOD_ID), mods.version(FLYWHEEL_MOD_ID),
+                mods.has(CONNECTOR_MOD_ID), mods.version(CONNECTOR_MOD_ID),
+                mods.has(INDIGO_MOD_ID), mods.version(INDIGO_MOD_ID), mods.failed());
     }
 
-    public static boolean isModLoaded(String modId) {
-        return metadata(modId) != null;
-    }
-
-    public static String version(String modId) {
-        ModMetadata metadata = metadata(modId);
-        return metadata == null ? null : metadata.version;
-    }
-
-    private static ModMetadata metadata(String modId) {
-        try {
-            LoadingModList loadingModList = FMLLoader.getLoadingModList();
-            if (loadingModList == null) {
-                loadingModList = LoadingModList.get();
-            }
-            return loadingModList == null ? null : find(loadingModList, modId);
-        } catch (Throwable failure) {
-            Initializer.LOGGER.warn("VulkanMod could not inspect optional mod metadata for '{}'; treating it as unknown", modId, failure);
-            return null;
-        }
-    }
-
-    private static ModMetadata find(LoadingModList loadingModList, String modId) {
-        return loadingModList.getMods().stream()
-                .filter(modInfo -> modId.equals(modInfo.getModId()))
-                .findFirst()
-                .map(modInfo -> new ModMetadata(modInfo.getVersion().toString()))
-                .orElse(null);
-    }
-
-    private record ModMetadata(String version) {
-        private ModMetadata {
-            version = version == null ? null : version.trim().toLowerCase(Locale.ROOT);
-        }
-    }
+    public static boolean isModLoaded(String id) { return metadata().has(id); }
+    public static String version(String id) { return metadata().version(id); }
 }

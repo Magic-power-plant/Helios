@@ -39,7 +39,8 @@ public final class GlDepthReadback {
             if (image == null) throw new IllegalStateException("Current read framebuffer has no depth attachment");
             int vkY;
             try {
-                vkY = vulkanY(x, y, image.width, image.height);
+                int flippedY = vulkanY(x, y, image.width, image.height);
+                vkY = VkGlFramebuffer.readUsesGlRows() ? y : flippedY;
             } catch (IndexOutOfBoundsException outside) {
                 OUT_OF_BOUNDS.incrementAndGet();
                 // GL defines out-of-image pixel values as undefined. Leave caller storage untouched;
