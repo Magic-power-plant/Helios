@@ -1,8 +1,9 @@
 # Independent shader-loader integration
 
-VulkanMod 0.8 ships without a bundled shader-pack loader. Shader-pack
-discovery, parsing, source transformation, compilation, pipeline selection,
-and pack configuration belong to an independent addon.
+VulkanMod does not ship a bundled shader-pack loader. Shader-pack discovery,
+parsing, source transformation, compilation, pipeline selection, and pack
+configuration belong to an independent addon. The handoff below is part of the
+current Extension API 1.9.0.
 
 The public handoff is `ExtensionContext.shaderLoader()`. Claim it during
 `onInitialize`, keep the returned registration for the lifetime of the loader,
@@ -60,10 +61,9 @@ The public API can therefore support an independent addon that produces and
 publishes an uploaded world image. It does not expose shader compilation,
 graphics or compute dispatch, descriptor binding, programmable pass insertion,
 G-buffer or depth targets, shadow routing, terrain/entity pipeline
-replacement, or renderer-pipeline override. Those capabilities are outside
-the 0.8 seam. A full Iris/OptiFine-style shader-pack loader cannot be built
-using only `net.vulkanmod.api.*` in this release and must not be advertised as
-supported.
+replacement, or renderer-pipeline override. Those capabilities are outside the
+public API 1.9.0 seam. A full Iris/OptiFine-style shader-pack loader cannot be
+built using only `net.vulkanmod.api.*` and must not be advertised as supported.
 
 The source image must be created, uploaded, and registered on the supported
 render-thread lifecycle. Registration is exclusive, resource ownership is

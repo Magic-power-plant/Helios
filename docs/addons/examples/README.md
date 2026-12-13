@@ -1,22 +1,39 @@
-# Example addon
+# Example addons
 
-[`ExampleAddon.java`](ExampleAddon.java) is a minimal Forge addon entrypoint.
-It registers itself, logs initialization, subscribes to client-ready and
-world-render events, queries the Vulkan capability, and checks a resource.
-It does not draw, replace shaders, or modify renderer state.
+All examples use only `net.vulkanmod.api.*` and ordinary Forge APIs. They are
+compile-checked by the repository's `compileAddonExamples` task.
 
-`GpuResourcesAddon.java` demonstrates Phase 3B's render-thread availability
-check, fixed-size storage buffer, opaque upload completion, safe close, and a
-non-allocating RT build-input descriptor example.
+## Entry points and lifecycle
 
-`Phase3DCompositorAddon.java` demonstrates the additive Phase 3D public-only
-image upload and exclusive world-source registration. It does not access
-Vulkan handles, command buffers, or renderer internals.
+- [`ExampleAddon.java`](ExampleAddon.java) — minimal registration, logging,
+  client-ready event, render-stage observation, capability query, and resource
+  access without drawing.
+- [`FrameCounterAddon.java`](FrameCounterAddon.java) — frame callback counting.
+- [`CameraLoggerAddon.java`](CameraLoggerAddon.java) — camera snapshot logging.
+- [`DeviceRequirementsAddon.java`](DeviceRequirementsAddon.java) — declarative
+  optional device requirements and runtime status observation.
 
-`ExternalShaderLoaderImageExample.java` demonstrates the loader-independent
-0.8 handoff: it claims exclusive loader ownership, creates an asymmetric
-four-quadrant managed image through the public API, publishes it as the world
-source before the hand/HUD boundary, and releases the registration and image
-on shutdown. The example intentionally uses a CPU-produced image because the
-0.8 public API does not expose programmable shader compilation or pass
-submission; that missing capability is documented rather than implied.
+## Rendering and GPU services
+
+- [`OverlayAddon.java`](OverlayAddon.java) — stage observation without drawing.
+- [`OverlayBatchAddon.java`](OverlayBatchAddon.java) — standard 2D overlay batch
+  lifecycle and instance layout.
+- [`GpuResourcesAddon.java`](GpuResourcesAddon.java) — managed buffer lifecycle,
+  upload completion, and capability-gated descriptor usage.
+- [`Phase3DCompositorAddon.java`](Phase3DCompositorAddon.java) — managed image
+  upload and exclusive world-source registration.
+- [`TerrainSurfaceAddon.java`](TerrainSurfaceAddon.java) — accepted chunk surface
+  subscription and replay.
+- [`SceneExtractionAddon.java`](SceneExtractionAddon.java) — immutable
+  terrain-section scene subscription.
+- [`RayTracingAddon.java`](RayTracingAddon.java) — typed ray-tracing resource
+  lifecycle and capability requirements.
+- [`ExternalShaderLoaderImageExample.java`](ExternalShaderLoaderImageExample.java)
+  — exclusive shader-loader ownership with an asymmetric managed world image.
+  It intentionally uses a CPU-produced image because the public API does not
+  expose programmable shader compilation or pass submission.
+
+## Native backend
+
+- [`NativeBackendAddon.java`](NativeBackendAddon.java) — native backend contract
+  mock without loading JNI or C++ code.

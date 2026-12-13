@@ -1,4 +1,4 @@
-# VulkanMod 0.8 coordinate and orientation contract
+# Coordinate and orientation contract
 
 This contract describes renderer-facing facts available to independent addons.
 It is not an Iris, OptiFine, or shader-pack transformation contract. An addon
@@ -6,7 +6,7 @@ owns any format-specific conversion it performs.
 
 ## Domains
 
-| Domain | VulkanMod 0.8 rule |
+| Domain | Current rule |
 |---|---|
 | Managed RGBA8 upload | Row-major pixels; row zero is the image's top row. Each pixel is RGBA8. |
 | Framebuffer/image origin | Top-left for the managed-image/compositor contract. |
@@ -38,7 +38,7 @@ marker       = magenta at x = round(0.23 * (W - 1)), y = round(0.71 * (H - 1))
 The expected displayed marker must remain in the bottom portion at the same
 horizontal location after compositor submission and resize. A test that uses
 symmetrical colors cannot distinguish a vertical mirror or double conversion.
-The 0.8 public fixture is intentionally upload-only and reports
+The public fixture introduced in 0.8 is intentionally upload-only and reports
 `shaderExecution=false`; it does not claim programmable shader execution.
 
 ## Ownership and testing

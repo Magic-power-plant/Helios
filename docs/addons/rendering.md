@@ -1,5 +1,9 @@
 # Rendering boundary
 
+The current Extension API version is 1.9.0. See the
+[rendering API index](rendering/README.md) for observational hooks and controlled
+GPU services.
+
 API 1.1 provides read-only render-stage hooks, frame/camera/world metadata,
 target descriptions, and resource-reload notifications. It does not provide a
 drawing command, pose-stack, render-pass insertion, swapchain, or

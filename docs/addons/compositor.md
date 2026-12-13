@@ -1,4 +1,4 @@
-# Phase 3D world compositor
+# World compositor
 
 API 1.4 adds a narrow, core-owned world replacement boundary. An addon creates
 an owner-bound `ManagedGpuImage`, uploads its pixels through

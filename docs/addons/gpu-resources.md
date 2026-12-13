@@ -1,7 +1,7 @@
-# Managed GPU resources (Phase 3B)
+# Managed GPU resources
 
-Phase 3B provides the first controlled bridge from an addon to VulkanMod-owned
-GPU memory: fixed-size buffers. `ExtensionContext.gpuResources()` returns an
+The managed GPU service provides a controlled bridge from an addon to
+VulkanMod-owned GPU memory. `ExtensionContext.gpuResources()` returns an
 owner-bound `GpuResourceAccess`; the owner is taken from `ExtensionMetadata.id()`
 and cannot be supplied by the addon during allocation.
 
@@ -53,7 +53,7 @@ The public usage set contains only:
 - `STORAGE` — generic storage/data buffer, available without RT capabilities;
 - `DEVICE_ADDRESS` — creates the internal shader-device-address usage flag;
 - `ACCELERATION_STRUCTURE_BUILD_INPUT` — creates the internal AS build-input
-  and device-address usage flags for future core AS services.
+  and device-address usage flags required by the typed ray-tracing API.
 
 `DEVICE_ADDRESS` requires `BUFFER_DEVICE_ADDRESS` to be `ENABLED` in the
 Phase 3A logical-device snapshot and requires the owning addon to have declared

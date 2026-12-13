@@ -20,6 +20,7 @@
 | `overlays()` | Owner-bound standard textured 2D HUD/screen batches with instancing and scissor support. |
 | `compositor()` | Owner-bound, exclusive world-image replacement registration. |
 | `scene()` | Optional immutable terrain-section snapshots and lifecycle updates. |
+| `rayTracing()` | Optional owner-bound typed ray-tracing resources and trace passes. |
 | `terrainSurface()` | Optional immutable accepted 16x16 chunk surface snapshots. |
 | `shaderLoader()` | Optional exclusive ownership claim for an addon-provided shader loader. |
 
@@ -54,16 +55,16 @@ scene contract; see [`scene-extraction.md`](scene-extraction.md).
 
 `terrainSurface()` is additive and has an unavailable default for older
 external `ExtensionContext` implementations. It exposes semantic surface
-columns only after an accepted terrain build; see the Phase 2A terrain
-surface API report.
+columns only after an accepted terrain build; see
+[`terrain-surface.md`](terrain-surface.md).
 
 `compositor()` is additive and has an unavailable default for older external
 `ExtensionContext` implementations. It accepts only a core-managed image
 owned by the same extension and composes it over the world before hand and GUI
 overlays. It does not expose Vulkan handles or command recording.
 
-`shaderLoader()` is the supported loader-independent handoff for VulkanMod
-0.8. VulkanMod does not discover, parse, compile, or activate shader packs.
+`shaderLoader()` is the supported loader-independent handoff in Extension API
+1.9.0. VulkanMod does not discover, parse, compile, or activate shader packs.
 An addon may claim the single slot and use the existing public context
 services for resource reloads, managed RGBA8 image allocation/uploads,
 render-stage observation, and world-image composition. This is an external

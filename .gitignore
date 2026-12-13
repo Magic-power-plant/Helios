@@ -72,4 +72,4 @@ gradle/
 /tests/gl-redirect/GL33_*.json
 /tests/gl-redirect/gl33_*.json
 /tests/gl-redirect/*.py
-/tests/gl-redirect/run-*.ps1
+reference/

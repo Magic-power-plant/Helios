@@ -1,8 +1,10 @@
 # Project setup
 
-VulkanMod currently ships this API in the Forge 1.20.1 mod JAR. During addon
-development, put the matching VulkanMod JAR in `libs/` and use it as a
-compile-only dependency so the addon does not bundle a second VulkanMod copy.
+VulkanMod ships this API in the Forge 1.20.1 mod JAR. During addon development,
+put the matching VulkanMod JAR in `libs/` and use it as a compile-only dependency
+so the addon does not bundle a second VulkanMod copy. Replace `<version>` with
+the exact VulkanMod mod version you are targeting; the Extension API version is
+reported separately by `VulkanModAPI.API_VERSION`.
 
 ```groovy
 repositories {
@@ -10,7 +12,7 @@ repositories {
 }
 
 dependencies {
-    compileOnly files('libs/VulkanMod_Forge_1.20.1-0.8-forge-1.20.1-all.jar')
+    compileOnly files('libs/VulkanModForge-1.20.1-<version>-all.jar')
 }
 ```
 
@@ -21,7 +23,7 @@ mods.toml`:
 [[dependencies.example_addon]]
 modId="vulkanmod"
 mandatory=true
-versionRange="[0.8,)"
+versionRange="[0.8-alpha,)"
 ordering="AFTER"
 side="CLIENT"
 ```

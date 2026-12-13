@@ -1,4 +1,4 @@
-# Phase 3D.5 typed ray-tracing API
+# Typed ray-tracing API (API 1.5)
 
 API `1.5.0` adds a deliberately narrow, owner-bound ray-tracing service. It
 lets an addon describe static triangle geometry, a bottom-level acceleration
