@@ -62,3 +62,14 @@ Desktop.ini
 # Local compile-only mod jars (not redistributed)
 /libs/
 gradle/
+
+# Local research and generated work products
+/audit-gl/
+/docs/reports/
+/tools/gl-route-research/
+/tests/gl-redirect/*_REPORT.md
+/tests/gl-redirect/GL33_*.md
+/tests/gl-redirect/GL33_*.json
+/tests/gl-redirect/gl33_*.json
+/tests/gl-redirect/*.py
+/tests/gl-redirect/run-*.ps1
