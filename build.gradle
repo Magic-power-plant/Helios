@@ -81,59 +81,7 @@ sourceSets.main.resources {
 sourceSets.main.java {
     // The Java dispatch uses the main mod's compatibility layer and is compiled with it.
     srcDir 'GLRedirectService/src/main/java'
-    exclude 'com/mojang/blaze3d/**'
-    exclude 'net/minecraft/**'
-    exclude 'net/minecraft/client/input/KeyEvent.java'
-    exclude 'net/minecraft/client/renderer/SubmitNodeStorage.java'
-    exclude 'net/minecraft/client/renderer/blockentity/state/BlockEntityRenderState.java'
-    exclude 'net/minecraft/client/renderer/feature/FeatureRenderDispatcher.java'
-    exclude 'net/minecraft/client/renderer/feature/ModelFeatureRenderer.java'
-    exclude 'net/minecraft/client/renderer/state/LevelRenderState.java'
-    exclude 'net/vulkanmod/render/chunk/build/frapi/accessor/AccessBatchingRenderCommandQueue.java'
-    exclude 'net/vulkanmod/render/chunk/build/frapi/accessor/AccessLayerRenderState.java'
-    exclude 'net/vulkanmod/render/chunk/build/frapi/accessor/AccessRenderCommandQueue.java'
-    exclude 'net/vulkanmod/render/chunk/build/frapi/render/ItemRenderContext.java'
-    exclude 'net/vulkanmod/render/chunk/build/frapi/render/MeshItemCommand.java'
-    exclude 'net/vulkanmod/mixin/debug/DebugEntryMemoryM.java'
-    exclude 'net/vulkanmod/mixin/debug/DebugEntrySystemSpecsM.java'
-    exclude 'net/vulkanmod/mixin/debug/DebugScreenEntriesM.java'
-    exclude 'net/vulkanmod/render/profiling/DebugEntryMemoryStats.java'
-    exclude 'net/vulkanmod/mixin/matrix/PoseAccessor.java'
-    // Upstream render-system hooks below target 1.21-era APIs that do not exist on Forge/Minecraft 1.20.1
-    // (GuiRenderer, PictureInPictureRenderer, ShaderManager, QuadParticleRenderState, FRAPI submit-node queues).
-    // Keep them excluded until each one is retargeted to a real 1.20.1 equivalent instead of force-porting it.
-    exclude 'net/vulkanmod/mixin/render/GuiRendererMixin.java'
-    exclude 'net/vulkanmod/mixin/render/PictureInPictureRendererM.java'
-    exclude 'net/vulkanmod/mixin/render/particle/QuadParticleGroupM.java'
-    exclude 'net/vulkanmod/mixin/render/particle/QuadParticleRenderStateM.java'
-    exclude 'net/vulkanmod/mixin/render/shader/ShaderManagerM.java'
-    exclude 'net/vulkanmod/mixin/render/frapi/BatchingRenderCommandQueueM.java'
-    exclude 'net/vulkanmod/mixin/render/frapi/ItemFeatureRendererM.java'
-    exclude 'net/vulkanmod/mixin/render/frapi/ItemRendererAccessor.java'
-    exclude 'net/vulkanmod/mixin/render/frapi/ItemRenderStateLayerRenderStateM.java'
-    exclude 'net/vulkanmod/mixin/render/frapi/ItemRenderStateM.java'
-    exclude 'net/vulkanmod/mixin/render/frapi/OrderedRenderCommandQueueImplM.java'
-    exclude 'net/vulkanmod/render/util/DrawUtil.java'
 }
-
-def mixinSourceExcludes = [
-        'net/vulkanmod/mixin/debug/DebugEntryMemoryM.java',
-        'net/vulkanmod/mixin/debug/DebugEntrySystemSpecsM.java',
-        'net/vulkanmod/mixin/debug/DebugScreenEntriesM.java',
-        'net/vulkanmod/mixin/matrix/PoseAccessor.java',
-        // These staged render mixins still depend on 1.21-only targets or mixinextras-only local capture.
-        'net/vulkanmod/mixin/render/GuiRendererMixin.java',
-        'net/vulkanmod/mixin/render/PictureInPictureRendererM.java',
-        'net/vulkanmod/mixin/render/particle/QuadParticleGroupM.java',
-        'net/vulkanmod/mixin/render/particle/QuadParticleRenderStateM.java',
-        'net/vulkanmod/mixin/render/shader/ShaderManagerM.java',
-        'net/vulkanmod/mixin/render/frapi/BatchingRenderCommandQueueM.java',
-        'net/vulkanmod/mixin/render/frapi/ItemFeatureRendererM.java',
-        'net/vulkanmod/mixin/render/frapi/ItemRendererAccessor.java',
-        'net/vulkanmod/mixin/render/frapi/ItemRenderStateLayerRenderStateM.java',
-        'net/vulkanmod/mixin/render/frapi/ItemRenderStateM.java',
-        'net/vulkanmod/mixin/render/frapi/OrderedRenderCommandQueueImplM.java'
-]
 
 tasks.register('validateMixinConfig') {
     group = 'verification'
@@ -151,7 +99,6 @@ tasks.register('validateMixinConfig') {
             return
         }
 
-        def excludedMixinFiles = mixinSourceExcludes.collect { it.replace('\\', '/') }.toSet()
         def helperOnlyFiles = [
                 'net/vulkanmod/mixin/MixinPlugin.java',
                 'net/vulkanmod/mixin/render/frapi/DummyBlockAndTintGetter.java'
@@ -167,7 +114,7 @@ tasks.register('validateMixinConfig') {
         def discoveredMixins = [] as Set
         fileTree(mixinRoot).matching { include '**/*.java' }.files.each { mixinFile ->
             def relativePath = project.relativePath(mixinFile).replace('\\', '/')
-            if (excludedMixinFiles.contains(relativePath) || helperOnlyFiles.contains(relativePath)) {
+            if (helperOnlyFiles.contains(relativePath)) {
                 return
             }
 

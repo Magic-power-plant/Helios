@@ -479,20 +479,6 @@ public class DescriptorSets {
         return new DescriptorImageBinding(image, view, sampler, layout, writeDescriptor);
     }
 
-    private void validateImageLayout(ImageDescriptor descriptor, VulkanImage image, int layout) {
-        int selectedMip = descriptor.getMipLevel();
-        int firstMip = selectedMip == -1 ? 0 : selectedMip;
-        int endMip = selectedMip == -1 ? image.mipLevels : selectedMip + 1;
-        for (int mip = firstMip; mip < endMip; mip++) {
-            if (image.getCurrentLayout(mip) != layout) {
-                throw new IllegalStateException(
-                        "Descriptor image layout was not prepared before binding: pipeline=%s name=%s image=%d mip=%d descriptorLayout=%d imageLayout=%d"
-                                .formatted(pipeline.name, descriptor.name, image.getId(), mip, layout,
-                                        image.getCurrentLayout(mip)));
-            }
-        }
-    }
-
     private record DescriptorImageBinding(VulkanImage image, long view, long sampler, int layout,
                                          boolean writeDescriptor) {
     }

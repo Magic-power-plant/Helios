@@ -140,12 +140,6 @@ public abstract class MinecraftMixin {
     @Unique private static final String VULKANMOD_DEV_CAMERA_SEQUENCE_EXIT_DISCONNECT_TICKS_PROPERTY =
             "vulkanmod.dev.debugCameraSequenceExitDisconnectTicks";
     @Unique private static final String VULKANMOD_DEV_CAMERA_SEQUENCE_TIME_PROPERTY = "vulkanmod.dev.debugCameraTime";
-    @Unique private static final String VULKANMOD_DEV_STRESS_SEQUENCE_PROPERTY = "vulkanmod.dev.debugStressSequence";
-    @Unique private static final String VULKANMOD_DEV_STRESS_CAPTURE_DIR_PROPERTY = "vulkanmod.dev.debugStressDir";
-    @Unique private static final String VULKANMOD_DEV_STRESS_EXIT_PROPERTY = "vulkanmod.dev.debugStressExit";
-    @Unique private static final String VULKANMOD_DEV_STRESS_RESIZE_PROPERTY = "vulkanmod.dev.debugStressResize";
-    @Unique private static final String VULKANMOD_DEV_STRESS_START_STAGE_PROPERTY = "vulkanmod.dev.debugStressStartStage";
-    @Unique private static final String VULKANMOD_DEV_STRESS_RESIZE_START_STAGE = "resize";
     @Unique private static final String VULKANMOD_DEV_SCREEN_CAPTURE_PROPERTY = "vulkanmod.devScreenCapture";
     @Unique private static final String VULKANMOD_DEV_SCREEN_CAPTURE_DIR_PROPERTY = "vulkanmod.devScreenCaptureDir";
     @Unique private static final String VULKANMOD_DEV_SCREEN_CAPTURE_NAME_PROPERTY = "vulkanmod.devScreenCaptureName";

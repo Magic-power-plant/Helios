@@ -56,8 +56,6 @@ public abstract class WindowMixin {
     @Shadow private int framebufferWidth;
     @Shadow private int framebufferHeight;
 
-    @Shadow @Final private WindowEventHandler eventHandler;
-
     @Shadow private void onMove(long window, int x, int y) { }
 
     @Shadow private void onFocus(long window, boolean focused) { }

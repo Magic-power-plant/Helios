@@ -271,14 +271,6 @@ public final class GlCompatFunctions {
         return true;
     }
 
-    private static boolean validOutput(long pointer) {
-        if (pointer == 0L) {
-            error(GlCompatErrors.GL_INVALID_VALUE);
-            return false;
-        }
-        return true;
-    }
-
     private static void error(int error) {
         VRenderSystem.getCompatState().errors().record(error);
     }

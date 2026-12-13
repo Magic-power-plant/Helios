@@ -217,22 +217,6 @@ public class VkGpuDevice implements GpuDevice {
         return Vulkan.getDevice().vkVersion;
     }
 
-    private static int getMaxSupportedTextureSize() {
-        int i = GlStateManager._getInteger(3379);
-
-        for (int j = Math.max(32768, i); j >= 1024; j >>= 1) {
-            GlStateManager._texImage2D(32868, 0, 6408, j, j, 0, 6408, 5121, null);
-            int k = GlStateManager._getTexLevelParameter(32868, 0, 4096);
-            if (k != 0) {
-                return j;
-            }
-        }
-
-        int jx = Math.max(i, 1024);
-        LOGGER.info("Failed to determine maximum texture size by probing, trying GL_MAX_TEXTURE_SIZE = {}", jx);
-        return jx;
-    }
-
     @Override
     public int getMaxTextureSize() {
         return this.maxSupportedTextureSize;

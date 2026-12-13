@@ -188,10 +188,6 @@ public class VBO {
                 fallback == null ? "no_immediate_pipeline" : "incompatible_immediate_pipeline");
     }
 
-    private GraphicsPipeline compatiblePipeline(GraphicsPipeline pipeline) {
-        return selectPipeline(pipeline).pipeline;
-    }
-
     private void recordRoute(PipelineSelection selection, String shaderName) {
         String category = "STOCK";
         String requestedName = selection.requested == null ? "<none>" : selection.requested.name;

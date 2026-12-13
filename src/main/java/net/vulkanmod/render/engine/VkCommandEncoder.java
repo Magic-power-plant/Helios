@@ -61,9 +61,6 @@ public class VkCommandEncoder implements CommandEncoder {
     private RenderPipeline lastPipeline;
     private boolean inRenderPass;
 
-    @Nullable
-    private EGlProgram lastProgram;
-
     private int framebufferId = VkGlFramebuffer.genInternalFramebufferId();
 
     protected VkCommandEncoder(VkGpuDevice glDevice) {

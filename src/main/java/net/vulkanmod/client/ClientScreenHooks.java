@@ -22,14 +22,4 @@ public final class ClientScreenHooks {
             event.setNewScreen(new OculusDisabledScreen(event.getCurrentScreen()));
         }
     }
-
-    @SubscribeEvent
-    public static void onScreenInit(ScreenEvent.Init.Post event) {
-        Screen screen = event.getScreen();
-        // Preserve vanilla/Forge screen initialization. The Vulkan renderer should adapt
-        // to Minecraft's GUI pipeline instead of mutating screen layouts or world-creation state.
-        if (screen == null) {
-            return;
-        }
-    }
 }

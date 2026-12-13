@@ -2,11 +2,9 @@ package net.vulkanmod.config.gui.widget;
 
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
-import net.vulkanmod.integration.minecraft.client.gui.render.TextureSetup;
 import net.minecraft.network.chat.Component;
 import net.vulkanmod.config.gui.render.GuiRenderer;
 import net.vulkanmod.config.option.CyclingOption;
-import net.vulkanmod.render.shader.CustomRenderPipelines;
 import net.vulkanmod.vulkan.util.ColorUtil;
 
 public class CyclingOptionWidget extends OptionWidget<CyclingOption<?>> {
@@ -174,7 +172,7 @@ public class CyclingOptionWidget extends OptionWidget<CyclingOption<?>> {
             }
 
 
-            GuiRenderer.submitPolygon(CustomRenderPipelines.GUI_TRIANGLES, TextureSetup.noTexture(), vertices, color);
+            GuiRenderer.submitPolygon(vertices, color);
         }
 
         enum Direction {

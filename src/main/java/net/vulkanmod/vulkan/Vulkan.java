@@ -164,8 +164,6 @@ public class Vulkan {
     private static boolean compatibilityInstanceMode;
 
     private static long commandPool;
-    private static VkCommandBuffer immediateCmdBuffer;
-    private static long immediateFence;
 
     private static long allocator;
 
@@ -272,7 +270,6 @@ public class Vulkan {
         }
 
         vkDestroyCommandPool(DeviceManager.vkDevice, commandPool, null);
-        vkDestroyFence(DeviceManager.vkDevice, immediateFence, null);
         Pipeline.destroyPipelineCache();
         vmaDestroyAllocator(allocator);
 
