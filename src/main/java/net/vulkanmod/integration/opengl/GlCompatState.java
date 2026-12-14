@@ -502,23 +502,75 @@ public final class GlCompatState {
         if (cap != GL11.GL_BLEND) { errors.record(GlCompatErrors.GL_INVALID_ENUM); return false; }
         return indexedBlendEnabled(index);
     }
-    public record IndexedColorState(java.util.List<Boolean> blends, java.util.List<Integer> masks) {
-        public IndexedColorState {
-            blends=java.util.List.copyOf(blends); masks=java.util.List.copyOf(masks);
-            if (blends.size()!=MAX_DRAW_BUFFERS || masks.size()!=MAX_DRAW_BUFFERS ||
-                    masks.stream().anyMatch(v -> v < 0 || v > 15))
-                throw new IllegalArgumentException("Eight valid indexed blend/mask states required");
+    public static final class IndexedColorState {
+        private final int blendBits;
+        private final int maskBits;
+
+        public IndexedColorState(java.util.List<Boolean> blends, java.util.List<Integer> masks) {
+            if (blends.size() != MAX_DRAW_BUFFERS || masks.size() != MAX_DRAW_BUFFERS)
+                throw new IllegalArgumentException("Eight indexed blend/mask states required");
+            int packedBlends = 0;
+            int packedMasks = 0;
+            for (int i = 0; i < MAX_DRAW_BUFFERS; i++) {
+                if (blends.get(i)) packedBlends |= 1 << i;
+                int mask = masks.get(i);
+                if (mask < 0 || mask > 15)
+                    throw new IllegalArgumentException("Eight valid indexed blend/mask states required");
+                packedMasks |= mask << (i * 4);
+            }
+            this.blendBits = packedBlends;
+            this.maskBits = packedMasks;
         }
+
+        private IndexedColorState(int blendBits, int maskBits) {
+            this.blendBits = blendBits;
+            this.maskBits = maskBits;
+        }
+
+        public static IndexedColorState packed(int blendBits, int maskBits) {
+            return new IndexedColorState(blendBits & 0xFF, maskBits);
+        }
+
+        public static IndexedColorState capture(boolean[] blends, int[] masks) {
+            int blendBits = 0;
+            int maskBits = 0;
+            for (int i = 0; i < MAX_DRAW_BUFFERS; i++) {
+                if (blends[i]) blendBits |= 1 << i;
+                maskBits |= masks[i] << (i * 4);
+            }
+            return new IndexedColorState(blendBits, maskBits);
+        }
+
+        public boolean blend(int index) { return (blendBits & (1 << index)) != 0; }
+        public int mask(int index) { return (maskBits >>> (index * 4)) & 15; }
+
+        public java.util.List<Boolean> blends() {
+            var values = new java.util.ArrayList<Boolean>(MAX_DRAW_BUFFERS);
+            for (int i = 0; i < MAX_DRAW_BUFFERS; i++) values.add(blend(i));
+            return java.util.List.copyOf(values);
+        }
+
+        public java.util.List<Integer> masks() {
+            var values = new java.util.ArrayList<Integer>(MAX_DRAW_BUFFERS);
+            for (int i = 0; i < MAX_DRAW_BUFFERS; i++) values.add(mask(i));
+            return java.util.List.copyOf(values);
+        }
+
+        @Override
+        public boolean equals(Object other) {
+            return other instanceof IndexedColorState state
+                    && blendBits == state.blendBits && maskBits == state.maskBits;
+        }
+
+        @Override
+        public int hashCode() { return 31 * blendBits + maskBits; }
     }
     public IndexedColorState indexedColorState() {
-        var blends=new java.util.ArrayList<Boolean>(MAX_DRAW_BUFFERS);
-        var masks=new java.util.ArrayList<Integer>(MAX_DRAW_BUFFERS);
-        for(int i=0;i<MAX_DRAW_BUFFERS;i++){blends.add(indexedBlend[i]);masks.add(indexedMasks[i]);}
-        return new IndexedColorState(blends,masks);
+        return IndexedColorState.capture(indexedBlend, indexedMasks);
     }
     /** Trusted immutable scope restore; generic setters would overwrite all indices. */
     public void restoreIndexedColorState(IndexedColorState saved) {
-        for(int i=0;i<MAX_DRAW_BUFFERS;i++){indexedBlend[i]=saved.blends().get(i);indexedMasks[i]=saved.masks().get(i);}
+        for(int i=0;i<MAX_DRAW_BUFFERS;i++){indexedBlend[i]=saved.blend(i);indexedMasks[i]=saved.mask(i);}
         blendEnabled=indexedBlend[0];
         int mask=indexedMasks[0];
         colorMaskRed=(mask&1)!=0; colorMaskGreen=(mask&2)!=0;

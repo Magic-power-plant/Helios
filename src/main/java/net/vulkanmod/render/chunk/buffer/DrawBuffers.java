@@ -306,8 +306,10 @@ public class DrawBuffers {
                         continue;
                     }
 
-                    net.vulkanmod.dev.IceWaterProbe.submission(section, terrainRenderType, drawCount,
-                            false, mask, drawParameters, this.getAreaBuffer(terrainRenderType), this.indexBuffer, "direct_directional");
+                    if (net.vulkanmod.dev.IceWaterProbe.ACTIVE) {
+                        net.vulkanmod.dev.IceWaterProbe.submission(section, terrainRenderType, drawCount,
+                                false, mask, drawParameters, this.getAreaBuffer(terrainRenderType), this.indexBuffer, "direct_directional");
+                    }
 
                     int firstIndex = drawParameters.firstIndex == -1 ? 0 : drawParameters.firstIndex;
                     net.vulkanmod.dev.PerformanceProbe.count(net.vulkanmod.dev.PerformanceProbe.Count.DRAWS);
@@ -325,9 +327,11 @@ public class DrawBuffers {
                     continue;
                 }
 
-                net.vulkanmod.dev.IceWaterProbe.submission(section, terrainRenderType, drawCount,
-                        isTranslucent, getMask(cameraPos, section), drawParameters,
-                        this.getAreaBuffer(terrainRenderType), this.indexBuffer, "direct_sorted");
+                if (net.vulkanmod.dev.IceWaterProbe.ACTIVE) {
+                    net.vulkanmod.dev.IceWaterProbe.submission(section, terrainRenderType, drawCount,
+                            isTranslucent, getMask(cameraPos, section), drawParameters,
+                            this.getAreaBuffer(terrainRenderType), this.indexBuffer, "direct_sorted");
+                }
 
                 int firstIndex = drawParameters.firstIndex == -1 ? 0 : drawParameters.firstIndex;
                 net.vulkanmod.dev.PerformanceProbe.count(net.vulkanmod.dev.PerformanceProbe.Count.DRAWS);

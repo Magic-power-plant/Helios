@@ -337,8 +337,7 @@ public final class RenderStateSnapshot {
             int mask = (colorMaskRed ? 1 : 0) | (colorMaskGreen ? 2 : 0)
                     | (colorMaskBlue ? 4 : 0) | (colorMaskAlpha ? 8 : 0);
             indexedColorState = builder.indexedColorState == null
-                    ? new GlCompatState.IndexedColorState(java.util.Collections.nCopies(8, blendEnabled),
-                            java.util.Collections.nCopies(8, mask))
+                    ? uniformIndexedColor(blendEnabled, mask)
                     : builder.indexedColorState;
             logicOpEnabled = builder.logicOpEnabled;
             logicOpFunction = builder.logicOpFunction;
@@ -359,6 +358,11 @@ public final class RenderStateSnapshot {
             guiRenderPass = builder.guiRenderPass;
             topology = builder.topology;
             smallState = builder.smallState;
+        }
+
+        private static GlCompatState.IndexedColorState uniformIndexedColor(boolean blend, int mask) {
+            return new GlCompatState.IndexedColorState(
+                    java.util.Collections.nCopies(8, blend), java.util.Collections.nCopies(8, mask));
         }
 
         public static Builder builder() {
@@ -626,8 +630,12 @@ public final class RenderStateSnapshot {
 
             public Builder blendEnabled(boolean value) {
                 blendEnabled = value;
-                if (indexedColorState != null) indexedColorState = new GlCompatState.IndexedColorState(
-                        java.util.Collections.nCopies(indexedColorState.blends().size(), value), indexedColorState.masks());
+                if (indexedColorState != null) {
+                    int blendBits = value ? 0xFF : 0;
+                    int maskBits = 0;
+                    for (int i = 0; i < 8; i++) maskBits |= indexedColorState.mask(i) << (i * 4);
+                    indexedColorState = GlCompatState.IndexedColorState.packed(blendBits, maskBits);
+                }
                 return this;
             }
             public Builder indexedColorState(GlCompatState.IndexedColorState value) {
@@ -635,8 +643,8 @@ public final class RenderStateSnapshot {
                 if (indexedColorState != null) {
                     // Explicit indexed state wins over preceding generic setters,
                     // including the scalar aliases used by legacy callers.
-                    blendEnabled = indexedColorState.blends().get(0);
-                    int mask = indexedColorState.masks().get(0);
+                    blendEnabled = indexedColorState.blend(0);
+                    int mask = indexedColorState.mask(0);
                     colorMaskRed = (mask & 1) != 0; colorMaskGreen = (mask & 2) != 0;
                     colorMaskBlue = (mask & 4) != 0; colorMaskAlpha = (mask & 8) != 0;
                 }
@@ -668,8 +676,11 @@ public final class RenderStateSnapshot {
                 colorMaskRed = red; colorMaskGreen = green; colorMaskBlue = blue; colorMaskAlpha = alpha;
                 if (indexedColorState != null) {
                     int mask = (red ? 1 : 0) | (green ? 2 : 0) | (blue ? 4 : 0) | (alpha ? 8 : 0);
-                    indexedColorState = new GlCompatState.IndexedColorState(indexedColorState.blends(),
-                            java.util.Collections.nCopies(indexedColorState.masks().size(), mask));
+                    int blendBits = 0;
+                    for (int i = 0; i < 8; i++) if (indexedColorState.blend(i)) blendBits |= 1 << i;
+                    int maskBits = 0;
+                    for (int i = 0; i < 8; i++) maskBits |= mask << (i * 4);
+                    indexedColorState = GlCompatState.IndexedColorState.packed(blendBits, maskBits);
                 }
                 return this;
             }

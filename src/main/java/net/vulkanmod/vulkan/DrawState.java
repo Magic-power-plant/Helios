@@ -11,7 +11,6 @@ public record DrawState(boolean blend, int srcRgb, int dstRgb, int srcAlpha, int
                          net.vulkanmod.integration.opengl.GlSmallState.Snapshot smallState) {
     public DrawState {
         if (indexedColorState == null) indexedColorState = uniformIndexedColor(blend, red, green, blue, alpha);
-        else indexedColorState = new GlCompatState.IndexedColorState(indexedColorState.blends(), indexedColorState.masks());
     }
 
     /** Preserve the prior indexed-state constructor for existing callers. */
