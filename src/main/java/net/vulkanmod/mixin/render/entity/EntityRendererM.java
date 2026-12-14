@@ -51,14 +51,25 @@ public class EntityRendererM<T extends Entity> {
         if(net.vulkanmod.config.SharedRenderSettings.entityCulling()) {
             WorldRenderer worldRenderer = WorldRenderer.getInstance();
 
-            Vec3 pos = aABB.getCenter();
+            int minX = net.minecraft.util.Mth.floor(aABB.minX) >> 4;
+            int minY = net.minecraft.util.Mth.floor(aABB.minY) >> 4;
+            int minZ = net.minecraft.util.Mth.floor(aABB.minZ) >> 4;
+            int maxX = net.minecraft.util.Mth.floor(Math.nextDown(aABB.maxX)) >> 4;
+            int maxY = net.minecraft.util.Mth.floor(Math.nextDown(aABB.maxY)) >> 4;
+            int maxZ = net.minecraft.util.Mth.floor(Math.nextDown(aABB.maxZ)) >> 4;
 
-            RenderSection section = worldRenderer.getSectionGrid().getSectionAtBlockPos((int) pos.x(), (int) pos.y(), (int) pos.z());
-
-            if(section == null)
-                return frustum.isVisible(aABB);
-
-            return worldRenderer.getLastFrame() == section.getLastFrame();
+            for (int sectionX = minX; sectionX <= maxX; sectionX++) {
+                for (int sectionY = minY; sectionY <= maxY; sectionY++) {
+                    for (int sectionZ = minZ; sectionZ <= maxZ; sectionZ++) {
+                        RenderSection section = worldRenderer.getSectionGrid().getSectionAtBlockPos(
+                                sectionX << 4, sectionY << 4, sectionZ << 4);
+                        if (section != null && worldRenderer.getLastFrame() == section.getLastFrame()) {
+                            return true;
+                        }
+                    }
+                }
+            }
+            return false;
         } else {
             return frustum.isVisible(aABB);
         }

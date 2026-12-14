@@ -71,6 +71,7 @@ public abstract class AbstractBlockRenderContext extends AbstractRenderContext {
 		protected void rehash(int i) {
 		}
 	};
+	private final ShapePairKey occlusionProbe = new ShapePairKey();
 
 	protected final QuadLightData quadLightData = new QuadLightData();
 	protected LightPipeline smoothLightPipeline;
@@ -164,7 +165,7 @@ public abstract class AbstractBlockRenderContext extends AbstractRenderContext {
 				return false;
 			}
 
-			ShapePairKey blockStatePairKey = new ShapePairKey(shape, adjShape);
+			ShapePairKey blockStatePairKey = this.occlusionProbe.set(shape, adjShape);
 
 			byte b = occlusionCache.getAndMoveToFirst(blockStatePairKey);
 			if (b != 127) {
@@ -176,7 +177,7 @@ public abstract class AbstractBlockRenderContext extends AbstractRenderContext {
 					occlusionCache.removeLastByte();
 				}
 
-				occlusionCache.putAndMoveToFirst(blockStatePairKey, (byte) (bl ? 1 : 0));
+				occlusionCache.putAndMoveToFirst(new ShapePairKey(shape, adjShape), (byte) (bl ? 1 : 0));
 				return bl;
 			}
 		}
@@ -280,13 +281,24 @@ public abstract class AbstractBlockRenderContext extends AbstractRenderContext {
 	}
 
 	// NOTE: candidate for extraction into an auxiliary class
-	record ShapePairKey(VoxelShape first, VoxelShape second) {
-		public boolean equals(Object object) {
-			if (object instanceof ShapePairKey shapePairKey && this.first == shapePairKey.first && this.second == shapePairKey.second) {
-				return true;
-			}
+	static final class ShapePairKey {
+		private VoxelShape first;
+		private VoxelShape second;
 
-			return false;
+		ShapePairKey() {}
+
+		ShapePairKey(VoxelShape first, VoxelShape second) {
+			this.set(first, second);
+		}
+
+		ShapePairKey set(VoxelShape first, VoxelShape second) {
+			this.first = first;
+			this.second = second;
+			return this;
+		}
+
+		public boolean equals(Object object) {
+			return object instanceof ShapePairKey key && this.first == key.first && this.second == key.second;
 		}
 
 		public int hashCode() {

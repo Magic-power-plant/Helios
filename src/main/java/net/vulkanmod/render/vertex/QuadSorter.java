@@ -91,24 +91,27 @@ public class QuadSorter {
     }
 
     public void putSortedQuadIndices(TerrainBufferBuilder bufferBuilder, VertexFormat.IndexType indexType) {
+        int quadCount = this.sortingPoints.length;
+        ensureSortCapacity(quadCount);
+
         float[] distances = this.distances;
         int[] sortingPointsIndices = this.sortingPointsIndices;
 
-        for (int i = 0; i < this.sortingPoints.length; sortingPointsIndices[i] = i++) {
+        for (int i = 0; i < quadCount; sortingPointsIndices[i] = i++) {
             float dx = this.sortingPoints[i].x() - this.sortX;
             float dy = this.sortingPoints[i].y() - this.sortY;
             float dz = this.sortingPoints[i].z() - this.sortZ;
             distances[i] = dx * dx + dy * dy + dz * dz;
         }
 
-        System.arraycopy(sortingPointsIndices, 0, sortSupport, 0, sortingPointsIndices.length);
-        SortUtil.mergeSort(sortingPointsIndices, distances, 0, sortingPointsIndices.length, sortSupport);
+        System.arraycopy(sortingPointsIndices, 0, sortSupport, 0, quadCount);
+        SortUtil.mergeSort(sortingPointsIndices, distances, 0, quadCount, sortSupport);
 
         long ptr = bufferBuilder.getPtr();
 
         final int size = indexType.bytes;
         final int stride = 4; // 4 vertices in a quad
-        for (int i = 0; i < sortingPointsIndices.length; ++i) {
+        for (int i = 0; i < quadCount; ++i) {
             final int quadIndex = sortingPointsIndices[i];
             final int baseVertex = quadIndex * stride;
 
@@ -124,25 +127,26 @@ public class QuadSorter {
     }
 
     public void putSortedQuadIndices(TerrainBuilder bufferBuilder, VertexFormat.IndexType indexType) {
-        ensureSortCapacity(this.sortingPoints.length);
+        int quadCount = this.sortingPoints.length;
+        ensureSortCapacity(quadCount);
         float[] distances = this.distances;
         int[] sortingPoints = this.sortingPointsIndices;
 
-        for (int i = 0; i < this.sortingPoints.length; sortingPoints[i] = i++) {
+        for (int i = 0; i < quadCount; sortingPoints[i] = i++) {
             float dx = this.sortingPoints[i].x() - this.sortX;
             float dy = this.sortingPoints[i].y() - this.sortY;
             float dz = this.sortingPoints[i].z() - this.sortZ;
             distances[i] = dx * dx + dy * dy + dz * dz;
         }
 
-        System.arraycopy(sortingPoints, 0, sortSupport, 0, sortingPoints.length);
-        SortUtil.mergeSort(sortingPoints, distances, 0, sortingPoints.length, sortSupport);
+        System.arraycopy(sortingPoints, 0, sortSupport, 0, quadCount);
+        SortUtil.mergeSort(sortingPoints, distances, 0, quadCount, sortSupport);
 
         long ptr = bufferBuilder.indexBufferPtr;
 
         final int size = indexType.bytes;
         final int stride = 4; // 4 vertices in a quad
-        for (int i = 0; i < sortingPoints.length; ++i) {
+        for (int i = 0; i < quadCount; ++i) {
             final int quadIndex = sortingPoints[i];
             final int baseVertex = quadIndex * stride;
 

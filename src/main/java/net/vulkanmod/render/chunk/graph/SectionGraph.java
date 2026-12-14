@@ -284,7 +284,9 @@ public class SectionGraph {
     }
 
     private void addNode(RenderSection renderSection, RenderSection relativeSection, byte direction, byte opposite) {
-        if (relativeSection.getLastFrame() != this.lastFrame) {
+        boolean firstVisit = relativeSection.getLastFrame() != this.lastFrame;
+        boolean newSource = firstVisit || (relativeSection.sourceDirs & 1 << direction) == 0;
+        if (firstVisit) {
             relativeSection.setLastFrame(this.lastFrame);
 
             relativeSection.mainDir = direction;
@@ -294,11 +296,18 @@ public class SectionGraph {
             relativeSection.directionChanges = (byte) (steps < 10 ? 0 : 127);
             relativeSection.steps = steps;
 
-            relativeSection.directions = (byte) (renderSection.directions & ~(1 << opposite));
-            this.sectionQueue.add(relativeSection);
+            relativeSection.directions = 0;
         }
 
-        relativeSection.addDir(direction);
+        byte propagatedDirections = (byte) (renderSection.directions & ~(1 << opposite));
+        boolean newPath = newSource || (relativeSection.directions & propagatedDirections) != propagatedDirections;
+        relativeSection.directions |= propagatedDirections;
+        if (newSource) {
+            relativeSection.addDir(direction);
+        }
+        if (newPath) {
+            this.sectionQueue.add(relativeSection);
+        }
 
         boolean increase = (renderSection.sourceDirs & 1 << direction) == 0 && !renderSection.isCompletelyEmpty();
         byte dc = increase ? (byte) (renderSection.directionChanges + 1) : renderSection.directionChanges;

@@ -8,7 +8,6 @@ import net.minecraft.world.level.biome.Biome;
 import net.minecraft.world.level.biome.Biomes;
 import net.minecraft.world.level.chunk.LevelChunkSection;
 import net.vulkanmod.render.chunk.build.RenderRegion;
-import org.joml.Vector3f;
 
 public class BiomeData {
     private static final int ZOOM_LENGTH = 4;
@@ -21,7 +20,8 @@ public class BiomeData {
     int secX, secY, secZ;
 
     // Cached cell offsets
-    Vector3f[] offsets = new Vector3f[SIZE];
+    private final float[] offsets = new float[SIZE * 3];
+    private final boolean[] offsetComputed = new boolean[SIZE];
 
     public BiomeData(long biomeZoomSeed, int secX, int secY, int secZ) {
         this.biomeZoomSeed = biomeZoomSeed;
@@ -90,8 +90,10 @@ public class BiomeData {
             int baseSectionIdx = getSectionIdx(cellX >> 2, cellY >> 2, cellZ >> 2);
             int cellIdx = baseSectionIdx + getRelativeIdx(cellX & 3, cellY & 3, cellZ & 3);
 
-            Vector3f offset = getOffset(baseSectionIdx, cellX, cellY, cellZ);
-            float distance = Mth.square(fCellX + offset.x()) + Mth.square(fCellY + offset.y()) + Mth.square(fCellZ + offset.z());
+            int offsetIndex = getOffsetIndex(baseSectionIdx, cellX, cellY, cellZ);
+            float distance = Mth.square(fCellX + this.offsets[offsetIndex])
+                    + Mth.square(fCellY + this.offsets[offsetIndex + 1])
+                    + Mth.square(fCellZ + this.offsets[offsetIndex + 2]);
 
             if (closestDistance > distance) {
                 closestCellIdx = cellIdx;
@@ -106,20 +108,22 @@ public class BiomeData {
         return getRelativeSectionIdx(secX - this.secX, secY - this.secY, secZ - this.secZ);
     }
 
-    private Vector3f getOffset(int baseIndex, int cellX, int cellY, int cellZ) {
+    private int getOffsetIndex(int baseIndex, int cellX, int cellY, int cellZ) {
         int relCellX = cellX & 3;
         int relCellY = cellY & 3;
         int relCellZ = cellZ & 3;
         int idx = baseIndex + getRelativeIdx(relCellX, relCellY, relCellZ);
 
-        if (this.offsets[idx] == null) {
-            this.offsets[idx] = computeCellOffset(this.biomeZoomSeed, cellX, cellY, cellZ);
+        int offsetIndex = idx * 3;
+        if (!this.offsetComputed[idx]) {
+            computeCellOffset(this.biomeZoomSeed, cellX, cellY, cellZ, this.offsets, offsetIndex);
+            this.offsetComputed[idx] = true;
         }
 
-        return this.offsets[idx];
+        return offsetIndex;
     }
 
-    private static Vector3f computeCellOffset(long l, int cellX, int cellY, int cellZ) {
+    private static void computeCellOffset(long l, int cellX, int cellY, int cellZ, float[] offsets, int offsetIndex) {
         long seed;
         seed = LinearCongruentialGenerator.next(l, cellX);
         seed = LinearCongruentialGenerator.next(seed, cellY);
@@ -128,13 +132,11 @@ public class BiomeData {
         seed = LinearCongruentialGenerator.next(seed, cellY);
         seed = LinearCongruentialGenerator.next(seed, cellZ);
 
-        float xOffset = getFiddle(seed);
+        offsets[offsetIndex] = getFiddle(seed);
         seed = LinearCongruentialGenerator.next(seed, l);
-        float yOffset = getFiddle(seed);
+        offsets[offsetIndex + 1] = getFiddle(seed);
         seed = LinearCongruentialGenerator.next(seed, l);
-        float zOffset = getFiddle(seed);
-
-        return new Vector3f(xOffset, yOffset, zOffset);
+        offsets[offsetIndex + 2] = getFiddle(seed);
     }
 
     private static float getFiddle(long l) {

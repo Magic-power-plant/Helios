@@ -27,6 +27,10 @@ public abstract class ModelPartM {
     @Inject(method = "compile", at = @At("HEAD"), cancellable = true)
     private void injCompile(PoseStack.Pose pose, VertexConsumer vertexConsumer, int light, int overlay,
                             float red, float green, float blue, float alpha, CallbackInfo ci) {
+        if (vertexConsumer instanceof ExtendedVertexBuilder builder && builder.canUseFastVertex()) {
+            this.renderCubes(pose, vertexConsumer, light, overlay, red, green, blue, alpha);
+            ci.cancel();
+        }
     }
 
     @Unique

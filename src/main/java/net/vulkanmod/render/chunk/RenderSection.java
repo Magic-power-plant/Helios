@@ -440,7 +440,18 @@ public class RenderSection {
     }
 
     public byte getVisibilityDirs() {
-        return (byte) (this.visibility >> (Util.getOppositeDirIdx(this.mainDir) << 3));
+        if (this.sourceDirs == (byte) (1 << 7)) {
+            return (byte) (this.visibility >> (Util.getOppositeDirIdx(this.mainDir) << 3));
+        }
+
+        byte visibleDirections = 0;
+        for (int direction = 0; direction < 6; direction++) {
+            if ((this.sourceDirs & 1 << direction) != 0) {
+                visibleDirections = (byte) (visibleDirections
+                        | (byte) (this.visibility >> (Util.getOppositeDirIdx((byte) direction) << 3)));
+            }
+        }
+        return visibleDirections;
     }
 
     public long getVisibility() {
