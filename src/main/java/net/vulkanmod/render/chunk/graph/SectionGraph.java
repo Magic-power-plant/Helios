@@ -33,7 +33,7 @@ public class SectionGraph {
     private final TaskDispatcher taskDispatcher;
     private final ResettableQueue<RenderSection> sectionQueue = new ResettableQueue<>();
     private AreaSetQueue chunkAreaQueue;
-    private short lastFrame = 0;
+    private long lastFrame = 0;
 
     private final ResettableQueue<RenderSection> blockEntitiesSections = new ResettableQueue<>();
     private final ResettableQueue<RenderSection> rebuildQueue = new ResettableQueue<>();
@@ -126,7 +126,7 @@ public class SectionGraph {
 
     }
 
-    private static void initFirstNode(RenderSection renderSection, short frame) {
+    private static void initFirstNode(RenderSection renderSection, long frame) {
         renderSection.mainDir = 7;
         renderSection.sourceDirs = (byte) (1 << 7);
         renderSection.directions = (byte) 0xFF;
@@ -174,11 +174,7 @@ public class SectionGraph {
             if (renderSection.directionChanges > maxDirectionsChanges)
                 continue;
 
-            if (!renderSection.isCompletelyEmpty()) {
-                renderSection.getChunkArea().sectionQueue.add(renderSection);
-                this.chunkAreaQueue.add(renderSection.getChunkArea());
-                this.nonEmptyChunks++;
-            }
+            this.queueSectionForDrawing(renderSection);
 
             if (renderSection.containsBlockEntities()) {
                 this.blockEntitiesSections.ensureCapacity(1);
@@ -193,6 +189,14 @@ public class SectionGraph {
             byte dirs = (byte) (renderSection.getVisibilityDirs() & renderSection.getDirections());
 
             visitAdjacentNodes(renderSection, dirs);
+        }
+    }
+
+    private void queueSectionForDrawing(RenderSection renderSection) {
+        if (!renderSection.isCompletelyEmpty() && !renderSection.setLastFrame2(this.lastFrame)) {
+            renderSection.getChunkArea().sectionQueue.add(renderSection);
+            this.chunkAreaQueue.add(renderSection.getChunkArea());
+            this.nonEmptyChunks++;
         }
     }
 
@@ -266,11 +270,7 @@ public class SectionGraph {
             if (notInFrustum(renderSection))
                 continue;
 
-            if (!renderSection.isCompletelyEmpty()) {
-                renderSection.getChunkArea().sectionQueue.add(renderSection);
-                this.chunkAreaQueue.add(renderSection.getChunkArea());
-                this.nonEmptyChunks++;
-            }
+            this.queueSectionForDrawing(renderSection);
 
             if (renderSection.isDirty()) {
                 this.rebuildQueue.ensureCapacity(1);
@@ -327,7 +327,7 @@ public class SectionGraph {
         return this.blockEntitiesSections;
     }
 
-    public short getLastFrame() {
+    public long getLastFrame() {
         return lastFrame;
     }
 

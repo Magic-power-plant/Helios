@@ -815,7 +815,7 @@ public class WorldRenderer {
         return taskDispatcher;
     }
 
-    public short getLastFrame() {
+    public long getLastFrame() {
         return this.sectionGraph.getLastFrame();
     }
 

@@ -31,8 +31,8 @@ public class RenderSection {
 
     private ChunkArea chunkArea;
     public byte frustumIndex;
-    public short lastFrame = -1;
-    private short lastFrame2 = -1;
+    public long lastFrame = -1;
+    private long lastFrame2 = -1;
     public short inAreaIndex;
 
     public byte adjDirs;
@@ -515,25 +515,25 @@ public class RenderSection {
         this.buildGeneration++;
     }
 
-    public boolean setLastFrame(short i) {
+    public boolean setLastFrame(long i) {
         boolean alreadySet = i == this.lastFrame;
         if (!alreadySet)
             this.lastFrame = i;
         return alreadySet;
     }
 
-    public boolean setLastFrame2(short i) {
+    public boolean setLastFrame2(long i) {
         boolean alreadySet = i == this.lastFrame2;
         if (!alreadySet)
             this.lastFrame2 = i;
         return alreadySet;
     }
 
-    public short getLastFrame() {
+    public long getLastFrame() {
         return this.lastFrame;
     }
 
-    public short getLastFrame2() {
+    public long getLastFrame2() {
         return this.lastFrame2;
     }
 
