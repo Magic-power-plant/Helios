@@ -29,6 +29,11 @@ import java.util.Objects;
 public final class ShaderApplyRegressionTest {
     private static int passed;
 
+    @org.junit.jupiter.api.Test
+    public void junitTest() throws Exception {
+        main(new String[0]);
+    }
+
     public static void main(String[] args) throws Exception {
         run("stale RS shader A -> explicit B apply -> draw selects B", ShaderApplyRegressionTest::explicitSelection);
         run("explicit matrices/color/alpha/custom uniforms survive apply and draw", ShaderApplyRegressionTest::explicitUniforms);

@@ -52,6 +52,11 @@ public final class FrameSyncRegressionTest {
         Renderer.physicalScissor=new Renderer.Scissor(1,1,1,1);
         Renderer.instance.pipeline=new net.vulkanmod.vulkan.shader.Pipeline();
     }
+    @org.junit.jupiter.api.Test
+    public void junitTest() throws Exception {
+        main(new String[0]);
+    }
+
     public static void main(String[] args){
         reset();
         check(GlFrameSync.submitAndWait(FrameSyncRegressionTest::callback).equals("completed"),"pre-renderer callback result");

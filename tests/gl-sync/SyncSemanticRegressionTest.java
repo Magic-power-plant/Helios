@@ -18,6 +18,11 @@ public final class SyncSemanticRegressionTest {
         int actual = VRenderSystem.getCompatState().errors().getAndClear();
         check(actual == expected, message + ": expected=" + expected + " actual=" + actual);
     }
+    @org.junit.jupiter.api.Test
+    public void junitTest() throws Exception {
+        main(new String[0]);
+    }
+
     public static void main(String[] args) {
         check(GlSyncObjects.glFenceSync(0, 0) == 0, "bad fence condition");
         error(GL_INVALID_ENUM, "condition error");

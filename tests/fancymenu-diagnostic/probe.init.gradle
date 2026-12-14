@@ -12,13 +12,7 @@ allprojects {
         ['fancymenu:3.9.12', 'konkrete:1.8.0', 'melody:1.0.3'].each { artifact ->
             p.dependencies.add('developmentMods', p.fg.deobf('blank:' + artifact))
         }
-        def main = p.sourceSets.main
-        def probe = p.sourceSets.create('fancyDiagnostic') {
-            java.setSrcDirs([p.file('tests/fancymenu-diagnostic/java')])
-            resources.setSrcDirs([])
-            compileClasspath = main.output + main.compileClasspath
-            runtimeClasspath = output + main.output + main.runtimeClasspath
-        }
+        def probe = p.sourceSets.getByName('fancyDiagnosticProbe')
         p.tasks.named(probe.compileJavaTaskName).configure { dependsOn(p.tasks.named(main.classesTaskName)); options.release = 17 }
         def client = p.minecraft.runs.client
         client.workingDirectory = runDir

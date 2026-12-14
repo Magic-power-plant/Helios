@@ -8,6 +8,11 @@ public final class TextureStateRegressionTest {
     private static int assertions;
     private static void check(boolean value,String why){assertions++;if(!value)throw new AssertionError(why);}
     private static void error(GlCompatState s,int expected){check(s.errors().getAndClear()==expected,"error "+expected);}
+    @org.junit.jupiter.api.Test
+    public void junitTest() throws Exception {
+        main(new String[0]);
+    }
+
     public static void main(String[] args){
         var s=new GlCompatState();
         int[] targets={GL_TEXTURE_2D,GL_TEXTURE_2D_ARRAY,GL_TEXTURE_CUBE_MAP,GL_TEXTURE_3D};

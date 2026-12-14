@@ -7,6 +7,11 @@ import java.nio.FloatBuffer;
 /** CPU tests only: no Vulkan initialization or fake GPU success assertions. */
 public final class GlDepthConversionTest {
     private static int assertions;
+    @org.junit.jupiter.api.Test
+    public void junitTest() throws Exception {
+        main(new String[0]);
+    }
+
     public static void main(String[] args) {
         ByteBuffer bytes = ByteBuffer.allocate(16).order(ByteOrder.nativeOrder());
         for (int format : new int[]{126, 130}) {

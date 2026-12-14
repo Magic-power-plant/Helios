@@ -15,6 +15,11 @@ public final class SmallStateRegressionTest {
     private static List<Integer> errors=new ArrayList<>();
     private static void error(int expected){check(errors.size()==1&&errors.get(0)==expected);errors.clear();}
     private static int bitCount(GlSmallState.SampleState state){return Integer.bitCount(state.words()[0])+Integer.bitCount(state.words()[1]);}
+    @org.junit.jupiter.api.Test
+    public void junitTest() throws Exception {
+        main(new String[0]);
+    }
+
     public static void main(String[] args){
         var state=new GlSmallState(errors::add);
         check(Arrays.equals(state.blendColor(),new float[4]));

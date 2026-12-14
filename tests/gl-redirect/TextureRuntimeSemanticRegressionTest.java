@@ -62,6 +62,11 @@ public final class TextureRuntimeSemanticRegressionTest {
         VkGlTexture.glDeleteTextures(id);
         error(0);
     }
+    @org.junit.jupiter.api.Test
+    public void junitTest() throws Exception {
+        main(new String[0]);
+    }
+
     public static void main(String[] args){
         var state=VRenderSystem.getCompatState();state.reset();
         glyphMask();

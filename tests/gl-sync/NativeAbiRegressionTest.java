@@ -79,6 +79,11 @@ public final class NativeAbiRegressionTest {
             }
         }
     }
+    @org.junit.jupiter.api.Test
+    public void junitTest() throws Exception {
+        main(new String[0]);
+    }
+
     public static void main(String[] args) {
         testNumericAbi();
         check(GlNativeKind.UINT64.ffiType().size()==8,"uint64 FFI size is fixed eight bytes");

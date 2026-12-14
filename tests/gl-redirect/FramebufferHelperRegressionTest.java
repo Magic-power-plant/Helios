@@ -68,5 +68,10 @@ public final class FramebufferHelperRegressionTest {
             GlFramebufferFunctions.delete(renderbuffer,(IntBuffer)null);error(0x501);
         }
     }
+    @org.junit.jupiter.api.Test
+    public void junitTest() throws Exception {
+        main(new String[0]);
+    }
+
     public static void main(String[] args){VRenderSystem.getCompatState().errors().clear();names();lifecycle();error(0);System.out.println("PASS real framebuffer Java helper assertions="+assertions);}
 }

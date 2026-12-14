@@ -98,6 +98,11 @@ public final class VertexSemanticRegressionTest {
             check(actual == expected[i], message + " index " + i + ": expected " + expected[i] + ", got " + actual);
         }
     }
+    @org.junit.jupiter.api.Test
+    public void junitTest() throws Exception {
+        main(new String[0]);
+    }
+
     public static void main(String[] args) {
         testVaoOwnershipAndLifetime();
         testInvalidStateIsAtomic();

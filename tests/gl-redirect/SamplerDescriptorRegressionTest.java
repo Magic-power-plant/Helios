@@ -28,6 +28,11 @@ public final class SamplerDescriptorRegressionTest {
     private static void rejected(GlSamplerDescription value,int code,String message) {
         check(value==null,message);check(errors.remove(errors.size()-1)==code,message+" error");
     }
+    @org.junit.jupiter.api.Test
+    public void junitTest() throws Exception {
+        main(new String[0]);
+    }
+
     public static void main(String[] args) {
         var defaults=GlSamplerParameters.defaults();
         var defaultDescription=describe(defaults);

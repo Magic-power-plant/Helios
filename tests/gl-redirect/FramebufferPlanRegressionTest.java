@@ -22,6 +22,11 @@ public final class FramebufferPlanRegressionTest {
         check(result.complete(),"complete FBO: "+result);return result.plan();
     }
     private static GlBlitPlan.Result blit(GlFramebufferPlan from,GlFramebufferPlan to,GlBlitPlan.Rect a,GlBlitPlan.Rect b,int mask,int filter){return GlBlitPlan.prepare(from,to,a,b,mask,filter,null);}
+    @org.junit.jupiter.api.Test
+    public void junitTest() throws Exception {
+        main(new String[0]);
+    }
+
     public static void main(String[] args){
         Attachment a=color(64,32,0,Category.FLOAT,VK_FORMAT_R32G32B32A32_SFLOAT,10);
         Attachment b=color(32,64,0,Category.SINT,VK_FORMAT_R32G32B32A32_SINT,20);

@@ -1,13 +1,7 @@
 allprojects {
     afterEvaluate { project ->
         if (project != project.rootProject || !project.extensions.findByName('minecraft')) return
-        def main = project.sourceSets.main
-        def probe = project.sourceSets.create('glEntry') {
-            java.setSrcDirs([project.file('tests/gl-entry/client')])
-            resources.setSrcDirs([])
-            compileClasspath = main.output + main.compileClasspath
-            runtimeClasspath = output + main.output + main.runtimeClasspath
-        }
+        def probe = project.sourceSets.getByName('glEntryProbe')
         def backend = project.findProperty('entryBackend') ?: 'vulkan'
         if (!(backend in ['vulkan', 'opengl', 'fallback'])) throw new GradleException("Unknown backend $backend")
         def directory = project.file("run/gl-entry/$backend")

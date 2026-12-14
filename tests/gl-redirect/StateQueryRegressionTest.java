@@ -14,6 +14,11 @@ public final class StateQueryRegressionTest {
     private static void check(boolean value,String message){assertions++;if(!value)throw new AssertionError(message);}
     private static GlCompatState state(){return VRenderSystem.getCompatState();}
     private static void error(int expected,String message){check(state().errors().getAndClear()==expected,message);}
+    @org.junit.jupiter.api.Test
+    public void junitTest() throws Exception {
+        main(new String[0]);
+    }
+
     public static void main(String[] args){
         state().reset();
         check(GlCompatQueries.scalar(0x8A2F)==36,"UBO binding query meets 36-slot minimum");

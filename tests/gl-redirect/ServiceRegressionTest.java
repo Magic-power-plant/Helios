@@ -20,6 +20,11 @@ public final class ServiceRegressionTest implements Opcodes {
     private static GlRedirectRules rules;
     private static int assertions;
 
+    @org.junit.jupiter.api.Test
+    public void junitTest() throws Exception {
+        main(new String[]{System.getProperty("vulkanmod.test.mappings"), System.getProperty("vulkanmod.test.exclusions"), System.getProperty("vulkanmod.test.lwjglOpenglJar")});
+    }
+
     public static void main(String[] args) throws Exception {
         if (args.length != 3) throw new IllegalArgumentException("mappings exclusions lwjgl-opengl-jar required");
         mappings = Files.readString(Path.of(args[0]));

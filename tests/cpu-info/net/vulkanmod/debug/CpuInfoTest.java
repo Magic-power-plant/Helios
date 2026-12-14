@@ -5,6 +5,11 @@ import oshi.hardware.CentralProcessor;
 import java.lang.reflect.Proxy;
 
 public final class CpuInfoTest {
+    @org.junit.jupiter.api.Test
+    public void junitTest() throws Exception {
+        main(new String[0]);
+    }
+
     public static void main(String[] args) {
         CentralProcessor.ProcessorIdentifier identifier = new CentralProcessor.ProcessorIdentifier(
                 "AuthenticAMD", "AMD   Ryzen 7\t7800X3D", null, null, null, null, true);

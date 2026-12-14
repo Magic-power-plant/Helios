@@ -13,6 +13,11 @@ public final class IndexedScopeRegressionTest {
  private static void pattern(int offset){
   for(int i=0;i<8;i++){state().setIndexedBlendEnabled(i,((i+offset)&1)==0);int m=(i*3+offset)&15;state().setIndexedColorMask(i,(m&1)!=0,(m&2)!=0,(m&4)!=0,(m&8)!=0);}
  }
+    @org.junit.jupiter.api.Test
+    public void junitTest() throws Exception {
+        main(new String[0]);
+    }
+
  public static void main(String[] args){
   state().reset();pattern(1);var outerColor=state().indexedColorState();var outer=DrawState.capture();
   pattern(4);var innerColor=state().indexedColorState();var inner=DrawState.capture();pattern(9);

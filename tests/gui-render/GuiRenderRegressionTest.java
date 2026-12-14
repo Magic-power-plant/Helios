@@ -15,6 +15,11 @@ public final class GuiRenderRegressionTest {
     private static int passed;
     private static final RenderType ITEM=new RenderType("item"), OTHER=new RenderType("other"), ENTITY=new RenderType("entity");
 
+    @org.junit.jupiter.api.Test
+    public void junitTest() throws Exception {
+        main(new String[0]);
+    }
+
     public static void main(String[] args) {
         run("A pending survives B empty full flush", GuiRenderRegressionTest::sourceIsolation);
         run("typed flush consumes only its own RenderType", GuiRenderRegressionTest::typedOwnership);

@@ -11,6 +11,11 @@ public final class SmallPipelineStateRegressionTest {
     private static int assertions;
     private static void check(boolean condition){assertions++;if(!condition)throw new AssertionError("pipeline sample key "+assertions);}
     private static void different(PipelineState a,PipelineState b){check(a!=b);check(!a.equals(b));check(!b.equals(a));}
+    @org.junit.jupiter.api.Test
+    public void junitTest() throws Exception {
+        main(new String[0]);
+    }
+
     public static void main(String[] args){
         var compat=VRenderSystem.getCompatState();
         compat.reset();

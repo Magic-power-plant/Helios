@@ -8,6 +8,11 @@ import static net.vulkanmod.gl.GlTextureObjectState.*;
 public final class TextureObjectSemanticRegressionTest {
     private static int assertions;
     private static void check(boolean value){assertions++;if(!value)throw new AssertionError("texture assertion "+assertions);}
+    @org.junit.jupiter.api.Test
+    public void junitTest() throws Exception {
+        main(new String[0]);
+    }
+
     public static void main(String[] args){
         var errors=new ArrayList<Integer>();var texture=new GlTextureObjectState(errors::add);
         check(!texture.created());check(texture.target()==0);check(texture.bind(TEXTURE_CUBE_MAP));check(texture.created());

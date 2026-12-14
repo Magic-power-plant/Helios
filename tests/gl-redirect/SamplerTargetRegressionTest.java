@@ -21,6 +21,11 @@ public final class SamplerTargetRegressionTest {
     private static void reject(GlSamplerParameters p,GlSamplerType type,GlSamplerBindings.ImageInfo image,String message) {
         int before=calls;check(resolve(p,type,image)==0,message);check(errors.getAndClear()==0x502,message+" error");check(calls==before,message+" no backend");
     }
+    @org.junit.jupiter.api.Test
+    public void junitTest() throws Exception {
+        main(new String[0]);
+    }
+
     public static void main(String[] args) {
         for(var type:GlSamplerType.values()) {
             int format=type.shadow()?VK_FORMAT_D32_SFLOAT:type.numericType()==1?VK_FORMAT_R32_SINT:type.numericType()==2?VK_FORMAT_R32_UINT:VK_FORMAT_R8G8B8A8_UNORM;

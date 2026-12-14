@@ -22,6 +22,11 @@ public final class UniformBlockLayoutRegressionTest {
             check(expected.getMessage().contains(diagnostic), "explicit failure diagnostic: " + expected.getMessage());
         }
     }
+    @org.junit.jupiter.api.Test
+    public void junitTest() throws Exception {
+        main(new String[0]);
+    }
+
     public static void main(String[] args) {
         var b = block("#version 450\nlayout(std140,binding=3) uniform Camera { vec3 eye; float alpha; mat3 basis; float weights[2]; } camera;");
         check(b.name().equals("Camera") && b.instance().equals("camera") && b.initialBinding() == 3, "block identity and initial GL binding");

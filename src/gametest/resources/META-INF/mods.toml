@@ -1,0 +1,9 @@
+modLoader = "javafml"
+loaderVersion = "[47,)"
+license = "GNU General Public License version 3 (GPLv3)"
+
+[[mods]]
+modId = "vulkanmod_gametest"
+version = "1"
+displayName = "Helios GameTests"
+description = "Dedicated Forge GameTest fixtures for Helios."

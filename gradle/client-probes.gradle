@@ -1,0 +1,40 @@
+def mainSource = sourceSets.main
+
+def clientProbe = { String name, String javaDir, List<File> libraries = [] ->
+    sourceSets.create(name) {
+        java.setSrcDirs([file(javaDir)])
+        resources.setSrcDirs([])
+        compileClasspath = mainSource.output + mainSource.compileClasspath + files(libraries)
+        runtimeClasspath = output + mainSource.output + mainSource.runtimeClasspath + files(libraries)
+    }
+    tasks.named("compile${name.capitalize()}Java", JavaCompile) {
+        dependsOn tasks.named('classes')
+        options.release = 17
+        options.encoding = 'UTF-8'
+    }
+}
+
+clientProbe('glEntryProbe', 'tests/gl-entry/client')
+clientProbe('renderBaselineProbe', 'tests/render-baseline/client', [file('libs/ldlib-forge-1.20.1-1.0.52.a.jar')])
+clientProbe('integrationProbe', 'tests/render-integrations/client')
+clientProbe('fancyDiagnosticProbe', 'tests/fancymenu-diagnostic/java')
+clientProbe('guideMeRuntimeProbe', 'tests/guideme-runtime/java', [file('libs/guideme-20.1.15.jar')])
+clientProbe('sdmCoreRuntimeProbe', 'tests/sdm-core-runtime/java', [
+        file('libs/sdm-core-forge-2001.3.0.jar'),
+        file('libs/architectury-forge-9.2.14.jar')
+])
+clientProbe('uiLibrariesRuntimeProbe', 'tests/ui-libs-runtime/java', [
+        file('libs/ldlib-forge-1.20.1-1.0.52.a.jar'),
+        file('libs/sdm_ui_lib-forge-1.20.1-1.8.3.jar'),
+        file('libs/architectury-forge-9.2.14.jar')
+])
+
+tasks.register('verifyClientProbeSources') {
+    group = 'verification'
+    description = 'Compiles all real-client probe source sets without launching a game.'
+    dependsOn(
+            'glEntryProbeClasses', 'renderBaselineProbeClasses', 'integrationProbeClasses',
+            'fancyDiagnosticProbeClasses', 'guideMeRuntimeProbeClasses',
+            'sdmCoreRuntimeProbeClasses', 'uiLibrariesRuntimeProbeClasses'
+    )
+}

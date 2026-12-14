@@ -6,6 +6,11 @@ public final class RenderTargetAllocationScopeTest {
         assertions++;
         if (!value) throw new AssertionError(message);
     }
+    @org.junit.jupiter.api.Test
+    public void junitTest() throws Exception {
+        main(new String[0]);
+    }
+
     public static void main(String[] args) throws Exception {
         int[] notifications = {0};
         RenderTargetAllocationScope.enter();

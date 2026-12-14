@@ -18,6 +18,11 @@ public final class SamplerPointerRegressionTest {
     private static void error(int expected) {
         check(VRenderSystem.getCompatState().errors().getAndClear() == expected, "expected GL error " + expected);
     }
+    @org.junit.jupiter.api.Test
+    public void junitTest() throws Exception {
+        main(new String[0]);
+    }
+
     public static void main(String[] args) {
         GlSamplerObjects store = new GlSamplerObjects(4);
         ByteBuffer bytes = MemoryUtil.memAlloc(64).order(ByteOrder.nativeOrder());

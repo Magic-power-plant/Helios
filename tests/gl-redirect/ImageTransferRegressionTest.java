@@ -17,6 +17,11 @@ public final class ImageTransferRegressionTest {
         try { action.run(); } catch (IllegalArgumentException | ArithmeticException expected) { return; }
         throw new AssertionError("expected rejected image geometry " + assertions);
     }
+    @org.junit.jupiter.api.Test
+    public void junitTest() throws Exception {
+        main(new String[0]);
+    }
+
     public static void main(String[] args) {
         var array = new ImageSubresourcePlan.Image(32,16,1,9,6,VK_IMAGE_VIEW_TYPE_2D_ARRAY);
         var cube = new ImageSubresourcePlan.Image(32,32,1,6,6,VK_IMAGE_VIEW_TYPE_CUBE);

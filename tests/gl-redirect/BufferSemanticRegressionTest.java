@@ -37,6 +37,11 @@ public final class BufferSemanticRegressionTest {
         VkGlBuffer.glBufferData(target, size, GL_DYNAMIC_DRAW);
         return id;
     }
+    @org.junit.jupiter.api.Test
+    public void junitTest() throws Exception {
+        main(new String[0]);
+    }
+
     public static void main(String[] args) {
         testTransfersAndErrors();
         testIndexedBindingsAndUploads();

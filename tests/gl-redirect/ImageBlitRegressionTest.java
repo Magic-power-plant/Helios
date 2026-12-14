@@ -24,6 +24,11 @@ public final class ImageBlitRegressionTest {
         return ImageBlitPlan.limitation(transfer,source,transfer.source().format(),transfer.source().aspect(),USAGE,
             destination,transfer.destination().format(),transfer.destination().aspect(),USAGE,sourceFeatures,destinationFeatures);
     }
+    @org.junit.jupiter.api.Test
+    public void junitTest() throws Exception {
+        main(new String[0]);
+    }
+
     public static void main(String[] args){
         for(int count:new int[]{1,2,4,8,16,32,64}){
             var image=new ImageSubresourcePlan.Image(16,8,1,2,1,VK_IMAGE_VIEW_TYPE_2D_ARRAY,count);

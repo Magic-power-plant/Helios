@@ -61,7 +61,9 @@ Desktop.ini
 
 # Local compile-only mod jars (not redistributed)
 /libs/
-gradle/
+gradle/*
+!gradle/wrapper/
+!gradle/*.gradle
 
 # Local research and generated work products
 /audit-gl/

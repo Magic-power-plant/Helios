@@ -39,13 +39,7 @@ allprojects {
         // ForgeGradle takes runtime artifacts from the ROOT runtimeClasspath, not arbitrary sourceSets.
         project.configurations.runtimeClasspath.extendsFrom(libraries)
 
-        def main = project.sourceSets.main
-        def probe = project.sourceSets.create('uiLibsRuntime') {
-            java.setSrcDirs([project.file('tests/ui-libs-runtime/java')])
-            resources.setSrcDirs([])
-            compileClasspath = main.output + main.compileClasspath + libraries
-            runtimeClasspath = output + main.output + main.runtimeClasspath
-        }
+        def probe = project.sourceSets.getByName('uiLibrariesRuntimeProbe')
         project.tasks.named(probe.compileJavaTaskName).configure {
             dependsOn(project.tasks.named(main.classesTaskName))
             options.release = 17

@@ -639,6 +639,13 @@ public final class GlProgramNativeTest {
                 "user transform name remains available");
     }
 
+    @org.junit.jupiter.api.Test
+    public void junitTest() throws Exception {
+        java.nio.file.Path jar = java.nio.file.Path.of(System.getProperty("vulkanmod.test.ldlibJar"));
+        org.junit.jupiter.api.Assumptions.assumeTrue(java.nio.file.Files.isRegularFile(jar), "LDLib fixture is not available");
+        main(new String[]{jar.toString()});
+    }
+
     public static void main(String[] args)throws Exception{
         try(var store=new GlShaderProgramStore();var jar=new ZipFile(args[0])){
             var ids=new LinkedHashMap<String,Integer>();

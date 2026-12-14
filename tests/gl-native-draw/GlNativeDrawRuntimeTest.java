@@ -493,6 +493,11 @@ public final class GlNativeDrawRuntimeTest {
         for(int i=0;i<6;i++)VkGlVertexArray.enable(i,false);
         VkGlVertexArray.bind(0);VkGlVertexArray.delete(vao);VkGlBuffer.glDeleteBuffers(vbo);VkGlBuffer.glDeleteBuffers(ebo);
     }
+    @org.junit.jupiter.api.Test
+    public void junitTest() throws Exception {
+        main(new String[0]);
+    }
+
     public static void main(String[] args){
         int vao=VkGlVertexArray.gen();VkGlVertexArray.bind(vao);
         rejected("program zero",()->arrays(0,3,1),0x502);

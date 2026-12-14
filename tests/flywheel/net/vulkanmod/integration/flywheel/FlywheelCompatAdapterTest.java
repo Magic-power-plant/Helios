@@ -6,6 +6,11 @@ import net.vulkanmod.integration.CompatEnvironment;
 
 /** Flywheel selects its own backend; the adapter only observes it and never touches Flywheel before the provider. */
 public final class FlywheelCompatAdapterTest {
+    @org.junit.jupiter.api.Test
+    public void junitTest() throws Exception {
+        main(new String[0]);
+    }
+
     public static void main(String[] args) {
         CompatEnvironment unknown = new CompatEnvironment(true, "99.0", true, "99.0", false);
         BackendSelection.vulkan = false;

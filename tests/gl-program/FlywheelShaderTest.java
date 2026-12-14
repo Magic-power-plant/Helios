@@ -34,6 +34,16 @@ public final class FlywheelShaderTest {
     /** GlCompat.MAX_GLSL_VERSION: the highest GlslVersion whose empty vertex shader compiles. */
     private static int glslVersion;
 
+    @org.junit.jupiter.api.Test
+    public void junitTest() throws Exception {
+        Path flywheelJar = Path.of(System.getProperty("vulkanmod.test.flywheelJar"));
+        Path createJar = Path.of(System.getProperty("vulkanmod.test.createJar"));
+        org.junit.jupiter.api.Assumptions.assumeTrue(
+                Files.isRegularFile(flywheelJar) && Files.isRegularFile(createJar),
+                "Flywheel/Create fixtures are not available");
+        main(new String[]{flywheelJar.toString(), createJar.toString()});
+    }
+
     public static void main(String[] args) throws Exception {
         Path flywheelJar = Path.of(args[0]), createJar = Path.of(args[1]);
         if (!Files.isRegularFile(flywheelJar) || !Files.isRegularFile(createJar)) {

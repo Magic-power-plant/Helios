@@ -36,6 +36,11 @@ public final class SamplerBindingRegressionTest {
         catch(GlSamplerBindings.RejectedDraw expected){check(submissions==before,"no failed draw submission");}
         error(GlCompatErrors.GL_INVALID_OPERATION);
     }
+    @org.junit.jupiter.api.Test
+    public void junitTest() throws Exception {
+        main(new String[0]);
+    }
+
     public static void main(String[] args){
         var store=new GlSamplerObjects(32,errors::record);
         check(resolve(store,0,"sampler2D",null,741)==741,"MC zero sampler preserves exact legacy handle");

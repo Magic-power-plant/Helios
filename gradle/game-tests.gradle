@@ -1,0 +1,60 @@
+sourceSets {
+    gameTest {
+        java.srcDir 'src/gametest/java'
+        resources.srcDir 'src/gametest/resources'
+        compileClasspath += sourceSets.main.output.classesDirs + sourceSets.main.compileClasspath
+        runtimeClasspath += output + (sourceSets.main.runtimeClasspath - sourceSets.main.output)
+    }
+}
+
+tasks.named('processGameTestResources', ProcessResources) {
+    duplicatesStrategy = DuplicatesStrategy.EXCLUDE
+}
+
+tasks.register('prepareGameTestStructure', Copy) {
+    from 'src/gametest/resources/gameteststructures'
+    into 'run/gametest/gameteststructures'
+}
+
+tasks.named('compileGameTestJava', JavaCompile) {
+    dependsOn tasks.named('classes')
+    doFirst { delete destinationDirectory }
+    options.release = 17
+    options.encoding = 'UTF-8'
+    options.incremental = false
+    options.compilerArgs += ['-proc:none']
+}
+
+minecraft.runs {
+    gameTestServer {
+        workingDirectory project.file('run/gametest')
+        property 'forge.logging.markers', 'REGISTRIES'
+        property 'forge.logging.console.level', 'info'
+        property 'forge.gameTestServer', 'true'
+        property 'forge.enabledGameTestNamespaces', 'vulkanmod_gametest,forge'
+        mods {
+            vulkanmod_gametest {
+                source sourceSets.gameTest
+            }
+        }
+    }
+}
+
+tasks.matching { it.name == 'runGameTestServer' }.configureEach {
+    dependsOn tasks.named('prepareGameTestStructure')
+    doLast {
+        def logFile = file('run/gametest/logs/latest.log')
+        if (!logFile.isFile()) throw new GradleException('GameTest server did not produce latest.log')
+        def log = logFile.getText('UTF-8')
+        def matcher = log =~ /All (\d+) required tests passed/
+        if (!matcher.find() || matcher.group(1).toInteger() < 1) {
+            throw new GradleException('GameTest server completed without a passing required test')
+        }
+    }
+}
+
+tasks.register('verifyGameTest') {
+    group = 'verification'
+    description = 'Runs the dedicated Forge GameTest server.'
+    dependsOn tasks.named('runGameTestServer')
+}

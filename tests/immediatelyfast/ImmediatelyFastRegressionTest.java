@@ -20,6 +20,13 @@ import java.util.zip.ZipFile;
 public final class ImmediatelyFastRegressionTest {
     private static int assertions;
 
+    @org.junit.jupiter.api.Test
+    public void junitTest() throws Exception {
+        Path jar = Path.of(System.getProperty("vulkanmod.test.immediatelyFastJar"));
+        org.junit.jupiter.api.Assumptions.assumeTrue(Files.isRegularFile(jar), "ImmediatelyFast fixture is not available");
+        main(new String[]{System.getProperty("vulkanmod.test.repo"), jar.toString()});
+    }
+
     public static void main(String[] args) throws Exception {
         testMixinCancellation(Path.of(args[1]));
         testApiBridge();
@@ -28,7 +35,7 @@ public final class ImmediatelyFastRegressionTest {
     }
 
     private static void testMixinCancellation(Path jar) throws Exception {
-        OpenGlOnlyMixinGate.register(new net.vulkanmod.integration.launch.MixinCancellations(true, false));
+        OpenGlOnlyMixinGate.register(new net.vulkanmod.integration.launch.MixinCancellations(true));
         int covered = 0;
         try (ZipFile zip = new ZipFile(jar.toFile())) {
             for (String name : List.of("immediatelyfast-common.mixins.json", "immediatelyfast-forge.mixins.json")) {

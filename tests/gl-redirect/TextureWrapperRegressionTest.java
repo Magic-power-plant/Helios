@@ -89,6 +89,11 @@ public final class TextureWrapperRegressionTest {
             net.vulkanmod.gl.VkGlTexture.glDeleteTextures(name);
         }
     }
+    @org.junit.jupiter.api.Test
+    public void junitTest() throws Exception {
+        main(new String[0]);
+    }
+
     public static void main(String[] args){
         for(boolean direct:new boolean[]{false,true})for(ByteOrder order:new ByteOrder[]{ByteOrder.LITTLE_ENDIAN,ByteOrder.BIG_ENDIAN})for(int kind=0;kind<5;kind++)buffers(direct,order,kind);
         arrays();

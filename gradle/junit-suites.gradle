@@ -1,0 +1,466 @@
+import org.gradle.api.tasks.compile.JavaCompile
+import org.gradle.api.tasks.testing.Test
+
+def testsRoot = rootProject.file('tests')
+def mainSource = rootProject.sourceSets.main
+def testCompile = rootProject.configurations.testCompileClasspath
+def testRuntime = rootProject.configurations.testRuntimeClasspath
+
+def isolatedJUnitSuiteWithProperties = { name, includes, sources, compileClasspath, runtimeClasspath, systemProperties ->
+    def compileTask = rootProject.tasks.register("compile${name.capitalize()}Suite", JavaCompile) {
+        source sources
+        classpath = compileClasspath + testCompile
+        destinationDirectory = rootProject.layout.buildDirectory.dir("junit-suites/${name}/classes")
+        options.release = 17
+        options.encoding = 'UTF-8'
+        options.compilerArgs += ['-proc:none']
+    }
+    def testTask = rootProject.tasks.register("${name}Test", Test) {
+        group = 'verification'
+        description = "Runs the isolated ${name} JUnit suite."
+        dependsOn compileTask
+        testClassesDirs = rootProject.files(compileTask.flatMap { it.destinationDirectory })
+        classpath = rootProject.files(compileTask.flatMap { it.destinationDirectory }) + runtimeClasspath + testRuntime
+        useJUnitPlatform()
+        include includes as String[]
+        doFirst {
+            systemProperties.each { key, value ->
+                systemProperty key, value instanceof Closure ? value.call() : value
+            }
+        }
+        jvmArgs '-ea', '-Xverify:all'
+        forkEvery = 1
+        maxParallelForks = 1
+        outputs.upToDateWhen { false }
+    }
+    return testTask
+}
+
+def isolatedJUnitSuite = { name, includes, sources, compileClasspath, runtimeClasspath ->
+    isolatedJUnitSuiteWithProperties(name, includes, sources, compileClasspath, runtimeClasspath, [:])
+}
+
+def production = { String path -> rootProject.file(path) }
+def test = { String path -> new File(testsRoot, path) }
+def javaTree = { String path -> rootProject.fileTree(path) { include '**/*.java' } }
+
+isolatedJUnitSuite('cpuInfo', ['**/CpuInfoTest.class'], [test('cpu-info/net/vulkanmod/debug/CpuInfoTest.java')],
+        mainSource.output + mainSource.compileClasspath, mainSource.output + mainSource.runtimeClasspath)
+
+isolatedJUnitSuite('flywheelCompat', ['**/FlywheelCompatAdapterTest.class'],
+        javaTree('tests/flywheel') + files(
+                production('src/main/java/net/vulkanmod/integration/flywheel/FlywheelCompatAdapter.java'),
+                production('src/main/java/net/vulkanmod/integration/CompatEnvironment.java')),
+        rootProject.files(), rootProject.files())
+
+isolatedJUnitSuite('renderTargetAllocation', ['**/RenderTargetAllocationScopeTest.class'], [
+        production('src/main/java/net/vulkanmod/integration/render/RenderTargetAllocationScope.java'),
+        test('render-target-allocation/RenderTargetAllocationScopeTest.java')
+], files(), files())
+
+isolatedJUnitSuite('indexedScope', ['**/IndexedScopeRegressionTest.class'],
+        javaTree('tests/indexed-scope/stubs') + [
+                production('src/main/java/net/vulkanmod/integration/opengl/GlCompatState.java'),
+                production('src/main/java/net/vulkanmod/integration/opengl/GlVertexAttributeConstants.java'),
+                production('src/main/java/net/vulkanmod/integration/opengl/GlSmallState.java'),
+                production('src/main/java/net/vulkanmod/integration/opengl/GlCompatErrors.java'),
+                production('src/main/java/net/vulkanmod/integration/opengl/GlDrawStateVersion.java'),
+                production('src/main/java/net/vulkanmod/integration/opengl/GlSamplerParameters.java'),
+                production('src/main/java/net/vulkanmod/gl/GlSamplerObjects.java'),
+                production('src/main/java/net/vulkanmod/vulkan/DrawState.java'),
+                production('src/main/java/net/vulkanmod/integration/render/RenderStateSnapshot.java'),
+                test('indexed-scope/IndexedScopeRegressionTest.java')
+        ], mainSource.compileClasspath, mainSource.runtimeClasspath)
+
+isolatedJUnitSuite('glSync', ['**/SyncSemanticRegressionTest.class', '**/NativeAbiRegressionTest.class'],
+        javaTree('tests/gl-sync/stubs') + [
+                production('src/main/java/net/vulkanmod/integration/opengl/GlSyncObjects.java'),
+                production('src/main/java/net/vulkanmod/integration/opengl/GlCompatErrors.java'),
+                production('src/main/java/net/vulkanmod/integration/opengl/GlNativeKind.java'),
+                production('src/main/java/net/vulkanmod/integration/opengl/GlNativeCall.java'),
+                production('src/main/java/net/vulkanmod/integration/opengl/GlNativeSignature.java'),
+                test('gl-sync/NativeAbiRegressionTest.java'),
+                test('gl-sync/SyncSemanticRegressionTest.java')
+        ], mainSource.compileClasspath, mainSource.runtimeClasspath)
+
+isolatedJUnitSuite('glDepth', ['**/GlDepthConversionTest.class'],
+        javaTree('tests/gl-depth/stubs') + [
+                production('src/main/java/net/vulkanmod/integration/opengl/GlDepthReadback.java'),
+                test('gl-depth/GlDepthConversionTest.java')
+        ], files(), files())
+
+isolatedJUnitSuiteWithProperties('glslConverter', ['**/GlslConverterRegressionTest.class'],
+        javaTree('tests/glsl-converter/stubs') + [
+                production('src/main/java/net/vulkanmod/vulkan/shader/parser/GlslConverter.java'),
+                production('src/main/java/net/vulkanmod/vulkan/shader/parser/UniformParser.java'),
+                production('src/main/java/net/vulkanmod/vulkan/shader/parser/InputOutputParser.java'),
+                production('src/main/java/net/vulkanmod/vulkan/shader/parser/CodeParser.java'),
+                production('src/main/java/net/vulkanmod/vulkan/shader/parser/GlslComments.java'),
+                production('src/main/java/net/vulkanmod/gpu/ShaderSources.java'),
+                test('glsl-converter/GlslConverterRegressionTest.java')
+        ], mainSource.compileClasspath, mainSource.runtimeClasspath, [
+                'vulkanmod.test.fancyMenuJar': rootProject.file('libs/fancymenu_forge_3.9.12_MC_1.20.1-3.9.12.jar').absolutePath,
+                'vulkanmod.test.glslOutput': rootProject.layout.buildDirectory.dir('junit-suites/glslConverter/evidence').get().asFile.absolutePath
+        ])
+
+isolatedJUnitSuite('guiRender', ['**/GuiRenderRegressionTest.class'],
+        javaTree('tests/gui-render/stubs') + [
+                production('src/main/java/net/vulkanmod/integration/render/GuiBufferSourceAccess.java'),
+                production('src/main/java/net/vulkanmod/integration/render/GuiRenderBatchState.java'),
+                production('src/main/java/net/vulkanmod/integration/render/GuiRenderScope.java'),
+                production('src/main/java/net/vulkanmod/integration/render/GuiItemRenderState.java'),
+                production('src/main/java/net/vulkanmod/integration/render/GuiEntityRenderState.java'),
+                production('src/main/java/net/vulkanmod/integration/render/RenderStateSnapshot.java'),
+                production('src/main/java/net/vulkanmod/integration/opengl/GlSmallState.java'),
+                test('gui-render/GuiRenderRegressionTest.java')
+        ], files(), files())
+
+isolatedJUnitSuite('shaderApply', ['**/ShaderApplyRegressionTest.class'],
+        javaTree('tests/shader-apply/stubs') + [
+                production('src/main/java/net/vulkanmod/vulkan/DrawRecorder.java'),
+                production('src/main/java/net/vulkanmod/mixin/render/ShaderInstanceM.java'),
+                production('src/main/java/net/vulkanmod/mixin/render/vertex/BufferUploaderM.java'),
+                production('src/main/java/net/vulkanmod/gpu/VanillaShaders.java'),
+                production('src/main/java/net/vulkanmod/vulkan/texture/VTextureSelector.java'),
+                production('src/main/java/net/vulkanmod/interfaces/ArrayUniform.java'),
+                production('src/main/java/net/vulkanmod/interfaces/ShaderMixed.java'),
+                test('shader-apply/Trace.java'),
+                test('shader-apply/ShaderApplyRegressionTest.java')
+        ], files(), files())
+
+def immediatelyFastJar = rootProject.file('libs/ImmediatelyFast-Forge-1.5.5+1.20.4.jar')
+isolatedJUnitSuiteWithProperties('immediatelyFast', ['**/ImmediatelyFastRegressionTest.class'],
+        javaTree('tests/immediatelyfast/stubs') + [
+                production('src/main/java/net/vulkanmod/integration/OpenGlOnlyMixinGate.java'),
+                production('src/main/java/net/vulkanmod/integration/immediatelyfast/ImmediatelyFastApiBridge.java'),
+                production('GLRedirectService/src/main/java/net/vulkanmod/integration/launch/MixinCancellations.java'),
+                test('immediatelyfast/ImmediatelyFastRegressionTest.java')
+        ], mainSource.compileClasspath, mainSource.runtimeClasspath, [
+                'vulkanmod.test.repo': rootProject.projectDir.absolutePath,
+                'vulkanmod.test.immediatelyFastJar': immediatelyFastJar.absolutePath
+        ])
+
+isolatedJUnitSuiteWithProperties('glProgram', ['**/GlProgramNativeTest.class', '**/FlywheelShaderTest.class'],
+        javaTree('src/main/java/net/vulkanmod/integration/opengl/shader') + [
+                production('src/main/java/net/vulkanmod/gl/GlObjectNames.java'),
+                production('src/main/java/net/vulkanmod/gl/GlBufferLimits.java'),
+                test('gl-program/GlProgramNativeTest.java'),
+                test('gl-program/FlywheelShaderTest.java')
+        ], mainSource.compileClasspath, mainSource.runtimeClasspath, [
+                'vulkanmod.test.ldlibJar': rootProject.file('libs/ldlib-forge-1.20.1-1.0.52.a.jar').absolutePath,
+                'vulkanmod.test.flywheelJar': rootProject.file('libs/flywheel-forge-1.20.1-1.0.6.jar').absolutePath,
+                'vulkanmod.test.createJar': rootProject.file('libs/create-1.20.1-6.0.8.jar').absolutePath
+        ])
+
+isolatedJUnitSuite('glNativeDraw', ['**/GlNativeDrawRuntimeTest.class'],
+        javaTree('tests/gl-native-draw/stubs') +
+                javaTree('src/main/java/net/vulkanmod/integration/opengl/shader') + [
+                production('src/main/java/net/vulkanmod/vulkan/DrawRecorder.java'),
+                production('src/main/java/net/vulkanmod/integration/opengl/GlProgramRuntime.java'),
+                production('src/main/java/net/vulkanmod/integration/opengl/GlUniformFunctions.java'),
+                production('src/main/java/net/vulkanmod/integration/opengl/GlShaderSources.java'),
+                production('src/main/java/net/vulkanmod/integration/opengl/GlProgramLogs.java'),
+                production('src/main/java/net/vulkanmod/integration/opengl/GlPrimitiveRestart.java'),
+                production('src/main/java/net/vulkanmod/integration/opengl/GlVertexDraw.java'),
+                production('src/main/java/net/vulkanmod/integration/opengl/GlVertexAttributeConstants.java'),
+                production('src/main/java/net/vulkanmod/integration/opengl/GlCompatErrors.java'),
+                production('src/main/java/net/vulkanmod/integration/opengl/GlDrawStateVersion.java'),
+                production('src/main/java/net/vulkanmod/gl/VkGlBuffer.java'),
+                production('src/main/java/net/vulkanmod/gl/VkGlVertexArray.java'),
+                production('src/main/java/net/vulkanmod/gl/GlBufferLimits.java'),
+                production('src/main/java/net/vulkanmod/gl/GlObjectNames.java'),
+                production('src/main/java/net/vulkanmod/vulkan/shader/VertexInputLayout.java'),
+                test('gl-native-draw/GlNativeDrawRuntimeTest.java')
+        ], mainSource.compileClasspath, mainSource.runtimeClasspath)
+
+def providerNativeStubs = rootProject.fileTree('tests/gl-native-draw/stubs') {
+    include '**/*.java'
+    exclude '**/Initializer.java', '**/RenderSystem.java', '**/VRenderSystem.java', '**/GlCompatQueries.java'
+}
+def providerStubs = rootProject.fileTree('tests/gl-program-provider/stubs') {
+    include '**/*.java'
+    exclude '**/Initializer.java'
+}
+def providerRegistryClasses = rootProject.layout.buildDirectory.dir('junit-suites/glProgramProvider/registry')
+def providerRuntimeClasses = rootProject.layout.buildDirectory.dir('junit-suites/glProgramProvider/classes')
+def providerRegistryCompile = rootProject.tasks.register('compileGlProgramProviderRegistrySuite', JavaCompile) {
+    source files(
+            production('tests/gl-program-provider/stubs/net/vulkanmod/Initializer.java'),
+            production('src/main/java/net/vulkanmod/integration/opengl/GlFunctionRegistry.java'))
+    classpath = mainSource.output + mainSource.compileClasspath + testCompile
+    destinationDirectory = providerRegistryClasses
+    options.release = 17
+    options.encoding = 'UTF-8'
+    options.compilerArgs += ['-proc:none']
+}
+def providerRuntimeCompile = rootProject.tasks.register('compileGlProgramProviderSuite', JavaCompile) {
+    dependsOn providerRegistryCompile
+    source providerNativeStubs + providerStubs + javaTree('src/main/java/net/vulkanmod/integration/opengl/shader') + [
+            production('src/main/java/net/vulkanmod/vulkan/DrawRecorder.java'),
+            production('src/main/java/net/vulkanmod/integration/opengl/GlProgramRuntime.java'),
+            production('src/main/java/net/vulkanmod/integration/opengl/GlUniformFunctions.java'),
+            production('src/main/java/net/vulkanmod/integration/opengl/GlShaderSources.java'),
+            production('src/main/java/net/vulkanmod/integration/opengl/GlProgramLogs.java'),
+            production('src/main/java/net/vulkanmod/integration/opengl/GlCompatState.java'),
+            production('src/main/java/net/vulkanmod/integration/opengl/GlCompatErrors.java'),
+            production('src/main/java/net/vulkanmod/integration/opengl/GlDrawStateVersion.java'),
+            production('src/main/java/net/vulkanmod/integration/opengl/GlSmallState.java'),
+            production('src/main/java/net/vulkanmod/integration/opengl/GlVertexAttributeConstants.java'),
+            production('src/main/java/net/vulkanmod/integration/opengl/GlSamplerParameters.java'),
+            production('src/main/java/net/vulkanmod/gl/GlSamplerObjects.java'),
+            production('src/main/java/net/vulkanmod/gl/GlObjectNames.java'),
+            production('src/main/java/net/vulkanmod/integration/opengl/GlNativeKind.java'),
+            production('src/main/java/net/vulkanmod/integration/opengl/GlNativeCall.java'),
+            production('src/main/java/net/vulkanmod/integration/opengl/GlNativeSignature.java'),
+            production('src/main/java/net/vulkanmod/integration/opengl/GlNativeTrampolineManager.java'),
+            production('src/main/java/net/vulkanmod/integration/opengl/GlProviderDiagnostics.java'),
+            production('src/main/java/net/vulkanmod/integration/opengl/GlProviderCallContext.java'),
+            production('src/main/java/net/vulkanmod/integration/opengl/GlProviderStrings.java'),
+            production('src/main/java/net/vulkanmod/integration/opengl/GlFunctionContract.java'),
+            production('src/main/java/net/vulkanmod/integration/opengl/GlFunctionHandler.java'),
+            production('src/main/java/net/vulkanmod/integration/opengl/GlContractStatus.java'),
+            production('src/main/java/net/vulkanmod/integration/opengl/GlThreadPolicy.java'),
+            test('gl-program-provider/ProgramProviderRegressionTest.java')
+    ]
+    classpath = rootProject.files(providerRegistryCompile.flatMap { it.destinationDirectory }) +
+            mainSource.output + mainSource.compileClasspath + testCompile
+    destinationDirectory = providerRuntimeClasses
+    options.release = 17
+    options.encoding = 'UTF-8'
+    options.compilerArgs += ['-proc:none']
+}
+rootProject.tasks.register('glProgramProviderTest', Test) {
+    group = 'verification'
+    description = 'Runs the isolated native program-provider JUnit suite.'
+    dependsOn providerRuntimeCompile
+    testClassesDirs = rootProject.files(providerRuntimeCompile.flatMap { it.destinationDirectory })
+    classpath = rootProject.files(providerRuntimeCompile.flatMap { it.destinationDirectory }) +
+            rootProject.files(providerRegistryCompile.flatMap { it.destinationDirectory }) +
+            mainSource.output + mainSource.runtimeClasspath + testRuntime
+    useJUnitPlatform()
+    include '**/ProgramProviderRegressionTest.class'
+    jvmArgs '-ea', '-Xverify:all'
+    forkEvery = 1
+    maxParallelForks = 1
+    outputs.upToDateWhen { false }
+}
+
+def lwjglOpenglJar = {
+    def jar = mainSource.compileClasspath.files.find { it.name == "lwjgl-opengl-${rootProject.lwjglVersion}.jar" }
+    if (jar == null) throw new GradleException('Missing LWJGL OpenGL jar for JUnit service tests')
+    jar.absolutePath
+}
+
+def serviceCore = ['MiniJson', 'GlRedirectRules', 'GlCallRewriter', 'GlCandidateScanner', 'GlSourceCoverage'].collect {
+    production("GLRedirectService/src/service/java/net/vulkanmod/glredirect/${it}.java")
+}
+isolatedJUnitSuiteWithProperties('glRedirectCore', ['**/DispatchRegressionTest.class', '**/ServiceRegressionTest.class', '**/ServiceCoverageReport.class'],
+        javaTree('tests/gl-redirect/stubs') + [
+                production('GLRedirectService/src/main/java/net/vulkanmod/integration/opengl/GlCallsiteDispatch.java'),
+                production('GLRedirectService/src/main/java/net/vulkanmod/integration/opengl/GlCapabilitySource.java'),
+                production('GLRedirectService/src/main/java/net/vulkanmod/integration/opengl/GlCompatCapabilities.java'),
+                test('gl-redirect/DispatchRegressionTest.java'),
+                test('gl-redirect/ServiceRegressionTest.java'),
+                test('gl-redirect/ServiceCoverageReport.java')
+        ] + serviceCore, mainSource.compileClasspath, mainSource.runtimeClasspath, [
+                'vulkanmod.test.repo': rootProject.projectDir.absolutePath,
+                'vulkanmod.test.mappings': production('GLRedirectService/src/service/resources/glredirect/vulkanmod_gl_redirect_mappings.json').absolutePath,
+                'vulkanmod.test.exclusions': production('GLRedirectService/src/service/resources/glredirect/vulkanmod_gl_redirect_exclusions.json').absolutePath,
+                'vulkanmod.test.lwjglOpenglJar': lwjglOpenglJar
+        ])
+
+isolatedJUnitSuite('glRedirectBuffer', [
+        '**/BufferSemanticRegressionTest.class', '**/VertexAttributeHelperRegressionTest.class',
+        '**/SmallStateRegressionTest.class', '**/TextureStateRegressionTest.class',
+        '**/IndexedColorStateRegressionTest.class', '**/FramebufferPlanRegressionTest.class',
+        '**/ImageBlitRegressionTest.class', '**/TextureObjectSemanticRegressionTest.class',
+        '**/ImageTransferRegressionTest.class', '**/SamplerPointerRegressionTest.class',
+        '**/SamplerDescriptorRegressionTest.class', '**/SamplerSemanticRegressionTest.class',
+        '**/VertexSemanticRegressionTest.class', '**/UniformBlockLayoutRegressionTest.class'
+], javaTree('tests/gl-redirect/buffer-stubs') + [
+        production('src/main/java/net/vulkanmod/gl/VkGlBuffer.java'),
+        production('src/main/java/net/vulkanmod/gl/GlBufferLimits.java'),
+        production('src/main/java/net/vulkanmod/gl/GlSamplerObjects.java'),
+        production('src/main/java/net/vulkanmod/integration/opengl/GlSamplerParameters.java'),
+        production('src/main/java/net/vulkanmod/integration/opengl/GlCompatState.java'),
+        production('src/main/java/net/vulkanmod/integration/opengl/GlVertexAttributeConstants.java'),
+        production('src/main/java/net/vulkanmod/integration/opengl/GlSmallState.java'),
+        production('src/main/java/net/vulkanmod/integration/opengl/GlVertexAttributeFunctions.java'),
+        production('src/main/java/net/vulkanmod/integration/opengl/GlSmallStateDescription.java'),
+        production('src/main/java/net/vulkanmod/integration/opengl/GlFramebufferPlan.java'),
+        production('src/main/java/net/vulkanmod/integration/opengl/GlClearPlan.java'),
+        production('src/main/java/net/vulkanmod/integration/opengl/GlBlitPlan.java'),
+        production('src/main/java/net/vulkanmod/vulkan/texture/ImageBlitPlan.java'),
+        production('src/main/java/net/vulkanmod/gl/GlTextureObjectState.java'),
+        production('src/main/java/net/vulkanmod/vulkan/texture/ImageSubresourcePlan.java'),
+        production('src/main/java/net/vulkanmod/vulkan/texture/ImageTransferPlan.java'),
+        production('src/main/java/net/vulkanmod/vulkan/texture/GlCompressedFormats.java'),
+        production('src/main/java/net/vulkanmod/integration/opengl/GlSamplerDescription.java'),
+        production('src/main/java/net/vulkanmod/integration/opengl/GlSamplerFunctions.java'),
+        production('src/main/java/net/vulkanmod/gl/VkGlVertexArray.java'),
+        production('src/main/java/net/vulkanmod/integration/opengl/GlVertexDraw.java'),
+        production('src/main/java/net/vulkanmod/integration/opengl/GlPrimitiveRestart.java'),
+        production('src/main/java/net/vulkanmod/vulkan/shader/VertexInputLayout.java'),
+        production('src/main/java/net/vulkanmod/integration/opengl/GlCompatErrors.java'),
+        production('src/main/java/net/vulkanmod/integration/opengl/GlDrawStateVersion.java'),
+        production('GLRedirectService/src/main/java/net/vulkanmod/integration/opengl/GlCapabilitySource.java'),
+        production('GLRedirectService/src/main/java/net/vulkanmod/integration/opengl/GlCompatCapabilities.java'),
+        production('src/main/java/net/vulkanmod/integration/opengl/GlCompatStrings.java'),
+        production('src/main/java/net/vulkanmod/integration/opengl/GlBufferUniformBlock.java'),
+        production('src/main/java/net/vulkanmod/integration/opengl/shader/GlUniformBlocks.java'),
+        test('gl-redirect/BufferSemanticRegressionTest.java'),
+        test('gl-redirect/VertexAttributeHelperRegressionTest.java'),
+        test('gl-redirect/SmallStateRegressionTest.java'),
+        test('gl-redirect/TextureStateRegressionTest.java'),
+        test('gl-redirect/IndexedColorStateRegressionTest.java'),
+        test('gl-redirect/FramebufferPlanRegressionTest.java'),
+        test('gl-redirect/ImageBlitRegressionTest.java'),
+        test('gl-redirect/TextureObjectSemanticRegressionTest.java'),
+        test('gl-redirect/ImageTransferRegressionTest.java'),
+        test('gl-redirect/SamplerPointerRegressionTest.java'),
+        test('gl-redirect/SamplerDescriptorRegressionTest.java'),
+        test('gl-redirect/SamplerSemanticRegressionTest.java'),
+        test('gl-redirect/VertexSemanticRegressionTest.java'),
+        test('gl-redirect/UniformBlockLayoutRegressionTest.java')
+], mainSource.compileClasspath, mainSource.runtimeClasspath)
+
+isolatedJUnitSuiteWithProperties('glRedirectSampler', [
+        '**/SamplerBindingRegressionTest.class', '**/SamplerTargetRegressionTest.class',
+        '**/DescriptorDrawGateRegressionTest.class'
+], javaTree('tests/gl-redirect/sampler-binding-stubs') + [
+        production('src/main/java/net/vulkanmod/integration/opengl/GlCompatErrors.java'),
+        production('src/main/java/net/vulkanmod/integration/opengl/GlDrawStateVersion.java'),
+        production('src/main/java/net/vulkanmod/integration/opengl/shader/GlSamplerType.java'),
+        production('src/main/java/net/vulkanmod/integration/opengl/shader/GlSamplerReflection.java'),
+        production('src/main/java/net/vulkanmod/integration/opengl/GlSamplerParameters.java'),
+        production('src/main/java/net/vulkanmod/integration/opengl/GlSamplerDescription.java'),
+        production('src/main/java/net/vulkanmod/integration/opengl/GlSamplerBindings.java'),
+        production('src/main/java/net/vulkanmod/gl/GlSamplerObjects.java'),
+        production('src/main/java/net/vulkanmod/vulkan/texture/VTextureSelector.java'),
+        production('src/main/java/net/vulkanmod/vulkan/shader/descriptor/Descriptor.java'),
+        production('src/main/java/net/vulkanmod/vulkan/shader/descriptor/ImageDescriptor.java'),
+        production('src/main/java/net/vulkanmod/vulkan/DescriptorDrawGate.java'),
+        test('gl-redirect/SamplerBindingRegressionTest.java'),
+        test('gl-redirect/SamplerTargetRegressionTest.java'),
+        test('gl-redirect/DescriptorDrawGateRegressionTest.java')
+], mainSource.compileClasspath, mainSource.runtimeClasspath, [
+        'vulkanmod.test.repo': rootProject.projectDir.absolutePath
+])
+
+isolatedJUnitSuite('glRedirectTexture', [
+        '**/TextureRuntimeSemanticRegressionTest.class', '**/TextureWrapperRegressionTest.class'
+], javaTree('tests/gl-redirect/texture-stubs') + [
+        production('src/main/java/net/vulkanmod/gl/VkGlTexture.java'),
+        production('src/main/java/net/vulkanmod/gl/HalfFloat.java'),
+        production('src/main/java/net/vulkanmod/integration/opengl/GlFramebufferPlan.java'),
+        production('src/main/java/net/vulkanmod/integration/opengl/GlClearPlan.java'),
+        production('src/main/java/net/vulkanmod/integration/opengl/GlBlitPlan.java'),
+        production('src/main/java/net/vulkanmod/gl/GlTextureObjectState.java'),
+        production('src/main/java/net/vulkanmod/gl/GlSamplerObjects.java'),
+        production('src/main/java/net/vulkanmod/integration/opengl/GlSamplerParameters.java'),
+        production('src/main/java/net/vulkanmod/integration/opengl/GlCompatState.java'),
+        production('src/main/java/net/vulkanmod/integration/opengl/GlVertexAttributeConstants.java'),
+        production('src/main/java/net/vulkanmod/integration/opengl/GlSmallState.java'),
+        production('src/main/java/net/vulkanmod/integration/opengl/GlCompatErrors.java'),
+        production('src/main/java/net/vulkanmod/integration/opengl/GlDrawStateVersion.java'),
+        production('src/main/java/net/vulkanmod/integration/opengl/GlTextureFunctions.java'),
+        production('src/main/java/net/vulkanmod/vulkan/texture/GlCompressedFormats.java'),
+        test('gl-redirect/TextureRuntimeSemanticRegressionTest.java'),
+        test('gl-redirect/TextureWrapperRegressionTest.java')
+], mainSource.compileClasspath, mainSource.runtimeClasspath)
+
+isolatedJUnitSuite('glRedirectFbo', [
+        '**/FramebufferObjectRuntimeRegressionTest.class', '**/FramebufferHelperRegressionTest.class'
+], javaTree('tests/gl-redirect/fbo-stubs') + javaTree('tests/gl-redirect/framebuffer-helper-stubs') + [
+        production('src/main/java/net/vulkanmod/gl/VkGlFramebuffer.java'),
+        production('src/main/java/net/vulkanmod/gl/VkGlRenderbuffer.java'),
+        production('src/main/java/net/vulkanmod/gl/GlTextureObjectState.java'),
+        production('src/main/java/net/vulkanmod/gl/GlSamplerObjects.java'),
+        production('src/main/java/net/vulkanmod/integration/opengl/GlSamplerParameters.java'),
+        production('src/main/java/net/vulkanmod/integration/opengl/GlCompatState.java'),
+        production('src/main/java/net/vulkanmod/integration/opengl/GlVertexAttributeConstants.java'),
+        production('src/main/java/net/vulkanmod/integration/opengl/GlSmallState.java'),
+        production('src/main/java/net/vulkanmod/integration/opengl/GlCompatErrors.java'),
+        production('src/main/java/net/vulkanmod/integration/opengl/GlDrawStateVersion.java'),
+        production('src/main/java/net/vulkanmod/integration/opengl/GlAttachmentLifetime.java'),
+        production('src/main/java/net/vulkanmod/integration/opengl/GlFramebufferPlan.java'),
+        production('src/main/java/net/vulkanmod/integration/opengl/GlClearPlan.java'),
+        production('src/main/java/net/vulkanmod/integration/opengl/GlBlitPlan.java'),
+        production('src/main/java/net/vulkanmod/integration/opengl/GlFramebufferFunctions.java'),
+        test('gl-redirect/FramebufferObjectRuntimeRegressionTest.java'),
+        test('gl-redirect/FramebufferHelperRegressionTest.java')
+], mainSource.compileClasspath, mainSource.runtimeClasspath)
+
+isolatedJUnitSuite('glRedirectFrameSync', ['**/FrameSyncRegressionTest.class'],
+        javaTree('tests/gl-redirect/frame-sync-stubs') + [
+                production('src/main/java/net/vulkanmod/integration/opengl/GlFrameSync.java'),
+                test('gl-redirect/FrameSyncRegressionTest.java')
+        ], files(), files())
+
+isolatedJUnitSuite('glRedirectSmallPipeline', ['**/SmallPipelineStateRegressionTest.class'],
+        javaTree('tests/gl-redirect/small-state-stubs') + [
+                production('src/main/java/net/vulkanmod/integration/opengl/GlCompatErrors.java'),
+                production('src/main/java/net/vulkanmod/integration/opengl/GlDrawStateVersion.java'),
+                production('src/main/java/net/vulkanmod/integration/opengl/GlCompatState.java'),
+                production('src/main/java/net/vulkanmod/integration/opengl/GlSmallState.java'),
+                production('src/main/java/net/vulkanmod/integration/opengl/GlSamplerParameters.java'),
+                production('src/main/java/net/vulkanmod/gl/GlSamplerObjects.java'),
+                production('src/main/java/net/vulkanmod/integration/opengl/GlVertexAttributeConstants.java'),
+                production('src/main/java/net/vulkanmod/integration/opengl/DepthStencilAttachmentState.java'),
+                production('src/main/java/net/vulkanmod/integration/opengl/StencilTranslations.java'),
+                production('src/main/java/net/vulkanmod/integration/opengl/RasterStateTranslations.java'),
+                production('src/main/java/net/vulkanmod/vulkan/shader/PipelineState.java'),
+                test('gl-redirect/SmallPipelineStateRegressionTest.java')
+        ], mainSource.compileClasspath, mainSource.runtimeClasspath)
+
+isolatedJUnitSuite('glRedirectStateQuery', ['**/StateQueryRegressionTest.class'],
+        javaTree('tests/gl-redirect/state-query-stubs') + [
+                production('src/main/java/net/vulkanmod/integration/opengl/GlCompatState.java'),
+                production('src/main/java/net/vulkanmod/integration/opengl/GlSmallState.java'),
+                production('src/main/java/net/vulkanmod/integration/opengl/GlVertexAttributeConstants.java'),
+                production('src/main/java/net/vulkanmod/integration/opengl/GlCompatErrors.java'),
+                production('src/main/java/net/vulkanmod/integration/opengl/GlDrawStateVersion.java'),
+                production('src/main/java/net/vulkanmod/integration/opengl/GlSamplerParameters.java'),
+                production('src/main/java/net/vulkanmod/gl/GlSamplerObjects.java'),
+                production('src/main/java/net/vulkanmod/gl/VkGlBuffer.java'),
+                production('src/main/java/net/vulkanmod/gl/GlBufferLimits.java'),
+                production('src/main/java/net/vulkanmod/gl/VkGlVertexArray.java'),
+                production('src/main/java/net/vulkanmod/integration/opengl/GlCompatQueries.java'),
+                production('src/main/java/net/vulkanmod/integration/opengl/GlQueryValues.java'),
+                production('GLRedirectService/src/main/java/net/vulkanmod/integration/opengl/GlCapabilitySource.java'),
+                production('GLRedirectService/src/main/java/net/vulkanmod/integration/opengl/GlCompatCapabilities.java'),
+                production('src/main/java/net/vulkanmod/integration/opengl/GlCompatStrings.java'),
+                test('gl-redirect/StateQueryRegressionTest.java')
+        ], mainSource.compileClasspath, mainSource.runtimeClasspath)
+
+def mixinConfig = new groovy.json.JsonSlurper().parse(rootProject.file('src/main/resources/vulkanmod.mixins.json'))
+def optionalMixins = (mixinConfig.client + (mixinConfig.mixins ?: []) + (mixinConfig.server ?: [])).findAll {
+    it.startsWith('compatibility.') && !it.startsWith('compatibility.gl.') && it != 'compatibility.PostPassM'
+}.collect { it.substring('compatibility.'.length()) }
+def serviceJar = rootProject.project(':GLRedirectService').tasks.jar.archiveFile.get().asFile
+def renderPlanSuite = isolatedJUnitSuiteWithProperties('renderPlan', ['**/RenderPlanTest.class'],
+        [test('render-plan/RenderPlanTest.java')], mainSource.output + mainSource.compileClasspath,
+        mainSource.output + mainSource.runtimeClasspath, [
+                'vulkanmod.test.glRedirectServiceJar': serviceJar.absolutePath,
+                'vulkanmod.test.optionalMixins': optionalMixins.join(',')
+        ])
+renderPlanSuite.configure { dependsOn rootProject.project(':GLRedirectService').tasks.jar }
+
+def suiteTasks = [
+        'cpuInfoTest', 'flywheelCompatTest', 'renderTargetAllocationTest', 'indexedScopeTest',
+        'glSyncTest', 'glDepthTest', 'glslConverterTest', 'guiRenderTest', 'shaderApplyTest',
+        'immediatelyFastTest', 'glProgramTest', 'glNativeDrawTest', 'glProgramProviderTest',
+        'glRedirectCoreTest', 'glRedirectBufferTest', 'glRedirectSamplerTest',
+        'glRedirectTextureTest', 'glRedirectFboTest', 'glRedirectFrameSyncTest',
+        'glRedirectSmallPipelineTest', 'glRedirectStateQueryTest', 'renderPlanTest'
+].collect { rootProject.tasks.named(it) }
+
+rootProject.tasks.named('test') {
+    dependsOn suiteTasks
+    useJUnitPlatform()
+}
+rootProject.tasks.register('verifyJUnit') {
+    group = 'verification'
+    description = 'Runs every isolated JUnit suite.'
+    dependsOn suiteTasks
+}

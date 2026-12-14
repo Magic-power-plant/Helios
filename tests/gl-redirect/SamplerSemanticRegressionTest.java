@@ -14,6 +14,11 @@ public final class SamplerSemanticRegressionTest {
     private static final GlCompatErrors errors=new GlCompatErrors();
     private static void check(boolean b,String why){assertions++;if(!b)throw new AssertionError(why);}
     private static void error(int e,String why){check(errors.getAndClear()==e,why);}
+    @org.junit.jupiter.api.Test
+    public void junitTest() throws Exception {
+        main(new String[0]);
+    }
+
     public static void main(String[] args) {
         GlSamplerObjects s=new GlSamplerObjects(4,errors::record);
         check(!s.isSampler(0)&&!s.isSampler(-1),"zero and ungenerated names are not objects");

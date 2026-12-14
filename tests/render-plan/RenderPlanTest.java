@@ -18,6 +18,15 @@ public final class RenderPlanTest {
     private static final ModSnapshot EMPTY = new ModSnapshot(Map.of(), false);
     private static final FlywheelRules.Match SKIP = new FlywheelRules.Match(false, "absent");
 
+    @org.junit.jupiter.api.Test
+    public void junitTest() throws Exception {
+        var arguments = new java.util.ArrayList<String>();
+        arguments.add(System.getProperty("vulkanmod.test.glRedirectServiceJar"));
+        String optional = System.getProperty("vulkanmod.test.optionalMixins", "");
+        if (!optional.isBlank()) java.util.Collections.addAll(arguments, optional.split(","));
+        main(arguments.toArray(String[]::new));
+    }
+
     public static void main(String[] args) throws Exception {
         var configured = new TreeSet<>(Arrays.asList(args).subList(1, args.length));
         check(configured.equals(optionalMixins()), "Mixin configuration " + configured + " vs " + optionalMixins());

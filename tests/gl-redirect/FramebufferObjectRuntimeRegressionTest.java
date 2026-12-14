@@ -23,6 +23,11 @@ public final class FramebufferObjectRuntimeRegressionTest {
     }
     private static int framebuffer(){int name=VkGlFramebuffer.genFramebufferId();check(!VkGlFramebuffer.isFramebuffer(name));VkGlFramebuffer.bindFramebuffer(FB,name);check(VkGlFramebuffer.isFramebuffer(name));return name;}
     private static void bind(int name){VkGlFramebuffer.bindFramebuffer(FB,name);}
+    @org.junit.jupiter.api.Test
+    public void junitTest() throws Exception {
+        main(new String[0]);
+    }
+
     public static void main(String[] args){
         var state=VRenderSystem.getCompatState();state.reset();Renderer renderer=Renderer.getInstance();
         renderer.mainColor=image(32,32,1,1,1,1,VK_FORMAT_R8G8B8A8_UNORM);renderer.mainDepth=image(32,32,1,1,1,1,VK_FORMAT_D16_UNORM);

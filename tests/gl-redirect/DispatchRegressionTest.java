@@ -8,6 +8,11 @@ import org.apache.logging.log4j.LogManager;
 /** Compiled against the real production dispatch, not a copy of its implementation. */
 public final class DispatchRegressionTest {
     private static int assertions;
+    @org.junit.jupiter.api.Test
+    public void junitTest() throws Exception {
+        main(new String[0]);
+    }
+
     public static void main(String[] args) {
         RenderSystem.onRenderThread = true;
         Renderer.ready = true;

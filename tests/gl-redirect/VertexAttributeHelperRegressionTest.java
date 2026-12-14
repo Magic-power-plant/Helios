@@ -10,6 +10,11 @@ public final class VertexAttributeHelperRegressionTest {
     private static int assertions;
     private static void check(boolean value,String why){assertions++;if(!value)throw new AssertionError(why);}
     private static void error(int expected){check(VRenderSystem.getCompatState().errors().getAndClear()==expected,"GL error "+expected);}
+    @org.junit.jupiter.api.Test
+    public void junitTest() throws Exception {
+        main(new String[0]);
+    }
+
     public static void main(String[] args){
         var state=VRenderSystem.getCompatState();state.errors().clear();
         GlVertexAttributeFunctions.normalizedBytes(2,(byte)0x80,(byte)0xff,(byte)0, (byte)0x7f);

@@ -22,6 +22,13 @@ public final class GlslConverterRegressionTest {
  private static void rejects(Checked action,String message)throws Exception {try{action.run();}catch(IllegalArgumentException expected){check(expected.getMessage()!=null,message+" diagnostic");return;}throw new AssertionError("Expected IllegalArgumentException: "+message);}
  private static GlslConverter convert(String v,String f){var c=new GlslConverter();c.process(v,f);return c;}
  private static int count(String s,String token){int n=0,p=0;while((p=s.indexOf(token,p))>=0){n++;p+=token.length();}return n;}
+    @org.junit.jupiter.api.Test
+    public void junitTest() throws Exception {
+        Path fancyMenuJar = Path.of(System.getProperty("vulkanmod.test.fancyMenuJar"));
+        org.junit.jupiter.api.Assumptions.assumeTrue(Files.isRegularFile(fancyMenuJar), "FancyMenu fixture is not available");
+        main(new String[]{fancyMenuJar.toString(), System.getProperty("vulkanmod.test.glslOutput")});
+    }
+
  public static void main(String[] args)throws Exception {
   if(args.length!=2)throw new IllegalArgumentException("FancyMenu jar and output directory required");
   Path output=Path.of(args[1]);Files.createDirectories(output);

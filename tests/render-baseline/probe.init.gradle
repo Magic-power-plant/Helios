@@ -18,13 +18,7 @@ allprojects {
             transitive = false
         }
         project.configurations.developmentMods.extendsFrom(libraries)
-        def main = project.sourceSets.main
-        def probe = project.sourceSets.create('renderBaseline') {
-            java.setSrcDirs([project.file('tests/render-baseline/client')])
-            resources.setSrcDirs([])
-            compileClasspath = main.output + main.compileClasspath + libraries
-            runtimeClasspath = output + main.output + main.runtimeClasspath
-        }
+        def probe = project.sourceSets.getByName('renderBaselineProbe')
         project.tasks.named(probe.compileJavaTaskName).configure {
             dependsOn(project.tasks.named(main.classesTaskName))
             options.release = 17

@@ -30,6 +30,11 @@ public final class DescriptorDrawGateRegressionTest {
         if (ready) draws.incrementAndGet();
         return ready;
     }
+    @org.junit.jupiter.api.Test
+    public void junitTest() throws Exception {
+        main(new String[]{System.getProperty("vulkanmod.test.repo", ".")});
+    }
+
     public static void main(String[] args) throws Exception {
         AtomicInteger errors = new AtomicInteger(), draws = new AtomicInteger(), writes = new AtomicInteger();
         GlSamplerObjects store = new GlSamplerObjects(32, code -> errors.incrementAndGet());

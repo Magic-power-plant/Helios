@@ -38,7 +38,7 @@ minecraft {
     copyIdeResources = true
 
     runs {
-        configureEach {
+        configureEach { run ->
             workingDirectory project.file('run')
             property 'forge.logging.markers', 'REGISTRIES'
             property 'forge.logging.console.level', 'info'
@@ -50,9 +50,11 @@ minecraft {
                 property key, value
             }
 
-            mods {
-                vulkanmod {
-                    source sourceSets.main
+            if (run.name != 'gameTestServer') {
+                mods {
+                    vulkanmod {
+                        source sourceSets.main
+                    }
                 }
             }
         }
@@ -183,6 +185,10 @@ configurations {
 }
 
 dependencies {
+    testImplementation 'org.junit.jupiter:junit-jupiter:5.10.2'
+    testRuntimeOnly 'org.junit.jupiter:junit-jupiter-engine:5.10.2'
+    testRuntimeOnly fg.deobf('maven.modrinth:5ZwdcRci:rvsLEEZU')
+
     // Compile against optional mod APIs from their Maven repositories; never bundle them.
     compileOnly fg.deobf('curse.maven:sdm-engine-core-964997:6342935')
     compileOnly('io.github.spair:imgui-java-binding:1.88.0') { transitive = false }
@@ -538,71 +544,34 @@ tasks.register('pruneRuntimeJar', Delete) {
     delete layout.buildDirectory.file("libs/${project.archives_base_name}-${project.mod_version}.jar")
 }
 
-// Isolated fixtures are deliberately outside sourceSets: never package fake optional-mod classes.
-tasks.register('compileRenderPlanTests', JavaCompile) {
-    dependsOn tasks.named('classes')
-    source = fileTree('tests/render-plan') { include '**/*.java' }
-    classpath = sourceSets.main.output + sourceSets.main.compileClasspath
-    destinationDirectory = layout.buildDirectory.dir('render-plan-tests')
-    options.release = 17
-    options.encoding = 'UTF-8'
-    options.compilerArgs += ['-proc:none']
-}
+// Test fixtures stay outside the production source set and are compiled into isolated JUnit suites.
+apply from: 'gradle/junit-suites.gradle'
+apply from: 'gradle/game-tests.gradle'
+apply from: 'gradle/client-probes.gradle'
 
-tasks.register('verifyRenderPlan', JavaExec) {
+tasks.register('verifyRenderPlan') {
     group = 'verification'
-    dependsOn tasks.named('compileRenderPlanTests'), ':GLRedirectService:jar'
-    classpath = files(layout.buildDirectory.dir('render-plan-tests')) + sourceSets.main.output + sourceSets.main.compileClasspath
-    mainClass = 'net.vulkanmod.integration.opengl.RenderPlanTest'
-    javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(17) }
-    doFirst {
-        def config = new groovy.json.JsonSlurper().parse(file('src/main/resources/vulkanmod.mixins.json'))
-        def optional = (config.client + (config.mixins ?: []) + (config.server ?: [])).findAll {
-            it.startsWith('compatibility.') && !it.startsWith('compatibility.gl.') && it != 'compatibility.PostPassM'
-        }.collect { it.substring('compatibility.'.length()) }
-        args project(':GLRedirectService').tasks.jar.archiveFile.get().asFile.absolutePath
-        args optional
-    }
+    dependsOn tasks.named('renderPlanTest')
 }
 
 tasks.named('verifyReleaseJar') { dependsOn tasks.named('verifyRenderPlan') }
 
-tasks.register('compileFlywheelCompatTests', JavaCompile) {
-    source = files(
-            'src/main/java/net/vulkanmod/integration/flywheel/FlywheelCompatAdapter.java',
-            'src/main/java/net/vulkanmod/integration/CompatEnvironment.java') +
-            fileTree('tests/flywheel') { include '**/*.java' }
-    classpath = files()
-    destinationDirectory = layout.buildDirectory.dir('flywheel-compat-tests/classes')
-    options.release = 17
-}
-
-tasks.register('verifyFlywheelCompat', JavaExec) {
+tasks.register('verifyFlywheelCompat') {
     group = 'verification'
     description = 'Tests that Helios observes, and never forces, Flywheel backend selection without loading Forge.'
-    dependsOn tasks.named('compileFlywheelCompatTests')
-    classpath = files(layout.buildDirectory.dir('flywheel-compat-tests/classes'))
-    mainClass = 'net.vulkanmod.integration.flywheel.FlywheelCompatAdapterTest'
-    javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(17) }
+    dependsOn tasks.named('flywheelCompatTest')
 }
 
-tasks.register('compileCpuInfoTests', JavaCompile) {
-    dependsOn tasks.named('classes')
-    source = fileTree('tests/cpu-info') { include '**/*.java' }
-    classpath = sourceSets.main.output + sourceSets.main.compileClasspath
-    destinationDirectory = layout.buildDirectory.dir('cpu-info-tests')
-    options.release = 17
-    options.encoding = 'UTF-8'
-    options.compilerArgs += ['-proc:none']
-}
-
-tasks.register('verifyCpuInfo', JavaExec) {
+tasks.register('verifyCpuInfo') {
     group = 'verification'
     description = 'Tests the CPU information format used by the Vulkan F3 fallback.'
-    dependsOn tasks.named('compileCpuInfoTests')
-    classpath = files(layout.buildDirectory.dir('cpu-info-tests')) + sourceSets.main.output + sourceSets.main.runtimeClasspath
-    mainClass = 'net.vulkanmod.debug.CpuInfoTest'
-    javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(17) }
+    dependsOn tasks.named('cpuInfoTest')
+}
+
+tasks.register('verifyTestSuite') {
+    group = 'verification'
+    description = 'Runs JUnit suites, the Forge GameTest server, and compiles every client probe source set.'
+    dependsOn tasks.named('verifyJUnit'), tasks.named('verifyGameTest'), tasks.named('verifyClientProbeSources')
 }
 
 tasks.register('compileAddonExamples', JavaCompile) {

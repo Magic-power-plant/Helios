@@ -112,6 +112,11 @@ public final class ProgramProviderRegressionTest {
             check(java.util.Arrays.equals(before,dataBytes(executable)),"wrong matrix type preserves UBO bytes");
         } catch(ReflectiveOperationException failure){throw new AssertionError("test-only inspection of real linked data",failure);}
     }
+    @org.junit.jupiter.api.Test
+    public void junitTest() throws Exception {
+        main(new String[0]);
+    }
+
     public static void main(String[] ignored){
         var diagnostics=new GlProviderDiagnostics();var registry=new GlFunctionRegistry(diagnostics);
         try{

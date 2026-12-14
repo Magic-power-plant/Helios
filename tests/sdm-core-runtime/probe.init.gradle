@@ -5,13 +5,7 @@ allprojects {
         def root = project.file('run/sdm-core-vulkan').canonicalFile
         def runDir = project.file(System.getProperty('vulkanmod.sdmCoreRuntime.runDir', 'run/sdm-core-vulkan/client')).canonicalFile
         if (root == runDir || !runDir.toPath().startsWith(root.toPath())) throw new GradleException('Dedicated SDM Core run directory required')
-        def main = project.sourceSets.main
-        def runtime = project.sourceSets.create('sdmCoreRuntime') {
-            java.setSrcDirs([project.file('tests/sdm-core-runtime/java')])
-            resources.setSrcDirs([])
-            compileClasspath = main.output + main.compileClasspath
-            runtimeClasspath = output + main.output + main.runtimeClasspath
-        }
+        def runtime = project.sourceSets.getByName('sdmCoreRuntimeProbe')
         project.tasks.named(runtime.compileJavaTaskName).configure { dependsOn(project.tasks.named(main.classesTaskName)); options.release = 17 }
         def client = project.minecraft.runs.client
         client.workingDirectory = runDir

@@ -21,6 +21,15 @@ public final class ServiceCoverageReport {
     private static final List<String> DETAIL = Arrays.stream(System.getProperty("glredirect.detail", "").split(","))
             .filter(p -> !p.isBlank()).toList();
 
+    @org.junit.jupiter.api.Test
+    public void junitTest() throws Exception {
+        main(new String[]{
+                System.getProperty("vulkanmod.test.mappings"),
+                System.getProperty("vulkanmod.test.exclusions"),
+                System.getProperty("vulkanmod.test.lwjglOpenglJar")
+        });
+    }
+
     public static void main(String[] args) throws Exception {
         if (args.length < 3) throw new IllegalArgumentException("mappings exclusions jar...");
         GlRedirectRules rules = GlRedirectRules.load(Files.readString(Path.of(args[0])), Files.readString(Path.of(args[1])));

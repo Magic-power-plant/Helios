@@ -11,6 +11,11 @@ public final class IndexedColorStateRegressionTest {
     private static int assertions;
     private static void check(boolean value,String message){assertions++;if(!value)throw new AssertionError(message);}
     private static void error(GlCompatState state,int value){check(state.errors().getAndClear()==value,"GL error "+value);}
+    @org.junit.jupiter.api.Test
+    public void junitTest() throws Exception {
+        main(new String[0]);
+    }
+
     public static void main(String[] args){
         var state=new GlCompatState();
         for(int i=0;i<8;i++){check(state.indexedBlendEnabled(i),"existing MC blend default retained");check(state.indexedColorMask(i)==15,"default full mask");}
