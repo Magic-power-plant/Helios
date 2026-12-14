@@ -18,7 +18,7 @@ public final class RenderStateSnapshot {
     private final State state;
 
     private RenderStateSnapshot(State state) {
-        this.state = new State(state);
+        this.state = state;
     }
 
     public static RenderStateSnapshot capture(State state) {
@@ -86,7 +86,7 @@ public final class RenderStateSnapshot {
     }
 
     public State state() {
-        return new State(state);
+        return state;
     }
 
     public void restore(StateRestorer restorer) {
@@ -339,7 +339,7 @@ public final class RenderStateSnapshot {
             indexedColorState = builder.indexedColorState == null
                     ? new GlCompatState.IndexedColorState(java.util.Collections.nCopies(8, blendEnabled),
                             java.util.Collections.nCopies(8, mask))
-                    : copyIndexedColor(builder.indexedColorState);
+                    : builder.indexedColorState;
             logicOpEnabled = builder.logicOpEnabled;
             logicOpFunction = builder.logicOpFunction;
             scissorEnabled = builder.scissorEnabled;
@@ -361,20 +361,12 @@ public final class RenderStateSnapshot {
             smallState = builder.smallState;
         }
 
-        private State(State other) {
-            this(other.toBuilder());
-        }
-
         public static Builder builder() {
             return new Builder();
         }
 
         public Builder toBuilder() {
             return new Builder(this);
-        }
-
-        private static GlCompatState.IndexedColorState copyIndexedColor(GlCompatState.IndexedColorState value) {
-            return new GlCompatState.IndexedColorState(value.blends(), value.masks());
         }
 
         public boolean blendEnabled() { return blendEnabled; }
@@ -587,7 +579,7 @@ public final class RenderStateSnapshot {
 
             private Builder(State state) {
                 blendEnabled = state.blendEnabled;
-                indexedColorState = copyIndexedColor(state.indexedColorState);
+                indexedColorState = state.indexedColorState;
                 blendSrcRgb = state.blendSrcRgb;
                 blendDstRgb = state.blendDstRgb;
                 blendSrcAlpha = state.blendSrcAlpha;
@@ -639,7 +631,7 @@ public final class RenderStateSnapshot {
                 return this;
             }
             public Builder indexedColorState(GlCompatState.IndexedColorState value) {
-                indexedColorState = value == null ? null : copyIndexedColor(value);
+                indexedColorState = value;
                 if (indexedColorState != null) {
                     // Explicit indexed state wins over preceding generic setters,
                     // including the scalar aliases used by legacy callers.
