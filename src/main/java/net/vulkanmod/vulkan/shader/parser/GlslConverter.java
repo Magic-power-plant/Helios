@@ -107,6 +107,7 @@ public class GlslConverter {
             }
         }
 
+        this.inOutParser.resolveFragmentInputs(fshOut, this.uniformParser, legacyCoordinates);
         fshOut.insert(0, this.inOutParser.createInOutCode());
 
         String uniformBlock = this.uniformParser.createUniformsCode();

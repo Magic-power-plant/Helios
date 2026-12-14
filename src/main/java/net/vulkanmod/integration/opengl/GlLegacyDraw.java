@@ -173,7 +173,7 @@ final class GlLegacyDraw implements AutoCloseable {
                     case 0 -> 0;
                     case 1 -> 1;
                     case 2 -> 2;
-                    case 3 -> custom ? 1 : 3;
+                    case 3 -> 3;
                     case 8 -> 3;
                     default -> -1;
                 };

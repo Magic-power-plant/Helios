@@ -14,7 +14,7 @@ public final class RenderPlan {
         RENDERER("vulkan.renderer"),
         EMBEDDIUM("embeddium.options", "EmbeddiumVideoOptionsMixin", "EmbeddiumAddonOptionsMixin"),
         IMMEDIATE("immediatelyfast.batch", "ImmediatelyFastForgeMixin"),
-        OCULUS("oculus.shaders", "oculus.OculusMixin"),
+        OCULUS("oculus.shaders", "oculus.OculusMixin", "oculus.OculusConfigMixin"),
         IRIS_FLW("irisflw.shaders", "oculus.OculusFlywheelMixin"),
         CHLORIDE("chloride.events", "ChlorideEventsMixin"),
         ACCELERATED("acceleratedrendering.buffers", "acceleratedrendering.AcceleratedRenderingAvailabilityMixin",

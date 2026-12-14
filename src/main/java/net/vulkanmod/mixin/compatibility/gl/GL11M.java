@@ -19,12 +19,11 @@ public class GL11M {
 
     /**
      * @author
-     * @reason ideally Scissor should be used. but using vkCmdSetScissor() caused glitches with invisible menus with replay mod, so disabled for now as temp fix
+     * @reason Restoring the GL scissor box must only clip draws while GL_SCISSOR_TEST is enabled.
      */
     @Overwrite(remap = false)
     public static void glScissor(@NativeType("GLint") int x, @NativeType("GLint") int y, @NativeType("GLsizei") int width, @NativeType("GLsizei") int height) {
-        VRenderSystem.getCompatState().setScissorBox(x, y, width, height);
-        Renderer.setScissor(x, y, width, height);
+        VRenderSystem.setScissorBox(x, y, width, height);
     }
 
     /**

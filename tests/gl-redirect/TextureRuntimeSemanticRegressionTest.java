@@ -18,8 +18,54 @@ public final class TextureRuntimeSemanticRegressionTest {
     private static void error(int v){check(VRenderSystem.getCompatState().errors().getAndClear()==v);}
     private static int texture(int target){int name=VkGlTexture.genTextureId();check(!VkGlTexture.isTexture(name));VkGlTexture.bindTexture(target,name);check(VkGlTexture.isTexture(name));return name;}
     private static void image(int target,int level,int w,int h,int d,ByteBuffer b,boolean three){VkGlTexture.texImage(target,level,0x8058,w,h,d,0,RGBA,UBYTE,b,three);}
+    private static void glyphMask() {
+        int id = texture(TWO);
+        VkGlTexture.texImage(TWO, 0, 0x8229, 4, 4, 1, 0, 0x1903, UBYTE, ByteBuffer.wrap(new byte[16]), false);
+        var atlas = VkGlTexture.getTexture(id);
+        check(atlas.hasIdentitySwizzle());
+        // Modern UI sets each GL_TEXTURE_SWIZZLE channel separately.
+        VkGlTexture.textureParameter(TWO, 0x8E42, 1);
+        VkGlTexture.textureParameter(TWO, 0x8E43, 1);
+        VkGlTexture.textureParameter(TWO, 0x8E44, 1);
+        VkGlTexture.textureParameter(TWO, 0x8E45, 0x1903);
+        var view = atlas.resolveSampledView();
+        check(!view.identitySwizzle() && view.baseMipLevel() == 0 && view.mipLevelCount() == 1);
+        check(Arrays.equals(Arrays.copyOfRange(atlas.getVulkanImage().view, 6, 10),
+                new int[]{VK_COMPONENT_SWIZZLE_ONE, VK_COMPONENT_SWIZZLE_ONE, VK_COMPONENT_SWIZZLE_ONE, VK_COMPONENT_SWIZZLE_R}));
+        VkGlTexture.textureParameteriv(TWO, 0x8E46, new int[]{0x1903, 0x1904, 0x1905, 0x1906}, 0);
+        check(atlas.hasIdentitySwizzle());
+        VkGlTexture.glDeleteTextures(id);
+        error(0);
+    }
+    private static void halfFloatTarget() {
+        int id = texture(TWO);
+        VkGlTexture.texImage(TWO, 0, 0x881A, 1, 1, 1, 0, RGBA, 0x1406, 0L, false);
+        error(0);
+        var image = VkGlTexture.getTexture(id).getVulkanImage();
+        check(image.format == VK_FORMAT_R16G16B16A16_SFLOAT && image.lastUpload == null);
+        check((image.usage & VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT) != 0);
+        check(VkGlTexture.textureLevelParameter(TWO, 0, 0x805F) == 16);
+        check(VkGlTexture.textureLevelParameter(TWO, 0, 0x8C10) == 0x1406);
+        var floats = ByteBuffer.allocate(16).order(java.nio.ByteOrder.nativeOrder());
+        floats.putFloat(-0f).putFloat(0x1p-24f).putFloat(1.00048828125f).putFloat(65504f).flip();
+        VkGlTexture.texSubImage(TWO, 0, 0, 0, 0, 1, 1, 1, RGBA, 0x1406, floats, false);
+        var half = ByteBuffer.allocate(8).order(java.nio.ByteOrder.nativeOrder());
+        half.putShort((short) 0x8000).putShort((short) 1).putShort((short) 0x3c00).putShort((short) 0x7bff).flip();
+        check(Arrays.equals(half.array(), image.lastUpload));
+        ImageUtil.download = image.lastUpload;
+        check(VkGlTexture.getTextureImage(TWO, 0, RGBA, 0x1406, floats));
+        check(Float.floatToRawIntBits(floats.getFloat(0)) == 0x80000000 && floats.getFloat(4) == 0x1p-24f);
+        check(floats.getFloat(8) == 1f && floats.getFloat(12) == 65504f);
+        half.putShort(0, (short) 0xfc00);
+        VkGlTexture.texImage(TWO, 0, 0x881A, 1, 1, 1, 0, RGBA, 0x140B, half, false);
+        check(Arrays.equals(half.array(), image.lastUpload));
+        VkGlTexture.glDeleteTextures(id);
+        error(0);
+    }
     public static void main(String[] args){
         var state=VRenderSystem.getCompatState();state.reset();
+        glyphMask();
+        halfFloatTarget();
         int reserved=VkGlTexture.genTextureId();check(!VkGlTexture.isTexture(reserved));int events=GlFrameSync.EVENTS.size();VkGlTexture.glDeleteTextures(reserved);check(GlFrameSync.EVENTS.size()==events);
         int two=texture(TWO);VkGlTexture.bindTexture(ARRAY,two);error(0x502);check(state.textureBinding(0,ARRAY)==0);check(VkGlTexture.getTexture(two).getTarget()==TWO);
         VkGlTexture.bindTexture(TWO,800000);check(VkGlTexture.isTexture(800000));check(VkGlTexture.genTextureId()!=800000);

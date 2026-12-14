@@ -5,6 +5,7 @@ import com.mojang.blaze3d.platform.ScreenManager;
 import com.mojang.blaze3d.platform.Window;
 import com.mojang.blaze3d.platform.WindowEventHandler;
 import com.mojang.blaze3d.systems.RenderSystem;
+import net.minecraft.client.Minecraft;
 import net.vulkanmod.Initializer;
 import net.vulkanmod.config.Config;
 import net.vulkanmod.config.Platform;
@@ -17,6 +18,7 @@ import net.vulkanmod.vulkan.VRenderSystem;
 import net.vulkanmod.vulkan.Vulkan;
 import net.vulkanmod.backend.BackendSelection;
 import net.vulkanmod.backend.VulkanStartFailure;
+import net.vulkanmod.integration.embeddium.EmbeddiumCompat;
 import net.vulkanmod.integration.forge.EarlyDisplayBridge;
 import org.lwjgl.glfw.GLFW;
 import org.lwjgl.opengl.GLCapabilities;
@@ -27,7 +29,10 @@ import org.spongepowered.asm.mixin.Overwrite;
 import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.Mutable;
 import org.spongepowered.asm.mixin.injection.At;
+import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.Redirect;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 import java.util.function.IntSupplier;
 import java.util.function.LongSupplier;
@@ -105,9 +110,18 @@ public abstract class WindowMixin {
         return null;
     }
 
-    @org.spongepowered.asm.mixin.injection.Inject(method = "<init>", at = @At(value = "RETURN"))
-    private void getHandle(WindowEventHandler windowEventHandler, ScreenManager screenManager, DisplayData displayData, String string, String string2, org.spongepowered.asm.mixin.injection.callback.CallbackInfo ci) {
+    @Inject(method = "<init>", at = @At(value = "RETURN"))
+    private void getHandle(WindowEventHandler windowEventHandler, ScreenManager screenManager, DisplayData displayData, String string, String string2, CallbackInfo ci) {
         VRenderSystem.setWindow(this.window);
+    }
+
+    // Embeddium's max_frame_rate is a vanilla option; keep it authoritative so its bindings cannot leave Window stale.
+    @Inject(method = "getFramerateLimit", at = @At("HEAD"), cancellable = true)
+    private void vulkanmod$useEmbeddiumFramerateLimit(CallbackInfoReturnable<Integer> cir) {
+        Minecraft minecraft = Minecraft.getInstance();
+        if (minecraft != null && minecraft.options != null && EmbeddiumCompat.isLoaded()) {
+            cir.setReturnValue(minecraft.options.framerateLimit().get());
+        }
     }
 
     /**

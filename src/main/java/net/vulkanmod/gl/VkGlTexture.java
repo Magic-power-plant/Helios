@@ -46,6 +46,7 @@ public class VkGlTexture {
     public int baseLevel() { return objectState.baseLevel(); }
     public int maxLevel() { return objectState.maxLevel(); }
     public int[] swizzle() { return objectState.swizzle(); }
+    public boolean hasIdentitySwizzle() { return objectState.hasIdentitySwizzle(); }
     public static VkGlTexture getBoundTexture(int target) {
         int binding=GlTextureObjectState.bindingTarget(target);
         if(!GlTextureObjectState.supportedTarget(binding) && !GlTextureObjectState.multisample(binding)) { compatError(0x500);return null; }
@@ -796,20 +797,39 @@ public class VkGlTexture {
         return usage;
     }
     public long getSampledView() {
-        if(vulkanImage==null)return 0;
-        int base=genericParameters?baseLevel():0;
-        int last=genericParameters?Math.min(maxLevel(),vulkanImage.mipLevels-1):vulkanImage.mipLevels-1;
-        if(base>last){compatError(0x502);return 0;}
-        int[] s=swizzle();
-        try {return vulkanImage.getSubresourceView(vulkanImage.viewType,VulkanImage.isDepthOrStencilFormat(vulkanImage.format)?VK_IMAGE_ASPECT_DEPTH_BIT:vulkanImage.aspect,base,last-base+1,0,vulkanImage.arrayLayers,
-                vkSwizzle(s[0]),vkSwizzle(s[1]),vkSwizzle(s[2]),vkSwizzle(s[3]));}
-        catch(IllegalArgumentException failure){compatError(0x502);return 0;}
+        var view = resolveSampledView();
+        return view == null ? 0L : view.handle();
+    }
+
+    @Nullable
+    public VTextureSelector.SampledView resolveSampledView() {
+        if (vulkanImage == null) return null;
+        int base = genericParameters ? baseLevel() : 0;
+        int last = genericParameters ? Math.min(maxLevel(), vulkanImage.mipLevels - 1) : vulkanImage.mipLevels - 1;
+        if (base > last) {
+            compatError(GL11.GL_INVALID_OPERATION);
+            return null;
+        }
+        int count = last - base + 1;
+        int aspect = VulkanImage.isDepthOrStencilFormat(vulkanImage.format) ? VK_IMAGE_ASPECT_DEPTH_BIT : vulkanImage.aspect;
+        int[] s = swizzle();
+        try {
+            long handle = vulkanImage.getSubresourceView(vulkanImage.viewType, aspect, base, count, 0,
+                    vulkanImage.arrayLayers, vkSwizzle(s[0]), vkSwizzle(s[1]), vkSwizzle(s[2]), vkSwizzle(s[3]));
+            return new VTextureSelector.SampledView(handle, vulkanImage.getSampler(), base, count, hasIdentitySwizzle());
+        } catch (IllegalArgumentException failure) {
+            compatError(GL11.GL_INVALID_OPERATION);
+            return null;
+        }
     }
     private static int vkSwizzle(int value) {
         return switch(value){case 0->VK_COMPONENT_SWIZZLE_ZERO;case 1->VK_COMPONENT_SWIZZLE_ONE;case 0x1903->VK_COMPONENT_SWIZZLE_R;case 0x1904->VK_COMPONENT_SWIZZLE_G;case 0x1905->VK_COMPONENT_SWIZZLE_B;case 0x1906->VK_COMPONENT_SWIZZLE_A;default->VK_COMPONENT_SWIZZLE_IDENTITY;};
     }
     private static int genericFormat(int internal,int format,int type) {
-        // Only byte-exact transfers are accepted. Unsupported conversion is rejected, never reinterpreted.
+        if (internal == GL30.GL_RGBA16F && format == GL11.GL_RGBA
+                && (type == GL11.GL_FLOAT || type == GL30.GL_HALF_FLOAT)) {
+            return VK_FORMAT_R16G16B16A16_SFLOAT;
+        }
         // 8-bit RGBA channel orders (BGRA, UNSIGNED_INT_8_8_8_8[_REV]) are reordered byte-exactly by reorderRgba.
         if(rgbaTransfer(format,type)&&(internal==0x1908||internal==0x8058||internal==0x8C43)){format=0x1908;type=0x1401;}
         if(type==0x1401) return switch(internal) {
@@ -877,11 +897,13 @@ public class VkGlTexture {
         if(vk==0){compatError(0x500);return;}
         ByteBuffer packed=packPixels(w,h,d,format,type,pixels,true);
         if(packed==null&&pixels!=0)return;
-        reorderRgba(packed,format,type,false);
         if(packed==null&&VkGlBuffer.getPixelUnpackBufferBound()!=null)return;
         try {
             if(!t.allocateGeneric(target,level,w,h,d,vk))return;
-            if(packed!=null)t.uploadGeneric(target,level,0,0,0,w,h,d,packed);
+            if(packed!=null) {
+                prepareUpload(packed, vk, format, type);
+                t.uploadGeneric(target,level,0,0,0,w,h,d,packed);
+            }
             t.objectState.define(target,level,new GlTextureObjectState.Level(w,h,d,internal,false,0));
             t.genericParameters=true;
         } finally {MemoryUtil.memFree(packed);}
@@ -956,6 +978,19 @@ public class VkGlTexture {
         if(getTarget()==GL11.GL_TEXTURE_2D)VTextureSelector.bindTexture(vulkanmod$activeTextureIndex(),replacement);
         return true;
     }
+    private static void prepareUpload(ByteBuffer packed, int vkFormat, int format, int type) {
+        if (vkFormat == VK_FORMAT_R16G16B16A16_SFLOAT && type == GL11.GL_FLOAT) {
+            // Pixel store and PBO bounds use client sizes. Narrow only the tightly packed copy.
+            int components = packed.remaining() / Float.BYTES;
+            for (int i = 0; i < components; i++) {
+                packed.putShort(i * Short.BYTES, HalfFloat.encode(packed.getFloat(i * Float.BYTES)));
+            }
+            packed.limit(components * Short.BYTES);
+        } else {
+            reorderRgba(packed, format, type, false);
+        }
+    }
+
     private void uploadGeneric(int target,int level,int x,int y,int z,int w,int h,int d,ByteBuffer packed) {
         if(w==0||h==0||d==0)return;
         int layer=GlTextureObjectState.cubeFace(target)?GlTextureObjectState.face(target):getTarget()==0x8C1A?z:0;
@@ -972,8 +1007,12 @@ public class VkGlTexture {
         if(w==0||h==0||d==0)return;
         if(t.vulkanImage==null||description.compressed()||genericFormat(description.internalFormat(),format,type)!=t.vulkanImage.format){compatError(0x502);return;}
         ByteBuffer packed=packPixels(w,h,d,format,type,pixels,false);if(packed==null)return;
-        reorderRgba(packed,format,type,false);
-        try{t.uploadGeneric(target,level,x,y,z,w,h,d,packed);}finally{MemoryUtil.memFree(packed);}
+        try {
+            prepareUpload(packed, t.vulkanImage.format, format, type);
+            t.uploadGeneric(target,level,x,y,z,w,h,d,packed);
+        } finally {
+            MemoryUtil.memFree(packed);
+        }
     }
     public static void texSubImage(int target,int level,int x,int y,int z,int w,int h,int d,int format,int type,ByteBuffer pixels,int dims) {
         if(VkGlBuffer.getPixelUnpackBufferBound()!=null){compatError(0x502);return;}
@@ -1093,6 +1132,7 @@ public class VkGlTexture {
         // Per-component sizes come from the actual Vulkan storage, never source upload format.
         int vk=t.vulkanImage==null?0:t.vulkanImage.format;
         int component=switch(vk){case VK_FORMAT_R8_UNORM,VK_FORMAT_R8G8_UNORM,VK_FORMAT_R8G8B8_UNORM,VK_FORMAT_R8G8B8A8_UNORM,VK_FORMAT_R8G8B8A8_SRGB,VK_FORMAT_R8G8B8A8_UINT->8;
+            case VK_FORMAT_R16G16B16A16_SFLOAT->16;
             case VK_FORMAT_R32_SFLOAT,VK_FORMAT_R32G32_SFLOAT,VK_FORMAT_R32G32B32A32_SFLOAT,VK_FORMAT_R32_UINT,VK_FORMAT_R32_SINT,VK_FORMAT_R32G32B32A32_UINT,VK_FORMAT_R32G32B32A32_SINT->32;default->0;};
         int channels=switch(vk){case VK_FORMAT_R8_UNORM,VK_FORMAT_R32_SFLOAT,VK_FORMAT_R32_UINT,VK_FORMAT_R32_SINT->1;case VK_FORMAT_R8G8_UNORM,VK_FORMAT_R32G32_SFLOAT->2;case VK_FORMAT_R8G8B8_UNORM->3;default->4;};
         if(pname>=0x805C&&pname<=0x805F)return l==null||pname-0x805C>=channels?0:component;
@@ -1101,7 +1141,7 @@ public class VkGlTexture {
         if(pname>=0x8C10&&pname<=0x8C13){
             if(l==null||pname-0x8C10>=channels)return 0;
             return switch(vk){case VK_FORMAT_R8G8B8A8_UINT,VK_FORMAT_R32G32B32A32_UINT,VK_FORMAT_R32_UINT->0x1405;case VK_FORMAT_R32G32B32A32_SINT,VK_FORMAT_R32_SINT->0x1404;
-                case VK_FORMAT_R32_SFLOAT,VK_FORMAT_R32G32_SFLOAT,VK_FORMAT_R32G32B32A32_SFLOAT->0x1406;default->0x8C17;};
+                case VK_FORMAT_R16G16B16A16_SFLOAT,VK_FORMAT_R32_SFLOAT,VK_FORMAT_R32G32_SFLOAT,VK_FORMAT_R32G32B32A32_SFLOAT->0x1406;default->0x8C17;};
         }
         if(pname==0x8C16)return l==null?0:vk==VK_FORMAT_D16_UNORM?0x8C17:vk==VK_FORMAT_D32_SFLOAT?0x1406:0;
         compatError(0x500);return null;
@@ -1185,7 +1225,23 @@ public class VkGlTexture {
             row=(row+s.packAlignment()-1)/s.packAlignment()*s.packAlignment();
             long image=row*(s.packImageHeight()==0?l.height():s.packImageHeight());
             long start=ptr+(long)s.packSkipImages()*image+(long)s.getInteger(0x0D03)*row+(long)s.getInteger(0x0D04)*pixel;
-            for(int z=0;z<l.depth();z++)for(int y=0;y<l.height();y++)MemoryUtil.memCopy(MemoryUtil.memAddress(bytes)+((long)z*l.height()+y)*l.width()*pixel,start+z*image+y*row,(long)l.width()*pixel);
+            boolean expandHalf = t.vulkanImage.format == VK_FORMAT_R16G16B16A16_SFLOAT && type == GL11.GL_FLOAT;
+            long source = MemoryUtil.memAddress(bytes);
+            long rowBytes = (long) l.width() * pixel;
+            for (int z = 0; z < l.depth(); z++) {
+                for (int y = 0; y < l.height(); y++) {
+                    long output = start + z * image + y * row;
+                    if (expandHalf) {
+                        for (long offset = 0; offset < rowBytes; offset += Float.BYTES) {
+                            MemoryUtil.memPutFloat(output + offset, HalfFloat.decode(MemoryUtil.memGetShort(source)));
+                            source += Short.BYTES;
+                        }
+                    } else {
+                        MemoryUtil.memCopy(source, output, rowBytes);
+                        source += rowBytes;
+                    }
+                }
+            }
         }finally{MemoryUtil.memFree(bytes);}
             return true;
     }
@@ -1367,8 +1423,8 @@ public class VkGlTexture {
         if(!t.objectState.validateImage(target,level,w,h,1,border,dims))return;
         ReadSource source=readSource();
         if(source==null)return;
-        int base=switch(internal){case 0x1908,0x8058,0x8C43,0x8814->0x1908;case 0x1907,0x8051->0x1907;case 0x1903,0x8229,0x822E->0x1903;case 0x8227,0x822B,0x8230->0x8227;default->0;};
-        int type=switch(internal){case 0x8814,0x822E,0x8230->0x1406;default->0x1401;};
+        int base=switch(internal){case 0x1908,0x8058,0x8C43,0x8814,GL30.GL_RGBA16F->0x1908;case 0x1907,0x8051->0x1907;case 0x1903,0x8229,0x822E->0x1903;case 0x8227,0x822B,0x8230->0x8227;default->0;};
+        int type=switch(internal){case 0x8814,GL30.GL_RGBA16F,0x822E,0x8230->0x1406;default->0x1401;};
         int format=genericFormat(internal,base,type);
         if(format==0){compatError(0x500);return;}
         if(format!=source.image.format||x<0||y<0||x>source.width||y>source.height||w>source.width-x||h>source.height-y){compatError(0x502);return;}

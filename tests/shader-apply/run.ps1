@@ -15,6 +15,7 @@ $production = @(
     'net/vulkanmod/mixin/render/vertex/BufferUploaderM.java',
     'net/vulkanmod/gpu/VanillaShaders.java',
     'net/vulkanmod/vulkan/texture/VTextureSelector.java',
+    'net/vulkanmod/interfaces/ArrayUniform.java',
     'net/vulkanmod/interfaces/ShaderMixed.java'
 ) | ForEach-Object { Join-Path $repo "src/main/java/$_" }
 $tests = @(Join-Path $PSScriptRoot 'Trace.java') + @(Join-Path $PSScriptRoot 'ShaderApplyRegressionTest.java')

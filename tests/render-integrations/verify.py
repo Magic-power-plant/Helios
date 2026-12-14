@@ -16,6 +16,13 @@ def read(path):
     return json.loads(path.read_text(encoding="utf-8"))
 
 
+def title_labels(image):
+    # The first two buttons have white text over grey. Ignore the animated panorama and random splash.
+    labels = image.crop((410, 238, 550, 310))
+    r, g, b = labels.split()
+    return ImageChops.darker(ImageChops.darker(r, g), b).point(lambda value: 255 if value >= 200 else 0)
+
+
 def compare(case, stage, reference, result):
     expected = Image.open(reference / (stage + ".png")).convert("RGB")
     actual = Image.open(result / (stage + ".png")).convert("RGB")
@@ -25,6 +32,12 @@ def compare(case, stage, reference, result):
     diff.save(result / (stage + "-diff.png"))
     if stage == "after":
         require(actual.getcolors(32) is None, "empty frame after close")
+        if case == "modernui":
+            mask = title_labels(expected)
+            white = mask.histogram()[255]
+            changed = ImageChops.difference(mask, title_labels(actual)).histogram()[255]
+            require(white > 100 and changed < white * .1, f"title text mismatch {changed}/{white} white pixels")
+            return {"whiteLabelPixels": white, "labelMismatch": changed}
         return {}
     if case == "sdmcore":
         diff = diff.crop((0, 0, 560, 320))
@@ -64,6 +77,8 @@ def verify(root, case, ordinary=False, native_bridge=False, redirect_disabled=Fa
     for fault in ("GL_COMPAT_ERROR", "Falling back", "VULKANMOD_CRASH_CAUSE"):
         require(fault not in log, fault)
     if case in {"embeddium", "immediatelyfast", "oculus"}:
+        if case == "embeddium":
+            require(data.get("framerateLimit") == 90, "Embeddium framerate limit sync")
         restart = result / "before-restart.log"
         if redirect_disabled and case == "embeddium":
             first = restart.read_text(encoding="utf-8", errors="replace")

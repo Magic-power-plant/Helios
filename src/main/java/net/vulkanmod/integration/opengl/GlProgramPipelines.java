@@ -146,10 +146,8 @@ public final class GlProgramPipelines {
                         return invalid("Limited: sampler aliases an active framebuffer depth/stencil image: " + sampler.name());
                 }
                 vkGetPhysicalDeviceFormatProperties(DeviceManager.physicalDevice, image.format, properties);
-                int[] swizzle = texture.swizzle();
-                boolean identity = swizzle[0] == 0x1903 && swizzle[1] == 0x1904 && swizzle[2] == 0x1905 && swizzle[3] == 0x1906;
                 var imageInfo = new GlSamplerBindings.ImageInfo(image.format, image.viewType, last - base + 1,
-                        properties.optimalTilingFeatures(), identity, image.arrayLayers, image.depth, state.cubeMapSeamless());
+                        properties.optimalTilingFeatures(), texture.hasIdentitySwizzle(), image.arrayLayers, image.depth, state.cubeMapSeamless());
                 float maxBias = limits.maxSamplerLodBias();
                 // Reuse the real format/filter/compare checks and pure descriptor
                 // builder, but never allocate or fabricate a Vulkan sampler handle.
@@ -259,22 +257,15 @@ public final class GlProgramPipelines {
                     state.errors().record(GlCompatErrors.GL_INVALID_OPERATION); return null;
                 }
                 previousBindings.computeIfAbsent(sampler.slot(), VTextureSelector::captureBinding);
-                int base=texture.baseLevel(), last=Math.min(texture.maxLevel(),image.mipLevels-1);
-                if(base<0 || last<base) {
-                    state.errors().record(GlCompatErrors.GL_INVALID_OPERATION); return null;
-                }
-                long view;
-                try {view=texture.getSampledView();}
+                VTextureSelector.SampledView view;
+                try {view=texture.resolveSampledView();}
                 catch(IllegalArgumentException|IllegalStateException failure) {
                     state.errors().record(GlCompatErrors.GL_INVALID_OPERATION); return null;
                 }
-                if(view==0L) {state.errors().record(GlCompatErrors.GL_INVALID_OPERATION);return null;}
-                VTextureSelector.bindSampledViewFromUnit(sampler.slot(),unit,image,
-                        new VTextureSelector.SampledView(view,image.getSampler(),base,last-base+1));
-                int[] swizzle=texture.swizzle();
-                boolean identity=swizzle[0]==0x1903&&swizzle[1]==0x1904&&swizzle[2]==0x1905&&swizzle[3]==0x1906;
+                if (view == null) return null;
+                VTextureSelector.bindSampledViewFromUnit(sampler.slot(), unit, image, view);
                 for(ImageDescriptor descriptor:entry.pipeline.getImageDescriptors())if(descriptor.imageIdx==sampler.slot())
-                    descriptor.setCompatibilityTextureParameters(texture.samplerParameters(),identity);
+                    descriptor.setCompatibilityTextureParameters(texture.samplerParameters());
             }
             // Resolve every override before any descriptor update or draw. This
             // runs for cached pipelines too and rereads mutable context state.
@@ -432,6 +423,14 @@ public final class GlProgramPipelines {
             if (!data.isDirect() || data.remaining() != getSize())
                 throw new IllegalStateException("Invalid packed program uniform block");
             MemoryUtil.memCopy(MemoryUtil.memAddress(data), ptr, getSize());
+            int offset = executable.fragCoordOffset();
+            if (offset >= 0) {
+                // GL window coordinates use the entire draw target, including for sub-viewports.
+                // Offscreen GL attachments already store row zero at the bottom.
+                var target = Renderer.getInstance().getBoundFramebuffer();
+                MemoryUtil.memPutFloat(ptr + offset, target.glRowOrder ? 0.0f : target.getHeight());
+                MemoryUtil.memPutFloat(ptr + offset + Float.BYTES, target.glRowOrder ? 1.0f : -1.0f);
+            }
         }
     }
 }

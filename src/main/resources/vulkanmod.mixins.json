@@ -8,6 +8,7 @@
   "mixins": [],
   "client": [
     "compatibility.oculus.OculusMixin",
+    "compatibility.oculus.OculusConfigMixin",
     "compatibility.oculus.OculusFlywheelMixin",
     "compatibility.ChlorideEventsMixin",
     "compatibility.ImmediatelyFastForgeMixin",
@@ -57,6 +58,7 @@
     "fix.CubeMapAccessor",
     "fix.ForgeLoadingOverlayM",
     "fix.LevelRendererSkyM",
+    "fix.LittleTilesRubidiumManagerMixin",
     "fix.LoadingOverlayM",
     "fix.MainMixin",
     "matrix.Matrix4fM",
@@ -75,6 +77,7 @@
     "render.MinecraftMixin",
     "render.RenderSystemMixin",
     "render.RenderTypeM",
+    "render.ArrayUniformMixin",
     "render.ShaderInstanceM",
     "render.biome.BiomeManagerM",
     "render.block.BakedQuadM",

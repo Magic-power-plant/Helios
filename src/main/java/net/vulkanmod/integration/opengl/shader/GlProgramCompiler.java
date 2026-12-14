@@ -18,7 +18,7 @@ final class GlProgramCompiler implements AutoCloseable {
         public long[] initialBits(){long[] bits=new long[defaultBits.length];for(int i=0;i<bits.length;i++)bits[i]=Integer.toUnsignedLong(defaultBits[i]);return bits;}
         public int arrayStride(){return array?stride:0;}
     }
-    record Linked(byte[] vertex,byte[] fragment,LinkedHashMap<String,Uniform> uniforms,int size,
+    record Linked(byte[] vertex,byte[] fragment,LinkedHashMap<String,Uniform> uniforms,int size,int fragCoordOffset,
                   List<GlShaderProgramStore.Input> inputs,List<GlShaderProgramStore.Sampler> samplers,
                   List<GlShaderProgramStore.UniformBlock> blocks,List<Integer> blockBindings,
                   List<GlShaderProgramStore.FragmentOutput> fragmentOutputs,String log,GlProgramReflection.Result reflection,
@@ -145,10 +145,19 @@ final class GlProgramCompiler implements AutoCloseable {
 
     Linked link(String vertex, String fragment, Map<String,Integer> attributeBindings, Map<String,Integer> fragmentBindings,
                 Map<String,Integer> fragmentIndices, List<String> names, int mode) {
-        var vertexDeclarations=declarations(vertex);var fragmentDeclarations=declarations(fragment);
         // Real unoptimized OpenGL artifacts retain GLSL initializer constant bits. Never evaluate GLSL arithmetic in Java.
         var vertexInitial=GlProgramReflection.initializers(compile(vertex,0x8B31,false));
         var fragmentInitial=GlProgramReflection.initializers(compile(fragment,0x8B30,false));
+        // shaderc has already expanded macros and removed comments. Rewrite before scanning
+        // declaration offsets so both the output probe and the final shader use the same source.
+        String transform = null;
+        if (GlUniformBlocks.word(fragment, "gl_FragCoord")) {
+            transform = "vulkanmod_FragCoordTransform";
+            while (vertex.contains(transform) || fragment.contains(transform)) transform += "_";
+            fragment = fragment.replaceAll("\\bgl_FragCoord\\b", "(vec4(gl_FragCoord.x, " + transform
+                    + ".x + " + transform + ".y * gl_FragCoord.y, gl_FragCoord.zw))");
+        }
+        var vertexDeclarations=declarations(vertex);var fragmentDeclarations=declarations(fragment);
         var vd=vertexDeclarations.ordinary();var fd=fragmentDeclarations.ordinary();
         LinkedHashMap<String,GlUniformBlocks.Block> mergedBlocks=new LinkedHashMap<>();
         for(var stage:List.of(vertexDeclarations,fragmentDeclarations))for(var b:stage.blocks()) {
@@ -206,6 +215,13 @@ final class GlProgramCompiler implements AutoCloseable {
             uniforms.put(d.name,u);
             if(sampler) {int slot=samplers.size();samplers.add(new GlShaderProgramStore.Sampler(slot+1,slot,d.name,samplerType,null,0));}
             else {block.append("layout(offset=").append(offset).append(") ").append(d.type).append(' ').append(d.name);if(d.array)block.append('[').append(d.count).append(']');block.append(";\n");size=offset+stride*d.count;}
+        }
+        // Keep driver state out of GL uniform locations and reflection.
+        int fragCoordOffset = -1;
+        if (transform != null) {
+            fragCoordOffset = align(size, 8);
+            block.append("layout(offset=").append(fragCoordOffset).append(") vec2 ").append(transform).append(";\n");
+            size = fragCoordOffset + 2 * Float.BYTES;
         }
         size=align(size,16);block.append("};\n");
         List<GlShaderProgramStore.Input> inputs=new ArrayList<>();int location=0;
@@ -306,7 +322,7 @@ final class GlProgramCompiler implements AutoCloseable {
         samplers=activeSamplers(samplers,uniforms,vertexBytes,fragmentBytes);
         fragmentOutputs=verifyFinalOutputs(fragmentOutputs,reflectOutputs(fragmentBytes));
         var reflected=reflectLinked(uniforms,samplers,blocks,blockBindings,mergedBlocks,vertexLayout,fragmentLayout,vertexBytes,fragmentBytes);
-        return new Linked(vertexBytes,fragmentBytes,uniforms,size,activeInputs,samplers,reflected.blocks,reflected.bindings,
+        return new Linked(vertexBytes,fragmentBytes,uniforms,size,fragCoordOffset,activeInputs,samplers,reflected.blocks,reflected.bindings,
                 fragmentOutputs,vertexLog+fragmentLog,reflected.reflection,feedback);
     }
     private static Map<Integer,GlFragmentOutputReflection.Output> reflectOutputs(byte[] bytes) {

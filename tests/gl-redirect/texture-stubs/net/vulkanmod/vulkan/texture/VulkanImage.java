@@ -10,6 +10,7 @@ public final class VulkanImage {
  public static boolean isDepthOrStencilFormat(int f){return f==VK_FORMAT_D16_UNORM||f==VK_FORMAT_D32_SFLOAT;}
  public static VulkanImage createDepthImage(int f,int w,int h,int u,boolean a,boolean b){return new Builder(w,h).setFormat(f).setUsage(u).createVulkanImage();}
  public static boolean isFormatSupported(int f,int type,int usage,int w,int h,int d,int layers,int mips){return supported;}
+ public long getSampler(){return 321L;}
  public void setSampler(long v){}public void free(){freed=true;}
  public int getCurrentLayout(int mip){return layouts[mip];}
  public void uploadSubresourceTightlyPacked(int mip,int layer,int count,int x,int y,int z,int w,int h,int d,ByteBuffer bytes){

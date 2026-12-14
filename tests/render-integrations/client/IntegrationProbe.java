@@ -1,6 +1,7 @@
 package integrationprobe;
 
 import com.google.gson.GsonBuilder;
+import com.mojang.blaze3d.platform.GlStateManager;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.Screenshot;
 import net.minecraft.client.gui.screens.TitleScreen;
@@ -21,6 +22,7 @@ import net.vulkanmod.integration.opengl.GlCompatRuntime;
 import net.vulkanmod.integration.opengl.GlProgramRuntime;
 import net.vulkanmod.integration.sdmcore.SdmCoreBridge;
 import net.vulkanmod.vulkan.Renderer;
+import net.vulkanmod.vulkan.VRenderSystem;
 import net.vulkanmod.vulkan.device.DeviceManager;
 import net.vulkanmod.vulkan.util.ScreenshotUtil;
 import org.lwjgl.glfw.GLFW;
@@ -66,6 +68,7 @@ public final class IntegrationProbe {
                 }
                 if (vulkan != "vulkan".equals(System.getProperty("vulkanmod.backend"))) throw new IllegalStateException("Fallback");
                 if (vulkan && !GlCompatRuntime.isInstalled()) throw new IllegalStateException("Missing GL provider");
+                if (vulkan) checkScissorRestore();
                 var mods = new LinkedHashMap<String, String>();
                 ModList.get().getMods().forEach(mod -> mods.put(mod.getModId(), mod.getVersion().toString()));
                 if (!mods.containsKey(scenario)) throw new IllegalStateException("Missing " + scenario);
@@ -140,6 +143,32 @@ public final class IntegrationProbe {
         }
     }
 
+    private static void checkScissorRestore() {
+        var previous = Renderer.getScissor();
+        var state = VRenderSystem.getCompatState();
+        boolean enabled = state.scissorEnabled();
+        int x = state.scissorX(), y = state.scissorY();
+        int width = state.scissorWidth(), height = state.scissorHeight();
+        try {
+            // FancyMenu restores the enable flag before restoring the saved box.
+            GlStateManager._disableScissorTest();
+            var full = Renderer.getScissor();
+            GlStateManager._scissorBox(2, 3, 7, 9);
+            if (full == null || !full.equals(Renderer.getScissor())) {
+                throw new AssertionError("Disabled scissor clipped the first widget");
+            }
+            GlStateManager._enableScissorTest();
+            var clipped = Renderer.getScissor();
+            if (clipped.x() != 2 || clipped.width() != 7 || clipped.height() != 9) {
+                throw new AssertionError("Enabling scissor lost the saved box");
+            }
+        } finally {
+            GlStateManager._scissorBox(x, y, width, height);
+            if (!enabled) GlStateManager._disableScissorTest();
+            Renderer.restoreScissor(previous);
+        }
+    }
+
     private void finish(Minecraft mc) throws Exception {
         Files.writeString(Path.of("capture.json"), new GsonBuilder().setPrettyPrinting().create().toJson(evidence));
         finished = true;
@@ -177,6 +206,15 @@ public final class IntegrationProbe {
         if (vulkan) {
             state.put("frame", Renderer.getInstance().getFrameSerial());
             state.put("programs", GlProgramRuntime.statistics());
+            if (scenario.equals("oculus")) {
+                var iris = Class.forName("net.irisshaders.iris.Iris");
+                Object config = iris.getMethod("getIrisConfig").invoke(null);
+                var enabled = config.getClass().getMethod("areShadersEnabled");
+                if ((boolean) enabled.invoke(config)) throw new IllegalStateException("Oculus shaders active");
+                config.getClass().getMethod("setShadersEnabled", boolean.class).invoke(config, true);
+                if ((boolean) enabled.invoke(config)) throw new IllegalStateException("Oculus shaders reactivated");
+                state.put("irisShaders", false);
+            }
             if (scenario.equals("create")) inspectWheel(mc, state);
         }
         try (var image = vulkan ? ScreenshotUtil.takeScreenshot(Renderer.getInstance().getSwapChain())
@@ -197,6 +235,21 @@ public final class IntegrationProbe {
             server.getPlayerList().getPlayer(uuid).teleportTo(level, -399.5, 130, 155.5, 0, 0);
         }).join();
         if (scenario.equals("create")) wheel(mc, true);
+        if (vulkan && scenario.equals("embeddium")) {
+            int originalOption = mc.options.framerateLimit().get();
+            int originalWindow = mc.getWindow().getFramerateLimit();
+            try {
+                mc.getWindow().setFramerateLimit(originalOption == 90 ? 120 : 90);
+                mc.options.framerateLimit().set(90);
+                if (mc.getWindow().getFramerateLimit() != 90) {
+                    throw new IllegalStateException("Embeddium framerate limit was not synchronized");
+                }
+                evidence.put("framerateLimit", 90);
+            } finally {
+                mc.options.framerateLimit().set(originalOption);
+                mc.getWindow().setFramerateLimit(originalWindow);
+            }
+        }
     }
 
     private void wheel(Minecraft mc, boolean present) {

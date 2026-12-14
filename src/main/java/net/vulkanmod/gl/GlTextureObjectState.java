@@ -40,6 +40,9 @@ public final class GlTextureObjectState {
     public int baseLevel(){return baseLevel;}
     public int maxLevel(){return maxLevel;}
     public int[] swizzle(){return swizzle.clone();}
+    public boolean hasIdentitySwizzle() {
+        return swizzle[0] == 0x1903 && swizzle[1] == 0x1904 && swizzle[2] == 0x1905 && swizzle[3] == 0x1906;
+    }
     public static int face(int t){return cubeFace(t)?t-POSITIVE_X:0;}
     private static long key(int t,int level){return ((long)level<<3)|face(t);}
     public Level level(int t,int level){return levels.get(key(t,level));}

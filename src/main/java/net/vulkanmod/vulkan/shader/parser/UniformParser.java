@@ -9,6 +9,7 @@ import net.vulkanmod.vulkan.texture.VTextureSelector;
 
 import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.function.ToIntFunction;
 import java.util.List;
@@ -174,22 +175,30 @@ public class UniformParser {
         int currentLocation = 1;
         List<ImageDescriptor> descriptors = new ObjectArrayList<>();
 
-        var assigned = new HashSet<String>();
+        var slots = new LinkedHashMap<Uniform, Integer>();
         for (StageUniforms stageUniforms : this.stageUniforms) {
             for (Uniform uniform : stageUniforms.samplers) {
-                if (this.samplerSlots != null && !assigned.add(uniform.name)) {
-                    continue;
-                }
-                int imageIdx = this.samplerSlots == null
-                        ? VTextureSelector.getTextureIdx(uniform.name) : this.samplerSlots.applyAsInt(uniform.name);
-                if (imageIdx < 0) {
-                    imageIdx = currentLocation - 1;
-                }
-                descriptors.add(new ImageDescriptor(currentLocation, uniform.type, uniform.name, imageIdx));
-                currentLocation++;
+                slots.computeIfAbsent(uniform, sampler -> this.samplerSlots == null
+                        ? VTextureSelector.getTextureIdx(sampler.name) : this.samplerSlots.applyAsInt(sampler.name));
             }
         }
 
+        // Reserve both stages' known slots before numbering custom samplers. For example,
+        // CosmicSampler0 follows Sampler2 and Sampler0 but must not overwrite the light map.
+        var occupied = new HashSet<>(slots.values());
+        for (var entry : slots.entrySet()) {
+            int imageIdx = entry.getValue();
+            if (imageIdx < 0) {
+                imageIdx = currentLocation - 1;
+                if (occupied.contains(imageIdx)) {
+                    imageIdx = 0;
+                    while (occupied.contains(imageIdx)) imageIdx++;
+                }
+                occupied.add(imageIdx);
+            }
+            Uniform sampler = entry.getKey();
+            descriptors.add(new ImageDescriptor(currentLocation++, sampler.type, sampler.name, imageIdx));
+        }
         return descriptors;
     }
 

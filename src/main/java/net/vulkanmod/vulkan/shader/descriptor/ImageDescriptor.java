@@ -29,13 +29,10 @@ public class ImageDescriptor implements Descriptor {
     private int mipLevel = -1;
     private ImageDescriptor[] storagePeers;
     private net.vulkanmod.integration.opengl.GlSamplerParameters compatibilityTextureParameters;
-    private boolean compatibilityIdentitySwizzle = true;
 
     /** Prepared only by the GL program owner; MC's legacy zero-sampler path stays unchanged. */
-    public void setCompatibilityTextureParameters(net.vulkanmod.integration.opengl.GlSamplerParameters parameters,
-                                                   boolean identitySwizzle) {
+    public void setCompatibilityTextureParameters(net.vulkanmod.integration.opengl.GlSamplerParameters parameters) {
         this.compatibilityTextureParameters = parameters;
-        this.compatibilityIdentitySwizzle = identitySwizzle;
     }
 
     public ImageDescriptor(int binding, String type, String name, int imageIdx) {
@@ -195,7 +192,7 @@ public class ImageDescriptor implements Descriptor {
                         : mipLevel == -1 ? image.mipLevels : 1;
                 var info = new net.vulkanmod.integration.opengl.GlSamplerBindings.ImageInfo(
                         image.format, image.viewType, count, format.optimalTilingFeatures(),
-                        !source.compatibilityProgram() || compatibilityIdentitySwizzle,
+                        selectedView == null || selectedView.identitySwizzle(),
                         image.arrayLayers,image.depth,state.cubeMapSeamless());
                 float biasLimit = properties.limits().maxSamplerLodBias();
                 net.vulkanmod.integration.opengl.GlSamplerBindings.SamplerFactory factory = (parameters, imageInfo) ->

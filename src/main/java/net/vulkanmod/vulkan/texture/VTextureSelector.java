@@ -178,9 +178,7 @@ public abstract class VTextureSelector {
             if (descriptor.imageIdx == 2 && gui) {
                 bindTexture(descriptor.imageIdx, whiteLightTexture);
             } else {
-                VkGlTexture texture = VkGlTexture.getTexture(textureId);
-                VulkanImage image = texture == null ? null : texture.getVulkanImage();
-                bindTexture(descriptor.imageIdx, image == null ? fallbackTexture(descriptor.imageIdx) : image);
+                bindGlTexture(descriptor.imageIdx, textureId);
             }
         } finally {
             PerformanceProbe.stop(PerformanceProbe.Cpu.TEXTURES, perfStart);
@@ -189,9 +187,22 @@ public abstract class VTextureSelector {
 
     /** Resolves a custom sampler slot without the legacy GUI lightmap substitution. */
     public static void bindRenderSystemTexture(int slot) {
-        VkGlTexture texture = VkGlTexture.getTexture(RenderSystem.getShaderTexture(slot));
+        bindGlTexture(slot, RenderSystem.getShaderTexture(slot));
+    }
+
+    private static void bindGlTexture(int slot, int textureId) {
+        VkGlTexture texture = VkGlTexture.getTexture(textureId);
         VulkanImage image = texture == null ? null : texture.getVulkanImage();
-        bindTexture(slot, image == null ? fallbackTexture(slot) : image);
+        if (image == null) {
+            bindTexture(slot, fallbackTexture(slot));
+        } else if (texture.hasIdentitySwizzle()) {
+            bindTexture(slot, image);
+        } else {
+            // The mapping belongs to the GL name. MUI samples its R8 glyph mask as (1, 1, 1, R).
+            SampledView view = texture.resolveSampledView();
+            if (view == null) bindTexture(slot, fallbackTexture(slot));
+            else bindSampledView(slot, image, view);
+        }
     }
 
     public static void bindSampledView(int slot, VulkanImage image, SampledView view) {
@@ -214,7 +225,11 @@ public abstract class VTextureSelector {
         return sampledViews[slot];
     }
 
-    public record SampledView(long handle, long sampler, int baseMipLevel, int mipLevelCount) {}
+    public record SampledView(long handle, long sampler, int baseMipLevel, int mipLevelCount, boolean identitySwizzle) {
+        public SampledView(long handle, long sampler, int baseMipLevel, int mipLevelCount) {
+            this(handle, sampler, baseMipLevel, mipLevelCount, true);
+        }
+    }
 
     public static TextureBinding captureBinding(int slot) {
         return new TextureBinding(boundTextures[slot], levels[slot], sampledViews[slot], getSamplingSource(slot));

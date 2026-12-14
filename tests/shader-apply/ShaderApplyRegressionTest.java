@@ -48,6 +48,7 @@ public final class ShaderApplyRegressionTest {
         run("MC apply takes ownership from custom program", ShaderApplyRegressionTest::customToMinecraft);
         run("real legacy gl_FragCoord supplier follows bound target height/row order and rejects invalid targets", ShaderApplyRegressionTest::legacyFragCoordSupplier);
         run("generated legacy coordinate uniform is bound separately from caller uniforms", ShaderApplyRegressionTest::legacyFragCoordUniformBinding);
+        run("array uniforms read current cache at draw time", ShaderApplyRegressionTest::arrayUniforms);
         run("real ShaderInstanceM.close schedules pipeline cleanup once", ShaderApplyRegressionTest::closeOnce);
         System.out.println("PASS: " + passed + " production shader apply/draw regression groups");
     }
@@ -433,6 +434,38 @@ public final class ShaderApplyRegressionTest {
         var disabled=new net.vulkanmod.vulkan.shader.layout.Uniform("UnusedTransform","vec2");
         method.invoke(shader,new net.vulkanmod.vulkan.shader.descriptor.UBO(disabled),null);
         equal(null,disabled.supplier,"null generated-name opt-out does not bind coordinate supplier");
+    }
+
+    private static void arrayUniforms() throws Exception {
+        class Cached extends Uniform implements net.vulkanmod.interfaces.ArrayUniform {
+            Object cache;
+            boolean transpose;
+            public Object vulkanmod$values() { return cache; }
+            public boolean vulkanmod$transpose() { return transpose; }
+            public java.nio.FloatBuffer getFloatBuffer() { throw new AssertionError("no float buffer"); }
+            public java.nio.IntBuffer getIntBuffer() { throw new AssertionError("no int buffer"); }
+        }
+        var shader = new ShaderInstance("cached", pipeline("cached"));
+        var matrix = new net.vulkanmod.vulkan.shader.layout.Uniform("UVs", "mat2");
+        var flag = new net.vulkanmod.vulkan.shader.layout.Uniform("hurt", "int");
+        matrix.getInfo().size = 16;
+        flag.getInfo().size = 1;
+        Cached uv = new Cached(), hurt = new Cached();
+        shader.uniforms.put("UVs", uv);
+        shader.uniforms.put("hurt", hurt);
+        var method = ShaderInstanceM.class.getDeclaredMethod("vulkanmod$setUniformSuppliers",
+                net.vulkanmod.vulkan.shader.descriptor.UBO.class, String.class);
+        method.setAccessible(true);
+        method.invoke(shader, new net.vulkanmod.vulkan.shader.descriptor.UBO(matrix, flag), null);
+        equal(0f, matrix.supplier.get().getFloat(0), "uninitialized cache");
+        uv.cache = new float[]{1, 2, 3, 4, 5, 6, 7, 8};
+        equal(2f, matrix.supplier.get().getFloat(4), "column-major");
+        uv.transpose = true;
+        equal(7f, matrix.supplier.get().getFloat(20), "transpose each matrix");
+        uv.cache = new float[]{8, 7, 6, 5, 4, 3, 2, 1};
+        equal(6f, matrix.supplier.get().getFloat(4), "replacement cache");
+        hurt.cache = new int[]{41};
+        equal(41, flag.supplier.get().buffer.getInt(0), "integer data");
     }
 
     private static void closeOnce() {

@@ -88,7 +88,7 @@ public abstract class LevelRendererMixin {
      * @reason Replace vanilla terrain culling/setup with VulkanMod's section graph.
      */
     @Overwrite
-    private void setupRender(Camera camera, Frustum frustum, boolean isCapturedFrustum, boolean spectator) {
+    public void setupRender(Camera camera, Frustum frustum, boolean isCapturedFrustum, boolean spectator) {
         this.worldRenderer.setupRenderer(camera, frustum, isCapturedFrustum, spectator);
     }
 

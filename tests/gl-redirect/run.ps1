@@ -176,6 +176,7 @@ $textureClasses = Join-Path $output ('texture-classes-' + [guid]::NewGuid().ToSt
 New-Item -ItemType Directory -Path $textureClasses -Force | Out-Null
 $textureSources = @(Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot 'texture-stubs') -Recurse -File -Filter '*.java' | ForEach-Object FullName)
 $textureSources += @('src/main/java/net/vulkanmod/gl/VkGlTexture.java',
+    'src/main/java/net/vulkanmod/gl/HalfFloat.java',
     'src/main/java/net/vulkanmod/integration/opengl/GlFramebufferPlan.java',
     'src/main/java/net/vulkanmod/integration/opengl/GlClearPlan.java',
     'src/main/java/net/vulkanmod/integration/opengl/GlBlitPlan.java',

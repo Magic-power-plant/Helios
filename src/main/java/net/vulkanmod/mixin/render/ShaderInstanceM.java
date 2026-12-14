@@ -14,6 +14,7 @@ import net.minecraft.client.renderer.texture.AbstractTexture;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.packs.resources.ResourceProvider;
 import net.minecraft.util.GsonHelper;
+import net.vulkanmod.interfaces.ArrayUniform;
 import net.vulkanmod.interfaces.ShaderMixed;
 import net.vulkanmod.render.shader.ShaderLoadUtil;
 import net.vulkanmod.vulkan.VRenderSystem;
@@ -46,7 +47,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.function.Supplier;
 
-@Mixin(ShaderInstance.class)
+@Mixin(value = ShaderInstance.class, priority = 500)
 public abstract class ShaderInstanceM implements ShaderMixed {
     @Unique
     private static final Set<String> VULKANMOD$PREFER_BUNDLED_SHADERS = Set.of(
@@ -297,6 +298,9 @@ public abstract class ShaderInstanceM implements ShaderMixed {
         if (vanillaUniform == null) {
             return null;
         }
+        if (vanillaUniform instanceof ArrayUniform array) {
+            return array.vulkanmod$supplier(info);
+        }
 
         ByteBuffer byteBuffer;
         if (vanillaUniform.getType() <= 3) {
@@ -319,31 +323,16 @@ public abstract class ShaderInstanceM implements ShaderMixed {
                 uniform.setSupplier(vulkanmod$legacyFragCoordSupplier());
                 continue;
             }
-            Uniform vanillaUniform = this.uniformMap.get(uniform.getName());
-            if (vanillaUniform == null) {
-                Supplier<MappedBuffer> standard = vulkanmod$missingStandardUniform(uniform.getInfo());
-                if (standard != null) {
-                    uniform.setSupplier(standard);
-                } else {
-                    VULKANMOD$LOGGER.warn("Legacy shader {} missing vanilla uniform {}", this.name, uniform.getName());
-                }
-                continue;
-            }
-
-            Supplier<MappedBuffer> supplier;
-            ByteBuffer byteBuffer;
-
-            if (vanillaUniform.getType() <= 3) {
-                byteBuffer = MemoryUtil.memByteBuffer(vanillaUniform.getIntBuffer());
-            } else if (vanillaUniform.getType() <= 10) {
-                byteBuffer = MemoryUtil.memByteBuffer(vanillaUniform.getFloatBuffer());
-            } else {
+            Supplier<MappedBuffer> supplier = this.vulkanmod$getUniformSupplier(uniform.getInfo());
+            if (supplier == null && this.uniformMap.get(uniform.getName()) != null) {
                 throw new IllegalStateException("Unsupported uniform type for " + uniform.getName());
             }
-
-            MappedBuffer mappedBuffer = MappedBuffer.createFromBuffer(byteBuffer);
-            supplier = () -> mappedBuffer;
-            uniform.setSupplier(supplier);
+            if (supplier == null) supplier = vulkanmod$missingStandardUniform(uniform.getInfo());
+            if (supplier != null) {
+                uniform.setSupplier(supplier);
+            } else {
+                VULKANMOD$LOGGER.warn("Legacy shader {} missing vanilla uniform {}", this.name, uniform.getName());
+            }
         }
     }
 

@@ -161,6 +161,7 @@ final class GlLegacy {
             case 0xBA6, 0xBA7, 0xBA8 -> GlQueryValues.real(matrix(pname - 0xBA6 + 0x1700).get(new double[16]));
             case 0xD36 -> GlQueryValues.integers(32);
             case 0xD38, 0xD39 -> GlQueryValues.integers(2);
+            case 0xB31 -> GlQueryValues.integers(64);
             case 0xB00 -> GlQueryValues.normalized(color[0], color[1], color[2], color[3]);
             case 0xB02 -> GlQueryValues.real(normal[0], normal[1], normal[2]);
             case 0xB03 -> GlQueryValues.real(uv[0], uv[1], uv[2], uv[3]);
@@ -212,7 +213,10 @@ final class GlLegacy {
         if (!outside()) return 0;
         if (count < 0) { error(0x501); return 0; }
         if (count == 0) return 0;
-        if (count > 1 << 20) { error(0x505); return 0; }
+        // This implementation has a finite in-memory name table. Report allocation
+        // failure as glGenLists does when no range can be reserved, without
+        // manufacturing GL_OUT_OF_MEMORY for a valid count.
+        if (count > 1 << 20) return 0;
         int first = 1;
         for (int i = 0; i < count; i++) {
             if (reserved.contains(first + i)) {

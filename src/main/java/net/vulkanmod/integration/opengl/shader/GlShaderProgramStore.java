@@ -66,6 +66,7 @@ public final class GlShaderProgramStore implements AutoCloseable {
         private final int program;
         private final long generation;
         private final byte[] vertex,fragment;
+        private final int fragCoordOffset;
         final ByteBuffer data;
         final LinkedHashMap<String,GlProgramCompiler.Uniform> uniforms;
         final Map<String,Integer> units=new HashMap<>();
@@ -83,6 +84,7 @@ public final class GlShaderProgramStore implements AutoCloseable {
             fragmentOutputs=List.copyOf(linked.fragmentOutputs());
             blocks=List.copyOf(linked.blocks());blockBindings=linked.blockBindings().stream().mapToInt(Integer::intValue).toArray();
             reflection=linked.reflection();
+            fragCoordOffset = linked.fragCoordOffset();
             data=ByteBuffer.allocateDirect(linked.size()).order(ByteOrder.nativeOrder());
             for(var u:uniforms.values()) {
                 int[] bits=u.defaultBits();
@@ -102,6 +104,7 @@ public final class GlShaderProgramStore implements AutoCloseable {
         public byte[] fragmentSpirv() { return fragment.clone(); }
         public ByteBuffer uniformData() { return data.asReadOnlyBuffer().order(ByteOrder.nativeOrder()); }
         public int uniformSize() { return data.capacity(); }
+        public int fragCoordOffset() { return fragCoordOffset; }
         public List<Input> inputs() { return inputs; }
         public List<Sampler> samplers() { return samplers; }
         public List<FragmentOutput> fragmentOutputs() { return fragmentOutputs; }
@@ -111,9 +114,13 @@ public final class GlShaderProgramStore implements AutoCloseable {
             if(index<0||index>=blocks.size()||index>=reflection.blocks().size())throw new ApiException(INVALID_VALUE,"uniform block index out of range");
             return reflection.blocks().get(index).stages();
         }
-        /** Only active default numeric uniforms contribute; sampler stages are independent. */
+        /** The internal coordinate transform also needs binding zero in otherwise uniform-free programs. */
         public int packedUniformStages() {
-            int stages=0;for(var uniform:uniforms.values())if(!uniform.sampler())stages|=uniform.stages();return stages;
+            int stages = fragCoordOffset >= 0 ? 0x10 : 0;
+            for (var uniform : uniforms.values()) {
+                if (!uniform.sampler()) stages |= uniform.stages();
+            }
+            return stages;
         }
         public int uniformBlockBinding(int index) {
             if(index<0||index>=blocks.size())throw new ApiException(INVALID_VALUE,"uniform block index out of range");

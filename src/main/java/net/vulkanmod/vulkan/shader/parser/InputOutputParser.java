@@ -4,12 +4,15 @@ import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 
 import java.util.List;
 import java.util.Objects;
+import java.util.regex.Pattern;
 
 import static net.vulkanmod.vulkan.shader.parser.UniformParser.removeSemicolon;
 
 public class InputOutputParser {
     private final AttributeSet vertInAttributes = new AttributeSet();
     private final AttributeSet vertOutAttributes = new AttributeSet();
+    private final List<Attribute> unmatchedInputs = new ObjectArrayList<>();
+    private static final Pattern MATRIX = Pattern.compile("(d?)mat([234])(?:x([234]))?");
     /** Fragment outputs keep their declared names; arrays (fragData[2]) take consecutive locations. */
     private final AttributeSet fragOutAttributes = new AttributeSet();
 
@@ -46,7 +49,10 @@ public class InputOutputParser {
             return;
         }
         int location = this.vertexAttributeNames.indexOf(name);
-        if (location < 0) location = this.nextUnboundVertexLocation++;
+        if (location < 0) {
+            location = this.nextUnboundVertexLocation;
+            this.nextUnboundVertexLocation += locations(type, name);
+        }
         this.vertInAttributes.attributes.add(new Attribute(location, type, name));
     }
 
@@ -66,16 +72,16 @@ public class InputOutputParser {
             if (this.shaderStage == GlslConverter.ShaderStage.Vertex) {
                 switch (this.ioType) {
                     case "in" -> this.addVertexInput(this.type, this.name);
-                    case "out" -> this.vertOutAttributes.add(this.type, this.name, 1, this.qualifiers);
+                    case "out" -> this.vertOutAttributes.add(this.type, this.name, this.qualifiers);
                 }
             } else {
                 switch (this.ioType) {
                     case "in" -> {
                         if (!this.vertOutAttributes.contains(this.type, this.name)) {
-                            throw new RuntimeException("fragment in attribute does not match vertex output");
+                            this.unmatchedInputs.add(new Attribute(-1, this.type, this.name));
                         }
                     }
-                    case "out" -> this.fragOutAttributes.add(this.type, this.name, arrayLength(this.name));
+                    case "out" -> this.fragOutAttributes.add(this.type, this.name);
                 }
             }
 
@@ -84,6 +90,37 @@ public class InputOutputParser {
         }
 
         return false;
+    }
+
+    /** GL can link an unused input without a producer. Check references after removing declarations. */
+    void resolveFragmentInputs(StringBuilder body, UniformParser uniforms, boolean legacy) {
+        for (Attribute input : unmatchedInputs) {
+            String name = input.name;
+            // Supplementaries' spherify reads the shared inverse rotation through an unwritten varying.
+            if (legacy && name.equals("frag_IViewRotMat") && input.type.equals("mat3")
+                    && uniforms.globalUniforms.contains(new UniformParser.Uniform("mat3", "IViewRotMat", 0))) {
+                body.insert(0, "#define frag_IViewRotMat IViewRotMat\n");
+                continue;
+            }
+            int bracket = name.indexOf('[');
+            String identifier = bracket < 0 ? name : name.substring(0, bracket);
+            if (Pattern.compile("\\b" + Pattern.quote(identifier) + "\\b").matcher(body).find()) {
+                throw new IllegalArgumentException("No matching vertex output for fragment input " + name);
+            }
+        }
+    }
+
+    private static int locations(String type, String name) {
+        var matrix = MATRIX.matcher(type);
+        int count = 1;
+        if (matrix.matches()) {
+            count = Integer.parseInt(matrix.group(2));
+            int rows = matrix.group(3) == null ? count : Integer.parseInt(matrix.group(3));
+            if (!matrix.group(1).isEmpty() && rows > 2) count *= 2;
+        } else if (type.equals("dvec3") || type.equals("dvec4")) {
+            count = 2;
+        }
+        return Math.multiplyExact(count, arrayLength(name));
     }
 
     private void resetState() {
@@ -150,16 +187,12 @@ public class InputOutputParser {
         int currentLocation = 0;
 
         void add(String type, String name) {
-            this.add(type, name, 1);
+            this.add(type, name, "");
         }
 
-        void add(String type, String name, int locations) {
-            this.add(type, name, locations, "");
-        }
-
-        void add(String type, String name, int locations, String qualifiers) {
+        void add(String type, String name, String qualifiers) {
             this.attributes.add(new Attribute(this.currentLocation, type, name, qualifiers));
-            this.currentLocation += locations;
+            this.currentLocation = Math.addExact(this.currentLocation, locations(type, name));
         }
 
         boolean contains(String type, String name) {

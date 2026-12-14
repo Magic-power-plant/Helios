@@ -152,6 +152,21 @@ public final class SamplerBindingRegressionTest {
         var descriptor=new ImageDescriptor(1,"sampler2D","test",3);
         check(descriptor.getSampler(image)==999,"MC sampler zero preserves explicit view sampler");
         check(descriptor.getImageView(image)==888,"MC view not replaced by sampler override plumbing");
+        var mask = new VulkanImage(300, VK_FORMAT_R8_UNORM);
+        var atlas = new net.vulkanmod.gl.VkGlTexture(40, mask);
+        atlas.swizzledView = new VTextureSelector.SampledView(901, mask.getSampler(), 0, 1, false);
+        new net.vulkanmod.gl.VkGlTexture(41, mask);
+        VTextureSelector.bindShaderTexture(descriptor, 40, "text");
+        check(descriptor.getImageView(mask) == 901 && descriptor.getSampler(mask) == mask.getSampler(),
+                "MC sampler uses the glyph mask mapping");
+        VTextureSelector.bindShaderTexture(descriptor, 41, "text");
+        check(descriptor.getImageView(mask) == mask.getImageView(), "identity alias clears glyph mapping");
+        com.mojang.blaze3d.systems.RenderSystem.setShaderTexture(3, 40);
+        VTextureSelector.bindRenderSystemTexture(3);
+        check(descriptor.getImageView(mask) == 901, "custom RenderSystem slot uses glyph mapping");
+        atlas.swizzledView = null;
+        VTextureSelector.bindRenderSystemTexture(3);
+        check(descriptor.getImageView(mask) == mask.getImageView(), "rebinding observes swizzle reset");
         VTextureSelector.bindTextureFromUnit(3,7,image);
         var runtime=VRenderSystem.getCompatState();
         int runtimeName=runtime.samplers().gen();runtime.samplers().bind(7,runtimeName);

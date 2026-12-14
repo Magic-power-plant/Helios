@@ -140,8 +140,7 @@ public class GlStateManagerM {
      */
     @Overwrite(remap = false)
     public static void _scissorBox(int x, int y, int width, int height) {
-        VRenderSystem.getCompatState().setScissorBox(x, y, width, height);
-        Renderer.setScissor(x, y, width, height);
+        VRenderSystem.setScissorBox(x, y, width, height);
     }
 
     // NOTE: compatibility behavior still needs work here

@@ -604,6 +604,41 @@ public final class GlProgramNativeTest {
         }
         System.out.println("PASS typed vectors arrays nonsquare matrices native initializers and real uniform reflection");
     }
+    private static void testFragmentCoordinates(GlShaderProgramStore store) {
+        int vertex = shader(store, 0x8B31, "#version 330 core\nvoid main(){gl_Position=vec4(0,0,0,1);}");
+        int fragment = shader(store, 0x8B30, """
+                #version 330 core
+                #define PIXEL gl_FragCoord
+                out vec4 color;
+                void main() { color = PIXEL; }
+                """);
+        int p = program(store, vertex, fragment);
+        store.useProgram(p);
+        var executable = store.currentExecutable();
+        check(executable.fragCoordOffset() == 0 && executable.packedUniformStages() == 0x10,
+                "coordinates alone require a fragment UBO");
+        check(store.getProgrami(p, 0x8B86) == 0 && store.getUniformLocation(p, "vulkanmod_FragCoordTransform") == -1,
+                "internal transform is private");
+
+        fragment = shader(store, 0x8B30, """
+                #version 330 core
+                uniform vec3 iResolution;
+                uniform vec2 vulkanmod_FragCoordTransform;
+                out vec4 color;
+                void main() {
+                    vec2 xy = gl_FragCoord.xy - vulkanmod_FragCoordTransform;
+                    color = vec4(xy / iResolution.xy, gl_FragCoord.zw);
+                }
+                """);
+        p = program(store, vertex, fragment);
+        store.useProgram(p);
+        executable = store.currentExecutable();
+        check(executable.fragCoordOffset() == 24 && executable.uniformSize() == 32,
+                "transform follows user fields at std140 alignment");
+        check(store.getProgrami(p, 0x8B86) == 2 && store.getUniformLocation(p, "vulkanmod_FragCoordTransform") >= 0,
+                "user transform name remains available");
+    }
+
     public static void main(String[] args)throws Exception{
         try(var store=new GlShaderProgramStore();var jar=new ZipFile(args[0])){
             var ids=new LinkedHashMap<String,Integer>();
@@ -664,6 +699,7 @@ public final class GlProgramNativeTest {
             int commentV=shader(store,0x8B31,"#version 150\n/* uniform vec4 bogus; */\nin vec3 Position;\nvoid main(){gl_Position=vec4(Position,1);}");
             int commentF=shader(store,0x8B30,"#version 150\nout vec4 color;\nuniform vec4 tint=vec4(30.0)/255.0; // real initializer\nvoid main(){color=tint;}");
             int comments=program(store,commentV,commentF);store.useProgram(comments);check(store.getUniformLocation(comments,"bogus")==-1,"comments are not declarations");check(Math.abs(store.currentExecutable().uniformData().getFloat(0)-30f/255f)<.00001,"constructor arithmetic defaults");
+            testFragmentCoordinates(store);
             testUniformBlocks(store);
             testAttributes(store);
             testSamplerTypes(store);

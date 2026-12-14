@@ -1,6 +1,6 @@
 package net.vulkanmod.vulkan.shader.layout;
 public class Uniform {
-    public static class Info { public String name,type; }
+    public static class Info { public String name,type; public int size; }
     private final Info info=new Info();
     public java.util.function.Supplier<net.vulkanmod.vulkan.util.MappedBuffer> supplier;
     public Uniform() { this("", ""); }

@@ -96,9 +96,11 @@ public final class GuiRenderBatchState {
     /** Each invocation owns a token, even when the same source/method reenters. */
     public Flush beginFlush(RenderType type) {
         RenderSystem.assertOnRenderThread();
-        // Leave ordinary world batches untouched. Managed reentry still restores its outer draw.
-        RenderStateSnapshot caller = batches.isEmpty() && restoringFlushDepth == 0
-                ? null : RenderStateSnapshot.capture();
+        // Snapshot only when this flush can consume managed GUI state. A nested flush
+        // still saves the outer draw state even when its RenderType has no pending batch.
+        boolean consumesManagedState = type == null ? !batches.isEmpty() : batches.containsKey(type);
+        RenderStateSnapshot caller = consumesManagedState || restoringFlushDepth > 0
+                ? RenderStateSnapshot.capture() : null;
         Flush token = new Flush(type, caller);
         flushDepth++;
         totalFlushDepth++;

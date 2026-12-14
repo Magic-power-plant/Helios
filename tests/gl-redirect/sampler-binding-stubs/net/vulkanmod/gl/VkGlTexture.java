@@ -1,1 +1,22 @@
-package net.vulkanmod.gl; public final class VkGlTexture {private static final java.util.Map<Integer,VkGlTexture> map=new java.util.HashMap<>();private final net.vulkanmod.vulkan.texture.VulkanImage image;public VkGlTexture(int id,net.vulkanmod.vulkan.texture.VulkanImage image){this.image=image;map.put(id,this);}public static VkGlTexture getTexture(int id){return map.get(id);}public net.vulkanmod.vulkan.texture.VulkanImage getVulkanImage(){return image;}}
+package net.vulkanmod.gl;
+
+import net.vulkanmod.vulkan.texture.VTextureSelector.SampledView;
+import net.vulkanmod.vulkan.texture.VulkanImage;
+import java.util.HashMap;
+import java.util.Map;
+
+public final class VkGlTexture {
+    private static final Map<Integer, VkGlTexture> map = new HashMap<>();
+    private final VulkanImage image;
+    public SampledView swizzledView;
+
+    public VkGlTexture(int id, VulkanImage image) {
+        this.image = image;
+        map.put(id, this);
+    }
+
+    public static VkGlTexture getTexture(int id) { return map.get(id); }
+    public VulkanImage getVulkanImage() { return image; }
+    public boolean hasIdentitySwizzle() { return swizzledView == null; }
+    public SampledView resolveSampledView() { return swizzledView; }
+}

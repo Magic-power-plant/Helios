@@ -40,6 +40,10 @@ public class MixinPlugin implements IMixinConfigPlugin {
         if (this.openGlBackend) {
             return false;
         }
+        if (mixinClassName.equals("net.vulkanmod.mixin.render.ArrayUniformMixin")) {
+            // Each fork is optional. Probe the class resource without loading a mod during discovery.
+            return getClass().getClassLoader().getResource(targetClassName.replace('.', '/') + ".class") != null;
+        }
         if (mixinClassName.startsWith("net.vulkanmod.mixin.compatibility.")
                 && !mixinClassName.startsWith("net.vulkanmod.mixin.compatibility.gl.")
                 && !mixinClassName.equals("net.vulkanmod.mixin.compatibility.PostPassM")) {

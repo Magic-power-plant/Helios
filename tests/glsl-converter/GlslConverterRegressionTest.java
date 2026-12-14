@@ -25,6 +25,8 @@ public final class GlslConverterRegressionTest {
  public static void main(String[] args)throws Exception {
   if(args.length!=2)throw new IllegalArgumentException("FancyMenu jar and output directory required");
   Path output=Path.of(args[1]);Files.createDirectories(output);
+  varyingLocations(output);
+  samplerSlots();
   comments(); declarations(); imports(); legacyFragCoord(output); legacyFragCoordDeclarationsAndDirectives(output); fragmentOutputs(output); vertexInputLocations(output); interpolationQualifiers(output); fancy(Path.of(args[0]),output);
   System.out.println("PASS GLSL converter/source regression: assertions="+assertions+" realShadercStages="+compiled+"; GPU layout NOT tested (AlignedStruct/UBO stubs)");
  }
@@ -41,6 +43,31 @@ public final class GlslConverterRegressionTest {
   check(!c.getVshConverted().contains("\nflat out int additive;"),"no unlocated pass-through declaration remains");
   compile(c.getVshConverted(),Shaderc.shaderc_glsl_vertex_shader,"flat-varying.vsh",output.resolve("flat-varying.vert.spv"));
   compile(c.getFshConverted(),Shaderc.shaderc_glsl_fragment_shader,"flat-varying.fsh",output.resolve("flat-varying.frag.spv"));
+ }
+ private static void samplerSlots() {
+  String light="uniform sampler2D Sampler2;\n";
+  StringBuilder frag=new StringBuilder("uniform sampler2D Sampler0;\n");
+  for(int i=0;i<10;i++) frag.append("uniform sampler2D CosmicSampler").append(i).append(";\n");
+  var c=convert(light+V,frag+light+F);
+  var slots=c.getSamplerList();
+  check(slots.size()==12,"shared sampler emitted once");
+  check(slots.get(0).imageIdx==2 && slots.get(1).imageIdx==0,"known slots preserved");
+  check(slots.stream().map(s->s.imageIdx).distinct().count()==12,"each cosmic sampler has its own slot");
+  check(slots.stream().allMatch(s->s.imageIdx>=0 && s.imageIdx<12),"samplers fit RenderSystem slots");
+ }
+ private static void varyingLocations(Path output)throws Exception {
+  String fields="out mat4 model;\nout mat4 proj;\nout mat3 rotation;\nout mat2x3 pairs[2];\nout vec3 pos;\n";
+  var c=convert(fields+V,fields.replace("out ","in ")+F);
+  check(c.getVshConverted().contains("location = 4) out mat4 proj;"),"mat4 reserves four locations");
+  check(c.getVshConverted().contains("location = 11) out mat2x3 pairs[2];"),"mat3 reserves three locations");
+  check(c.getFshConverted().contains("location = 15) in vec3 pos;"),"matrix arrays advance by column count");
+  compile(c.getVshConverted(),Shaderc.shaderc_glsl_vertex_shader,"matrix.vsh",output.resolve("matrix.vert.spv"));
+  compile(c.getFshConverted(),Shaderc.shaderc_glsl_fragment_shader,"matrix.fsh",output.resolve("matrix.frag.spv"));
+  c.processLegacy("uniform mat3 IViewRotMat;\n"+V,"in vec2 unused;\nin mat3 frag_IViewRotMat;\n"
+          +F.replace("vec4(1.0)","vec4(frag_IViewRotMat[0],1.0)"));
+  check(!c.getFshConverted().contains("unused"),"unread unmatched fragment input is inactive");
+  compile(c.getFshConverted(),Shaderc.shaderc_glsl_fragment_shader,"rotation.fsh",output.resolve("rotation.frag.spv"));
+  rejects(()->convert(V,"in vec4 missing;\n"+F.replace("vec4(1.0)","missing")),"active unmatched input");
  }
  private static void comments()throws Exception {
   String source="uniform/*boundary*/vec4 Color; // trailing\r\n/* block\r\n uniform vec4 Fake; */\nconst int X=1;";

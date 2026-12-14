@@ -107,8 +107,11 @@ public interface VertexBuilder {
 
         @Override
         public void uv(long ptr, float u, float v) {
-            MemoryUtil.memPutShort(ptr + 8, (short) (u * UV_CONV_MUL));
-            MemoryUtil.memPutShort(ptr + 10, (short) (v * UV_CONV_MUL));
+            // UV0 is stored as an unsigned short and restored with a 1 / 32768 scale.
+            // Round to the nearest representable value so atlas coordinates do not
+            // accumulate a half-texel bias toward the upper-left edge.
+            MemoryUtil.memPutShort(ptr + 8, (short) Math.round(u * UV_CONV_MUL));
+            MemoryUtil.memPutShort(ptr + 10, (short) Math.round(v * UV_CONV_MUL));
         }
 
         @Override
