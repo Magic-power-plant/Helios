@@ -177,13 +177,11 @@ public class SectionGraph {
             this.queueSectionForDrawing(renderSection);
 
             if (renderSection.containsBlockEntities()) {
-                this.blockEntitiesSections.ensureCapacity(1);
-                this.blockEntitiesSections.add(renderSection);
+                this.queueBlockEntitiesSection(renderSection);
             }
 
             if (renderSection.isDirty()) {
-                this.rebuildQueue.ensureCapacity(1);
-                this.rebuildQueue.add(renderSection);
+                this.queueDirtySection(renderSection);
             }
 
             byte dirs = (byte) (renderSection.getVisibilityDirs() & renderSection.getDirections());
@@ -197,6 +195,20 @@ public class SectionGraph {
             renderSection.getChunkArea().sectionQueue.add(renderSection);
             this.chunkAreaQueue.add(renderSection.getChunkArea());
             this.nonEmptyChunks++;
+        }
+    }
+
+    private void queueBlockEntitiesSection(RenderSection renderSection) {
+        if (!renderSection.setBlockEntitiesFrame(this.lastFrame)) {
+            this.blockEntitiesSections.ensureCapacity(1);
+            this.blockEntitiesSections.add(renderSection);
+        }
+    }
+
+    private void queueDirtySection(RenderSection renderSection) {
+        if (!renderSection.setRebuildFrame(this.lastFrame)) {
+            this.rebuildQueue.ensureCapacity(1);
+            this.rebuildQueue.add(renderSection);
         }
     }
 
@@ -273,8 +285,7 @@ public class SectionGraph {
             this.queueSectionForDrawing(renderSection);
 
             if (renderSection.isDirty()) {
-                this.rebuildQueue.ensureCapacity(1);
-                this.rebuildQueue.add(renderSection);
+                this.queueDirtySection(renderSection);
             }
 
             byte dirs = (byte) (renderSection.adjDirs & renderSection.getDirections());

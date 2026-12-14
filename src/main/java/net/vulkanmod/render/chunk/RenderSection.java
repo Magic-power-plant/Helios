@@ -33,6 +33,8 @@ public class RenderSection {
     public byte frustumIndex;
     public long lastFrame = -1;
     private long lastFrame2 = -1;
+    private long blockEntitiesFrame = -1;
+    private long rebuildFrame = -1;
     public short inAreaIndex;
 
     public byte adjDirs;
@@ -526,6 +528,20 @@ public class RenderSection {
         boolean alreadySet = i == this.lastFrame2;
         if (!alreadySet)
             this.lastFrame2 = i;
+        return alreadySet;
+    }
+
+    public boolean setBlockEntitiesFrame(long i) {
+        boolean alreadySet = i == this.blockEntitiesFrame;
+        if (!alreadySet)
+            this.blockEntitiesFrame = i;
+        return alreadySet;
+    }
+
+    public boolean setRebuildFrame(long i) {
+        boolean alreadySet = i == this.rebuildFrame;
+        if (!alreadySet)
+            this.rebuildFrame = i;
         return alreadySet;
     }
 
