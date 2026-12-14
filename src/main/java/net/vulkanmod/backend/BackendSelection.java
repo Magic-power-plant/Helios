@@ -19,7 +19,7 @@ import java.util.Properties;
  * <p>
  * The backend is resolved once per launch, before any mixin is applied, from (highest priority first):
  * the {@code -Dvulkanmod.backend=vulkan|opengl} JVM property, {@code config/vulkanmod_backend.properties},
- * then the default {@link RenderBackend#OPENGL}. Changing the selection only writes the file; the running
+ * then the default {@link RenderBackend#VULKAN}. Changing the selection only writes the file; the running
  * session keeps its backend until the game is restarted.
  * <p>
  * Automatic fallback: a marker file is written when the Vulkan window starts being created and removed once the
@@ -35,7 +35,7 @@ public final class BackendSelection {
     public static final String SYSTEM_PROPERTY = "vulkanmod.backend";
     public static final String VULKAN_INIT_MARKER = "vulkanmod_vulkan_init.marker";
     private static final String KEY = "backend";
-    private static final RenderBackend DEFAULT = RenderBackend.OPENGL;
+    private static final RenderBackend DEFAULT = RenderBackend.VULKAN;
     private static final Logger LOGGER = LogManager.getLogger("VulkanMod");
 
     private static RenderBackend active;
