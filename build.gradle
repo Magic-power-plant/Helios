@@ -67,7 +67,7 @@ minecraft {
                 // BOOT layer: Forge 47.4.10 userdev's ignoreList plus the service jar's name.
                 property 'ignoreList', 'bootstraplauncher,securejarhandler,asm-commons,asm-util,asm-analysis,asm-tree,asm,' +
                         'JarJarFileSystems,client-extra,fmlcore,javafmllanguage,lowcodelanguage,mclanguage,forge-,' +
-                        'VulkanMod-GLRedirectService'
+                        'Helios-GLRedirectService'
             }
         }
     }
@@ -84,7 +84,7 @@ sourceSets.main.java {
 
 tasks.register('validateMixinConfig') {
     group = 'verification'
-    description = 'Checks that compiled top-level mixins are registered in a VulkanMod mixin config.'
+    description = 'Checks that compiled top-level mixins are registered in a Helios mixin config.'
 
     doLast {
         def registeredMixins = [] as Set
@@ -147,7 +147,7 @@ mixin {
     add sourceSets.main, 'vulkanmod.refmap.json'
     // Renderer mixins: applied only with the Vulkan backend (gated by MixinPlugin).
     config 'vulkanmod.mixins.json'
-    // Backend-neutral mixins (VulkanMod settings screen entry): applied with either backend.
+    // Backend-neutral mixins (Helios settings screen entry): applied with either backend.
     config 'vulkanmod.common.mixins.json'
 }
 
@@ -353,7 +353,7 @@ evaluationDependsOn(':GLRedirectService')
 apply from: 'GLRedirectService/gl-contracts.gradle'
 def releaseJar = tasks.register('releaseJar', Jar) {
     group = 'build'
-    description = 'Builds the single installable jar: GL redirect service with the VulkanMod mod embedded.'
+    description = 'Builds the single installable jar: GL redirect service with the Helios mod embedded.'
     dependsOn(tasks.named('publishReobfuscatedForgeArtifact'))
     def serviceJar = project(':GLRedirectService').tasks.named('jar')
     dependsOn(serviceJar)
@@ -376,7 +376,7 @@ def releaseJar = tasks.register('releaseJar', Jar) {
     manifest {
         attributes(
                 'Automatic-Module-Name': 'vulkanmod.glredirect',
-                'Implementation-Title': 'VulkanMod',
+                'Implementation-Title': 'Helios',
                 'Implementation-Version': project.mod_version
         )
     }
@@ -384,7 +384,7 @@ def releaseJar = tasks.register('releaseJar', Jar) {
 
 tasks.register('verifyReleaseJar') {
     group = 'verification'
-    description = 'Checks the release jar declares both services and embeds a loadable VulkanMod mod jar.'
+    description = 'Checks the release jar declares both services and embeds a loadable Helios mod jar.'
     dependsOn(releaseJar)
     doLast {
         def jar = releaseJar.get().archiveFile.get().asFile
@@ -531,6 +531,7 @@ tasks.register('verifyLwjglRuntimePackaging') {
 tasks.named('check').configure {
     dependsOn(tasks.named('verifyLwjglRuntimePackaging'))
     dependsOn(tasks.named('verifyExternalArtifactPackaging'))
+    dependsOn('verifyCpuInfo')
 }
 
 tasks.register('pruneRuntimeJar', Delete) {
@@ -578,10 +579,29 @@ tasks.register('compileFlywheelCompatTests', JavaCompile) {
 
 tasks.register('verifyFlywheelCompat', JavaExec) {
     group = 'verification'
-    description = 'Tests that VulkanMod observes, and never forces, Flywheel backend selection without loading Forge.'
+    description = 'Tests that Helios observes, and never forces, Flywheel backend selection without loading Forge.'
     dependsOn tasks.named('compileFlywheelCompatTests')
     classpath = files(layout.buildDirectory.dir('flywheel-compat-tests/classes'))
     mainClass = 'net.vulkanmod.integration.flywheel.FlywheelCompatAdapterTest'
+    javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(17) }
+}
+
+tasks.register('compileCpuInfoTests', JavaCompile) {
+    dependsOn tasks.named('classes')
+    source = fileTree('tests/cpu-info') { include '**/*.java' }
+    classpath = sourceSets.main.output + sourceSets.main.compileClasspath
+    destinationDirectory = layout.buildDirectory.dir('cpu-info-tests')
+    options.release = 17
+    options.encoding = 'UTF-8'
+    options.compilerArgs += ['-proc:none']
+}
+
+tasks.register('verifyCpuInfo', JavaExec) {
+    group = 'verification'
+    description = 'Tests the CPU information format used by the Vulkan F3 fallback.'
+    dependsOn tasks.named('compileCpuInfoTests')
+    classpath = files(layout.buildDirectory.dir('cpu-info-tests')) + sourceSets.main.output + sourceSets.main.runtimeClasspath
+    mainClass = 'net.vulkanmod.debug.CpuInfoTest'
     javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(17) }
 }
 

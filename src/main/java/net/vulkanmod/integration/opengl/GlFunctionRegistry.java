@@ -95,7 +95,7 @@ public final class GlFunctionRegistry {
         GlFunctionContract contract = contracts.get(name);
         if (contract == null || !contract.advertised()) {
             if (diagnostics.missingRequest(name)) {
-                Initializer.LOGGER.debug("VulkanMod semantic GL provider did not advertise {}", name);
+                Initializer.LOGGER.debug("Helios semantic GL provider did not advertise {}", name);
             }
             addresses.put(name, 0L);
             return 0L;

@@ -2,7 +2,7 @@
 
 The ownership rule is simple:
 
-    VulkanMod owns Vulkan.
+    Helios owns Vulkan.
     The backend addon owns its private implementation state.
     Java owns objects and direct buffers passed to future specialized services.
 
@@ -16,4 +16,4 @@ VkCommandBuffer, VkImage, VkBuffer, VkDeviceMemory, native pointer,
 MemorySegment, JNI reference, fence, semaphore, swapchain, or allocator.
 
 Backend shutdown must release backend-private state. It must not destroy or
-reconfigure VulkanMod resources.
+reconfigure Helios resources.

@@ -72,9 +72,6 @@ public class RenderSection {
 
         int size = TerrainRenderType.VALUES.length * QuadFacing.VALUES.length;
         this.drawParametersArray = new DrawBuffers.DrawParameters[size];
-        for (int i = 0; i < size; ++i) {
-            this.drawParametersArray[i] = new DrawBuffers.DrawParameters();
-        }
     }
 
     public void setOrigin(int x, int y, int z) {
@@ -278,8 +275,6 @@ public class RenderSection {
         if (!ChunkStatusMap.INSTANCE.chunkRenderReady(secX, secZ))
             return null;
 
-        RenderRegion renderRegion = renderRegionCache.createRegion(level, secX, secY, secZ);
-
         boolean flag1 = this.compileStatus.compiledSection == CompiledSection.UNCOMPILED;
         this.refreshSceneIdentity();
         long sceneGeneration = SceneManager.INSTANCE.hasSubscribers() ? incrementSceneGeneration() : 0L;
@@ -288,7 +283,7 @@ public class RenderSection {
         long terrainSurfaceGeneration = terrainSurfaceKey != null
                 ? this.terrainSurfaceState.beginBuild() : 0L;
         this.compileStatus.buildTask = ChunkTask.createBuildTask(
-                this, renderRegion, !flag1 || flag, this.sceneKey, sceneGeneration,
+                this, level, secX, secY, secZ, !flag1 || flag, this.sceneKey, sceneGeneration,
                 terrainSurfaceKey, terrainSurfaceGeneration);
         return this.compileStatus.buildTask;
     }
@@ -395,12 +390,19 @@ public class RenderSection {
 
     public void resetDrawParameters(TerrainRenderType renderType) {
         for (int i = 0; i < QuadFacing.COUNT; ++i) {
-            this.drawParametersArray[renderType.ordinal() * QuadFacing.COUNT + i].reset(this.chunkArea, renderType);
+            DrawBuffers.DrawParameters parameters = this.drawParametersArray[renderType.ordinal() * QuadFacing.COUNT + i];
+            if (parameters != null) parameters.reset(this.chunkArea, renderType);
         }
     }
 
     public DrawBuffers.DrawParameters getDrawParameters(TerrainRenderType renderType, int facing) {
-        return this.drawParametersArray[renderType.ordinal() * QuadFacing.COUNT + facing];
+        int index = renderType.ordinal() * QuadFacing.COUNT + facing;
+        DrawBuffers.DrawParameters parameters = this.drawParametersArray[index];
+        if (parameters == null) {
+            parameters = new DrawBuffers.DrawParameters();
+            this.drawParametersArray[index] = parameters;
+        }
+        return parameters;
     }
 
     public void setChunkArea(ChunkArea chunkArea) {
@@ -485,7 +487,8 @@ public class RenderSection {
 
         for (TerrainRenderType renderType : TerrainRenderType.VALUES) {
             for (QuadFacing facing : QuadFacing.VALUES) {
-                this.getDrawParameters(renderType, facing.ordinal()).reset(this.chunkArea, renderType);
+                DrawBuffers.DrawParameters parameters = this.drawParametersArray[renderType.ordinal() * QuadFacing.COUNT + facing.ordinal()];
+                if (parameters != null) parameters.reset(this.chunkArea, renderType);
             }
         }
     }

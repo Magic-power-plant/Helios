@@ -12,7 +12,7 @@ import net.minecraft.util.Mth;
 import net.vulkanmod.Initializer;
 
 public class WidgetValidationScreen extends Screen {
-    private static final Component TITLE = Component.literal("VulkanMod Widget Validation");
+    private static final Component TITLE = Component.literal("Helios Widget Validation");
     private static final Component HELP_TEXT = Component.literal("Validates sliders, cycling buttons, and scrollable list rendering.");
     private static final Component DONE_TEXT = Component.literal("Done");
     private static final Component SLIDER_LABEL = Component.literal("Slider");

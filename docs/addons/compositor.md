@@ -5,7 +5,7 @@ an owner-bound `ManagedGpuImage`, uploads its pixels through
 `context.gpuResources()`, and registers that image with
 `context.compositor().setWorldSource(image)`.
 
-The source image is sampled by VulkanMod's internal fullscreen compositor at
+The source image is sampled by Helios's internal fullscreen compositor at
 the real world-finalization boundary:
 
 ```text
@@ -54,7 +54,7 @@ The initial format is `GpuImageFormat.RGBA8_UNORM`. The semantic usage set is
 `SAMPLED`, `STORAGE`, and `COMPOSITOR_SOURCE`; Vulkan image usage flags and
 layouts remain internal. CPU upload requires exactly `width * height * 4`
 bytes, copies the input before returning, and reports an opaque completion
-token. Upload and compositor sampling use VulkanMod's graphics-queue command
+token. Upload and compositor sampling use Helios's graphics-queue command
 and fence path in this implementation, so no queue-family ownership transfer
 is needed between those operations. Completion and the frame fence establish
 visibility before sampling and safe retirement. Same-frame typed ray tracing

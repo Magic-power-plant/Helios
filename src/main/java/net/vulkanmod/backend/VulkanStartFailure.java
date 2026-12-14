@@ -22,7 +22,7 @@ import java.util.Locale;
  * the message comes straight from this mod's language file for the language in {@code options.txt}.
  */
 public final class VulkanStartFailure {
-    private static final Logger LOGGER = LogManager.getLogger("VulkanMod");
+    private static final Logger LOGGER = LogManager.getLogger("Helios");
     private static final int MAX_REASON_LENGTH = 400;
     private static boolean reported;
 
@@ -38,7 +38,7 @@ public final class VulkanStartFailure {
         try {
             JsonObject lang = loadLanguage();
             String title = lang.has("vulkanmod.backend.fallback.dialog.title")
-                    ? lang.get("vulkanmod.backend.fallback.dialog.title").getAsString() : "VulkanMod";
+                    ? lang.get("vulkanmod.backend.fallback.dialog.title").getAsString() : "Helios";
             String message = lang.has("vulkanmod.backend.fallback.dialog")
                     ? lang.get("vulkanmod.backend.fallback.dialog").getAsString() : "%s";
             TinyFileDialogs.tinyfd_messageBox(sanitize(title), sanitize(String.format(message, reason(failure))),

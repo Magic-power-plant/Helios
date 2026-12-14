@@ -5,7 +5,7 @@ Use context.events().resourceReload() for a completion notification:
     context.events().resourceReload().register(event ->
         context.logger().info("Resources reloaded: generation {}", event.generation()));
 
-The current Forge adapter registers one client reload listener. VulkanMod
+The current Forge adapter registers one client reload listener. Helios
 delivers ResourceReloadEvent synchronously from that listener's apply phase,
 after the client resource reload has reached the notification boundary. No
 background callback worker is created; addons should keep handlers short and

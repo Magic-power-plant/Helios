@@ -15,6 +15,6 @@ public interface GlCapabilitySource {
     Map<String, String> exclusions();
 
     default String version() {
-        return major() + "." + minor() + " VulkanMod Compatibility";
+        return major() + "." + minor() + " Helios Compatibility";
     }
 }

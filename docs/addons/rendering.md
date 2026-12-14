@@ -21,7 +21,7 @@ context.render().registerStage(RenderStage.AFTER_WORLD, event ->
         context.logger().info("Observed frame {}", event.frame().frameNumber()));
 ```
 
-This API prepares VulkanMod for advanced addons. It does not modify the
+This API prepares Helios for advanced addons. It does not modify the
 renderer: existing render order, chunk rendering, shaders, memory,
 synchronization, swapchain, UI, and submission remain core-owned. Addons must
 not call net.vulkanmod.render or alter Minecraft's render order.

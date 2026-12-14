@@ -21,7 +21,7 @@ public class MixinPlugin implements IMixinConfigPlugin {
         var mods = FMLLoader.getLoadingModList();
         var launch = GlRedirectLaunchState.freeze(FMLLoader.getDist() == Dist.CLIENT, mods == null ? LoadingModList.get() : mods);
         this.openGlBackend = !launch.vulkanBackend();
-        org.apache.logging.log4j.LogManager.getLogger("VulkanModGLRedirect").info(
+        org.apache.logging.log4j.LogManager.getLogger("HeliosGLRedirect").info(
                 "VULKANMOD_GL_REDIRECT stage=mixin decision={}", launch);
         if (openGlBackend) return;
         var plan = launch.plan();

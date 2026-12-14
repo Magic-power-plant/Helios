@@ -11,7 +11,7 @@ import org.apache.logging.log4j.Logger;
 import java.nio.file.Path;
 
 public final class Initializer {
-	public static final Logger LOGGER = LogManager.getLogger("VulkanMod");
+	public static final Logger LOGGER = LogManager.getLogger("Helios");
 
 	private static String VERSION;
 	public static Config CONFIG;
@@ -34,7 +34,7 @@ public final class Initializer {
 
 	public static void initClient(Path configDir, String version) {
 		VERSION = version;
-		LOGGER.info("== VulkanMod ==");
+		LOGGER.info("== Helios ==");
 		net.vulkanmod.gl.VkGlFramebuffer.vanillaTargetAllocation =
 				net.vulkanmod.integration.render.RenderTargetAllocationScope::isAllocating;
 		net.vulkanmod.vulkan.shader.PipelineState.glRowOrderTarget = () -> {
@@ -50,7 +50,7 @@ public final class Initializer {
 
 		ensureRenderConfig(configDir);
 		CONFIG.refreshDefaultVideoModeIfNeeded();
-		LOGGER.info("VulkanMod configuration loaded");
+		LOGGER.info("Helios configuration loaded");
 
 		UpdateChecker.checkForUpdates();
 	}
@@ -60,7 +60,7 @@ public final class Initializer {
 		try {
 			config = Config.load(path);
 		} catch (RuntimeException exception) {
-			LOGGER.warn("Failed to load VulkanMod config '{}'; rewriting defaults", path, exception);
+			LOGGER.warn("Failed to load Helios config '{}'; rewriting defaults", path, exception);
 			config = null;
 		}
 

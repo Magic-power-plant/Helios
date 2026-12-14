@@ -303,7 +303,7 @@ public final class LifecycleValidationHarness {
                 InventoryVisualFixture.prepare(minecraft);
             }
             case CHAT -> {
-                minecraft.gui.getChat().addMessage(Component.literal("VulkanMod lifecycle validation chat"));
+                minecraft.gui.getChat().addMessage(Component.literal("Helios lifecycle validation chat"));
                 minecraft.setScreen(new ChatScreen(""));
             }
             case PAUSE -> {

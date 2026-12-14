@@ -8,7 +8,7 @@ if (context.capabilities().vulkan().isSupported()) {
 }
 ```
 
-API 1.0 exposes only the Vulkan capability and whether VulkanMod is using its
+API 1.0 exposes only the Vulkan capability and whether Helios is using its
 compatibility instance mode. Ray tracing, acceleration structures, mesh
 shaders, shader execution reordering, NVIDIA NGX, DLSS, and FSR are not
 implemented or advertised by this API. Addons must treat unknown future

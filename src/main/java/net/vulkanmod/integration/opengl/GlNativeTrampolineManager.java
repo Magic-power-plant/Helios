@@ -80,7 +80,7 @@ final class GlNativeTrampolineManager implements NativeResource {
                 contract.handler().invoke(context, args, ret);
             } catch (Throwable throwable) {
                 if (diagnostics.callbackFault(contract.name())) {
-                    Initializer.LOGGER.error("VulkanMod semantic GL provider callback fault in {}", contract.name(), throwable);
+                    Initializer.LOGGER.error("Helios semantic GL provider callback fault in {}", contract.name(), throwable);
                 }
                 context.error(GlCompatErrors.GL_INVALID_OPERATION);
                 writeDefault(ret, contract.signature().returnKind());

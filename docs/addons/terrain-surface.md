@@ -7,14 +7,14 @@ API.
 
 ## Publication boundary
 
-VulkanMod captures candidates inside the existing `BuildTask` 16x16x16 block
+Helios captures candidates inside the existing `BuildTask` 16x16x16 block
 traversal. The capture travels with `CompileResult` and is published only after
 `TaskDispatcher` accepts the current section identity and uploads its terrain
 result. A cancelled, stale, reused-section, dismissed-area, or old-world result
 does not publish.
 
 An accepted empty section is still published and invalidates columns previously
-owned by that section. If the owner disappears, VulkanMod probes only the
+owned by that section. If the owner disappears, Helios probes only the
 affected x/z column downward through the current client level; it does not
 retain or rescan every vertical section.
 
@@ -39,7 +39,7 @@ or renderer/GPU objects.
 
 ## Threading and lifecycle
 
-Capture runs on a VulkanMod builder worker. Acceptance and listener publication
+Capture runs on a Helios builder worker. Acceptance and listener publication
 run on the Minecraft renderer/acceptance thread. Listeners must do only cheap
 validation and enqueue work for an addon worker; they must not wait for that
 worker or mutate Minecraft/render state. Listener failures are logged and

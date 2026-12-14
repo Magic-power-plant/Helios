@@ -46,7 +46,7 @@ public final class SdmImGuiRenderer {
         int indexSize = ImDrawData.sizeOfImDrawIdx();
         if (indexSize != 2 && indexSize != 4) throw new UnsupportedOperationException("Unsupported ImDrawIdx size: " + indexSize);
         var io = ImGui.getIO();
-        io.setBackendRendererName("VulkanForge_SDM_ImGui");
+        io.setBackendRendererName("Helios_SDM_ImGui");
         io.addBackendFlags(8); // ImGuiBackendFlags.RendererHasVtxOffset
         initialized = true;
         return true;

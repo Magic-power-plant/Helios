@@ -137,7 +137,7 @@ public final class WorldCompositorManager {
         if (!(publicImage instanceof ManagedGpuImageImpl image)
                 || image.manager() != resourceManager) {
             throw failure(GpuResourceFailure.OWNER_MISMATCH,
-                    "Compositor image was not created by VulkanMod's managed image service");
+                    "Compositor image was not created by Helios's managed image service");
         }
         if (!image.ownerId().equals(ownerId)) {
             throw failure(GpuResourceFailure.OWNER_MISMATCH,

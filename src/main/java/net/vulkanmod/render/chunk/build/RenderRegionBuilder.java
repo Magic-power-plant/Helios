@@ -19,13 +19,15 @@ public class RenderRegionBuilder {
 
     private static final int MAX_CACHE_ENTRIES = 256;
     private final Long2ReferenceLinkedOpenHashMap<LevelChunk> levelChunkCache = new Long2ReferenceLinkedOpenHashMap<>(MAX_CACHE_ENTRIES);
+    private final PalettedContainer<BlockState>[] blockData = createBlockDataArray();
+    private final DataLayer[][] lightData = new DataLayer[RenderRegion.SIZE][2];
 
     @SuppressWarnings("unchecked")
     private static PalettedContainer<BlockState>[] createBlockDataArray() {
         return (PalettedContainer<BlockState>[]) new PalettedContainer<?>[RenderRegion.SIZE];
     }
 
-    public RenderRegion createRegion(Level level, int secX, int secY, int secZ) {
+    public synchronized RenderRegion createRegion(Level level, int secX, int secY, int secZ) {
         LevelChunk levelChunk = getLevelChunk(level, secX, secZ);
         var sections = levelChunk.getSections();
         LevelChunkSection section = sections[level.getSectionIndexFromSectionY(secY)];
@@ -41,10 +43,6 @@ public class RenderRegionBuilder {
         int maxSecX = secX + 1;
         int maxSecZ = secZ + 1;
         int maxSecY = secY + 1;
-
-        PalettedContainer<BlockState>[] blockData = createBlockDataArray();
-
-        DataLayer[][] lightData = new DataLayer[RenderRegion.SIZE][2 /* Light types */];
 
         long biomeZoomSeed = BiomeManagerExtended.of(level.getBiomeManager()).getBiomeZoomSeed();
         BiomeData biomeData = new BiomeData(biomeZoomSeed, minSecX, minSecY, minSecZ);
@@ -67,9 +65,7 @@ public class RenderRegionBuilder {
                     blockData[idx] = values;
 
                     SectionPos pos = SectionPos.of(x, y, z);
-                    DataLayer[] dataLayers = getSectionDataLayers(level, pos);
-
-                    lightData[idx] = dataLayers;
+                    getSectionDataLayers(level, pos, lightData[idx]);
 
                     biomeData.getBiomeData(level, section, relX, relY, relZ);
                 }
@@ -79,9 +75,7 @@ public class RenderRegionBuilder {
         return new RenderRegion(level, secX, secY, secZ, blockData, lightData, biomeData, blockEntityMap);
     }
 
-    private DataLayer[] getSectionDataLayers(Level level, SectionPos pos) {
-        DataLayer[] dataLayers = new DataLayer[2];
-
+    private void getSectionDataLayers(Level level, SectionPos pos, DataLayer[] dataLayers) {
         DataLayer blockDataLayer;
         blockDataLayer = level.getLightEngine().getLayerListener(LightLayer.BLOCK).getDataLayerData(pos);
 
@@ -101,7 +95,6 @@ public class RenderRegionBuilder {
 
         dataLayers[LightLayer.SKY.ordinal()] = skyDataLayer;
 
-        return dataLayers;
     }
 
     private LevelChunk getLevelChunk(Level level, int x, int z) {
@@ -121,11 +114,11 @@ public class RenderRegionBuilder {
         return chunk;
     }
 
-    public void remove(int x, int z) {
+    public synchronized void remove(int x, int z) {
         levelChunkCache.remove(ChunkPos.asLong(x, z));
     }
 
-    public void clear() {
+    public synchronized void clear() {
         this.levelChunkCache.clear();
     }
 }

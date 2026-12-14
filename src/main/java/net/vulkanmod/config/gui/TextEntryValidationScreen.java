@@ -7,7 +7,7 @@ import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
 
 public class TextEntryValidationScreen extends Screen {
-    private static final Component TITLE = Component.literal("VulkanMod Text Entry Validation");
+    private static final Component TITLE = Component.literal("Helios Text Entry Validation");
     private static final Component PREVIEW_LABEL = Component.literal("Preview");
     private static final Component HELP_TEXT = Component.literal("Type here to validate EditBox focus, caret, selection, and text rendering.");
     private static final Component DONE_TEXT = Component.literal("Done");

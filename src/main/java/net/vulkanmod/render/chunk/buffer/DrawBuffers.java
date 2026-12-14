@@ -273,7 +273,7 @@ public class DrawBuffers {
             return;
         }
 
-        ByteBuffer byteBuffer = MemoryUtil.memByteBuffer(CMD_BUFFER_PTR, queue.size() * QuadFacing.COUNT * CMD_STRIDE);
+        ByteBuffer byteBuffer = MemoryUtil.memByteBuffer(CMD_BUFFER_PTR, drawCount * CMD_STRIDE);
         indirectBuffer.recordCopyCmd(byteBuffer.position(0));
         net.vulkanmod.dev.PerformanceProbe.count(net.vulkanmod.dev.PerformanceProbe.Count.DRAWS);
         { long commandStart = net.vulkanmod.dev.PerformanceProbe.start(net.vulkanmod.dev.PerformanceProbe.Cpu.COMMAND_DRAW);

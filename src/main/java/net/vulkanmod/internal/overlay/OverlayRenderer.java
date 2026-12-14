@@ -68,7 +68,7 @@ public final class OverlayRenderer {
             quadVertices = createQuadVertices();
             createQuadBuffers(frames);
         } catch (Throwable failure) {
-            Initializer.LOGGER.warn("VulkanMod standard overlay pipeline initialization failed", failure);
+            Initializer.LOGGER.warn("Helios standard overlay pipeline initialization failed", failure);
             shutdown();
         }
     }

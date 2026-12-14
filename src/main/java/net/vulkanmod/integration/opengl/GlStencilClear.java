@@ -34,7 +34,7 @@ public final class GlStencilClear {
         int effectiveMask = writeMask & 0xFF;
         maskedUnsupportedRequests++;
         if (LOGGED_MASKS.add(effectiveMask)) {
-            Initializer.LOGGER.warn("[VulkanMod/Compat] Partial stencil clear requested: writeMask=0x{} clearValue=0x{}",
+            Initializer.LOGGER.warn("[Helios/Compat] Partial stencil clear requested: writeMask=0x{} clearValue=0x{}",
                     Integer.toHexString(effectiveMask), Integer.toHexString(clearValue & 0xFF));
         }
     }

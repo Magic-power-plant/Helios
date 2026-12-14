@@ -37,7 +37,7 @@ public class VulkanModForge {
                     event.enqueueWork(net.vulkanmod.integration.embeddium.EmbeddiumCompat::onClientSetup));
         });
         if (BackendSelection.isOpenGl()) {
-            LogManager.getLogger("VulkanMod").info("OpenGL backend selected: VulkanMod renderer is disabled for this session");
+            LogManager.getLogger("Helios").info("OpenGL backend selected: Helios renderer is disabled for this session");
             // The VulkanMod settings screen stays available (common mixin config) so the backend can be switched
             // back; it reads and writes the shared settings file.
             DistExecutor.unsafeRunWhenOn(Dist.CLIENT, () -> () -> {

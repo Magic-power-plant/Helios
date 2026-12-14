@@ -86,7 +86,7 @@ the pending payload.
 - A batch texture must be an image created by the same addon owner. The public
   API never exposes a `VkImage`, `VkImageView`, descriptor set, command buffer,
   device, queue, fence, or pipeline handle.
-- Close layer subscriptions and batches during addon shutdown. VulkanMod also
+- Close layer subscriptions and batches during addon shutdown. Helios also
   removes the owner's layer/batch registry during extension shutdown and
   clears it before renderer shutdown.
 
@@ -94,7 +94,7 @@ the pending payload.
 
 `OverlayScissor` provides rectangular framebuffer-space clipping. Circular
 minimap masks remain a later shader/stencil design question; this phase does
-not generate CPU circle geometry. The pipeline and shader are VulkanMod-owned
+not generate CPU circle geometry. The pipeline and shader are Helios-owned
 standard resources, with textured alpha blending, vertex color multiplication,
 and instanced rectangle/UV data. Custom shader replacement is intentionally not
 part of this phase.

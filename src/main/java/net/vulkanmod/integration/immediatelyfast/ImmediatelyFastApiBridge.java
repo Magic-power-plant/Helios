@@ -27,7 +27,7 @@ public final class ImmediatelyFastApiBridge {
         } catch (ReflectiveOperationException | RuntimeException e) {
             throw new IllegalStateException("Could not install ImmediatelyFast's Vulkan API bridge", e);
         }
-        LogManager.getLogger("VulkanMod").info(
+        LogManager.getLogger("Helios").info(
                 "ImmediatelyFast remains loaded; its rendering optimizations and batching API are disabled for the Vulkan backend");
     }
 

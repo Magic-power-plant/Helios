@@ -72,7 +72,7 @@ public final class GlCompatRuntime {
         try {
             install();
         } catch (Throwable failure) {
-            Initializer.LOGGER.error("VulkanMod semantic GL provider activation failed; disabling provider", failure);
+            Initializer.LOGGER.error("Helios semantic GL provider activation failed; disabling provider", failure);
             shutdown();
             return;
         }

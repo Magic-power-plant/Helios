@@ -113,7 +113,7 @@ public class GL11M {
 
     /**
      * Routes the covered stencil clear-value contract into the canonical compatibility state.
-     * @author VulkanMod
+     * @author Helios
      * @reason Keep compatibility stencil clear state truthful without a native OpenGL context.
      */
     @Overwrite(remap = false)
@@ -334,7 +334,7 @@ public class GL11M {
 
     /**
      * Routes the non-separate front-and-back stencil comparison contract.
-     * @author VulkanMod
+     * @author Helios
      * @reason Keep front/back stencil state canonical in the Vulkan renderer.
      */
     @Overwrite(remap = false)
@@ -345,7 +345,7 @@ public class GL11M {
 
     /**
      * Routes the non-separate front-and-back stencil write-mask contract.
-     * @author VulkanMod
+     * @author Helios
      * @reason Keep front/back stencil masks canonical in the Vulkan renderer.
      */
     @Overwrite(remap = false)
@@ -355,7 +355,7 @@ public class GL11M {
 
     /**
      * Routes the non-separate front-and-back stencil operation contract.
-     * @author VulkanMod
+     * @author Helios
      * @reason Keep front/back stencil operations canonical in the Vulkan renderer.
      */
     @Overwrite(remap = false)

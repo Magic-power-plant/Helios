@@ -52,12 +52,12 @@ dependencies {
 }
 
 tasks.named('jar', Jar).configure {
-    archiveBaseName = 'VulkanMod-GLRedirectService'
+    archiveBaseName = 'Helios-GLRedirectService'
     archiveVersion = rootProject.mod_version
     manifest {
         attributes(
                 'Automatic-Module-Name': 'vulkanmod.glredirect',
-                'Implementation-Title': 'VulkanMod GL redirect service',
+                'Implementation-Title': 'Helios GL redirect service',
                 'Implementation-Version': rootProject.mod_version
         )
     }

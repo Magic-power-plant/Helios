@@ -134,7 +134,7 @@ final class EmbeddiumOptionPages {
                     .setEnabledPredicate(() -> option.isAvailable() && option.isActivatable() && values.length > 1)
                     .build();
         }
-        Initializer.LOGGER.warn("No Embeddium control for VulkanMod option {}", option.getName().getString());
+        Initializer.LOGGER.warn("No Embeddium control for Helios option {}", option.getName().getString());
         return null;
     }
 

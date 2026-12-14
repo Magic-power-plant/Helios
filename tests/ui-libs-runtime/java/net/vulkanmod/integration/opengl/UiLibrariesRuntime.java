@@ -45,7 +45,7 @@ import java.util.UUID;
 /** Development-only driver for actual, installed SDM/LDLib screens. No synthetic GL calls or world reuse. */
 @Mod.EventBusSubscriber(modid = "vulkanmod", value = Dist.CLIENT, bus = Mod.EventBusSubscriber.Bus.FORGE)
 public final class UiLibrariesRuntime {
-    private static final Logger LOGGER = LogManager.getLogger("VulkanModUiLibrariesRuntime");
+    private static final Logger LOGGER = LogManager.getLogger("HeliosUiLibrariesRuntime");
     private static final Map<String, Object> EVIDENCE = new LinkedHashMap<>();
     private static final int REQUIRED_FRAMES = 300;
     private static String stage = "NEW";

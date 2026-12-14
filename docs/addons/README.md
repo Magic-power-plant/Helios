@@ -1,14 +1,14 @@
-# VulkanMod addon development
+# Helios addon development
 
-> **Start here to create a VulkanMod addon.**
+> **Start here to create a Helios addon.**
 
-This guide describes the supported public extension API for VulkanMod Forge
+This guide describes the supported public extension API for Helios Forge
 1.20.1. The public namespace is `net.vulkanmod.api.*`. Addons should depend on
 that namespace only; renderer, Vulkan implementation, mixin, and Minecraft
 internals are not addon APIs.
 
 The current Extension API version is **1.9.0**. It is separate from the
-VulkanMod mod version and from the Native Backend API version.
+Helios mod version and from the Native Backend API version.
 
 ## What this API provides
 
@@ -20,7 +20,7 @@ VulkanMod mod version and from the Native Backend API version.
 - Declarative optional device requirements through Forge `modproperties`, with
   runtime-only capability/status observation after device creation.
 - Optional Native Backend API access with explicit lifecycle and no native
-  dependency in VulkanMod core.
+  dependency in Helios core.
 - Owner-bound, fixed-size managed GPU buffers and RGBA8 images with core-managed
   upload completion and deferred destruction.
 - Owner-bound standard Vulkan-native 2D HUD/screen overlays with instanced
@@ -42,7 +42,7 @@ are intentional.
 ## Minimal workflow
 
 1. Create a normal Forge 1.20.1 mod project.
-2. Add the matching VulkanMod JAR as a compile-time dependency and declare a
+2. Add the matching Helios JAR as a compile-time dependency and declare a
    mandatory `vulkanmod` dependency in your `mods.toml`.
 3. Implement `VulkanExtension`.
 4. If the addon needs optional Vulkan device capabilities, declare them in
@@ -52,7 +52,7 @@ are intentional.
    `VulkanModAPI.register(...)`.
 6. Use the supplied `ExtensionContext` to subscribe to events and query
    capabilities.
-7. Build the addon and test it with VulkanMod installed in a normal Forge
+7. Build the addon and test it with Helios installed in a normal Forge
    client.
 
 See [getting-started.md](getting-started.md) for the complete copy-pasteable

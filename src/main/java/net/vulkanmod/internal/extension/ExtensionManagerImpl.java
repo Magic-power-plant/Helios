@@ -69,7 +69,7 @@ public final class ExtensionManagerImpl implements ExtensionManager {
             return false;
         }
         if (registrations.containsKey(metadata.id())) {
-            throw new IllegalArgumentException("Duplicate VulkanMod extension id: " + metadata.id());
+            throw new IllegalArgumentException("Duplicate Helios extension id: " + metadata.id());
         }
 
         Registration registration = new Registration(metadata, extension);
@@ -87,7 +87,7 @@ public final class ExtensionManagerImpl implements ExtensionManager {
         if (this == INSTANCE && !shutdownHookInstalled) {
             shutdownHookInstalled = true;
             Runtime.getRuntime().addShutdownHook(new Thread(ExtensionManagerImpl.INSTANCE::shutdown,
-                    "VulkanMod-extension-shutdown"));
+                    "Helios-extension-shutdown"));
         }
         return true;
     }
@@ -106,7 +106,7 @@ public final class ExtensionManagerImpl implements ExtensionManager {
             initialize(registration);
         }
         events.fireClientReady(new ClientReadyEvent(VulkanModAPI.API_VERSION));
-        logger.info("VulkanMod Extension API {} initialized with {} extension(s)",
+        logger.info("Helios Extension API {} initialized with {} extension(s)",
                 VulkanModAPI.API_VERSION, registrations.size());
     }
 

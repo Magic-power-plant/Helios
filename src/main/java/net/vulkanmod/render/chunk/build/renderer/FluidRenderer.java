@@ -58,6 +58,7 @@ public class FluidRenderer implements FluidRendering.DefaultRenderer {
     private final LightPipeline flatLightPipeline;
 
     private final int[] quadColors = new int[4];
+    private final FallbackFluidHandler fallbackFluidHandler = new FallbackFluidHandler();
     public FluidRenderer(LightPipeline flatLightPipeline, LightPipeline smoothLightPipeline) {
         this.smoothLightPipeline = smoothLightPipeline;
         this.flatLightPipeline = flatLightPipeline;
@@ -122,21 +123,7 @@ public class FluidRenderer implements FluidRendering.DefaultRenderer {
         TextureAtlasSprite flowingSprite = atlas.getSprite(flowingLocation);
         TextureAtlasSprite overlaySprite = overlayLocation != null ? atlas.getSprite(overlayLocation) : null;
 
-        return new FluidRenderHandler() {
-            @Override
-            public TextureAtlasSprite[] getFluidSprites(BlockAndTintGetter view, BlockPos pos, FluidState state) {
-                if (overlaySprite != null) {
-                    return new TextureAtlasSprite[]{stillSprite, flowingSprite, overlaySprite};
-                }
-
-                return new TextureAtlasSprite[]{stillSprite, flowingSprite};
-            }
-
-            @Override
-            public int getFluidColor(BlockAndTintGetter view, BlockPos pos, FluidState state) {
-                return extensions.getTintColor(state, view, pos);
-            }
-        };
+        return fallbackFluidHandler.configure(stillSprite, flowingSprite, overlaySprite, extensions, false);
     }
 
     private FluidRenderHandler createVanillaFluidHandler(FluidState fluidState) {
@@ -147,25 +134,39 @@ public class FluidRenderer implements FluidRendering.DefaultRenderer {
         TextureAtlasSprite flowingSprite = atlas.getSprite(isLava ? LAVA_FLOW : WATER_FLOW);
         TextureAtlasSprite overlaySprite = isLava ? null : atlas.getSprite(WATER_OVERLAY);
 
-        return new FluidRenderHandler() {
-            @Override
-            public TextureAtlasSprite[] getFluidSprites(BlockAndTintGetter view, BlockPos pos, FluidState state) {
-                if (overlaySprite != null) {
-                    return new TextureAtlasSprite[]{stillSprite, flowingSprite, overlaySprite};
-                }
+        return fallbackFluidHandler.configure(stillSprite, flowingSprite, overlaySprite, null, true);
+    }
 
-                return new TextureAtlasSprite[]{stillSprite, flowingSprite};
+    private static final class FallbackFluidHandler implements FluidRenderHandler {
+        private final TextureAtlasSprite[] sprites = new TextureAtlasSprite[3];
+        private IClientFluidTypeExtensions extensions;
+        private boolean vanillaColor;
+
+        private FallbackFluidHandler configure(TextureAtlasSprite still, TextureAtlasSprite flowing,
+                                               TextureAtlasSprite overlay, IClientFluidTypeExtensions extensions,
+                                               boolean vanillaColor) {
+            this.sprites[0] = still;
+            this.sprites[1] = flowing;
+            this.sprites[2] = overlay;
+            this.extensions = extensions;
+            this.vanillaColor = vanillaColor;
+            return this;
+        }
+
+        @Override
+        public TextureAtlasSprite[] getFluidSprites(BlockAndTintGetter view, BlockPos pos, FluidState state) {
+            return this.sprites;
+        }
+
+        @Override
+        public int getFluidColor(BlockAndTintGetter view, BlockPos pos, FluidState state) {
+            if (!this.vanillaColor) {
+                return this.extensions.getTintColor(state, view, pos);
             }
-
-            @Override
-            public int getFluidColor(BlockAndTintGetter view, BlockPos pos, FluidState state) {
-                if (state.is(FluidTags.WATER)) {
-                    return view.getBlockTint(pos, BiomeColors.WATER_COLOR_RESOLVER);
-                }
-
-                return 0xFFFFFFFF;
-            }
-        };
+            return state.is(FluidTags.WATER)
+                    ? view.getBlockTint(pos, BiomeColors.WATER_COLOR_RESOLVER)
+                    : 0xFFFFFFFF;
+        }
     }
 
     private boolean isFaceOccludedByState(BlockGetter blockGetter, float h, Direction direction, BlockPos blockPos, BlockState blockState) {
@@ -496,34 +497,47 @@ public class FluidRenderer implements FluidRendering.DefaultRenderer {
 
     private float calculateAverageHeight(BlockAndTintGetter blockAndTintGetter, Fluid fluid, float f, float g, float h, BlockPos blockPos) {
         if (!(h >= 1.0F) && !(g >= 1.0F)) {
-            float[] fs = new float[2];
+            float weightedHeight = 0.0F;
+            float weight = 0.0F;
             if (h > 0.0F || g > 0.0F) {
                 float i = this.getHeight(blockAndTintGetter, fluid, blockPos);
                 if (i >= 1.0F) {
                     return 1.0F;
                 }
-
-                this.addWeightedHeight(fs, i);
+                if (i >= 0.8F) {
+                    weightedHeight += i * 10.0F;
+                    weight += 10.0F;
+                } else if (i >= 0.0F) {
+                    weightedHeight += i;
+                    weight += 1.0F;
+                }
             }
 
-            this.addWeightedHeight(fs, f);
-            this.addWeightedHeight(fs, h);
-            this.addWeightedHeight(fs, g);
-            return fs[0] / fs[1];
+            if (f >= 0.8F) {
+                weightedHeight += f * 10.0F;
+                weight += 10.0F;
+            } else if (f >= 0.0F) {
+                weightedHeight += f;
+                weight += 1.0F;
+            }
+            if (h >= 0.8F) {
+                weightedHeight += h * 10.0F;
+                weight += 10.0F;
+            } else if (h >= 0.0F) {
+                weightedHeight += h;
+                weight += 1.0F;
+            }
+            if (g >= 0.8F) {
+                weightedHeight += g * 10.0F;
+                weight += 10.0F;
+            } else if (g >= 0.0F) {
+                weightedHeight += g;
+                weight += 1.0F;
+            }
+            return weightedHeight / weight;
         } else {
             return 1.0F;
         }
-    }
-
-    private void addWeightedHeight(float[] fs, float f) {
-        if (f >= 0.8F) {
-            fs[0] += f * 10.0F;
-            fs[1] += 10.0F;
-        } else if (f >= 0.0F) {
-            fs[0] += f;
-            fs[1]++;
-        }
-
     }
 
     private float getHeight(BlockAndTintGetter blockAndTintGetter, Fluid fluid, BlockPos blockPos) {

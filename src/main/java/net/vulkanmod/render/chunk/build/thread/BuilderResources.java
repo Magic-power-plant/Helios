@@ -5,6 +5,7 @@ import net.vulkanmod.render.chunk.RenderSection;
 import net.vulkanmod.render.chunk.build.renderer.BlockRenderer;
 import net.vulkanmod.render.chunk.build.renderer.FluidRenderer;
 import net.vulkanmod.render.chunk.build.RenderRegion;
+import net.vulkanmod.render.chunk.build.RenderRegionBuilder;
 import net.vulkanmod.render.chunk.build.color.TintCache;
 import net.vulkanmod.render.chunk.build.light.LightMode;
 import net.vulkanmod.render.chunk.build.light.LightPipeline;
@@ -17,6 +18,7 @@ import net.vulkanmod.render.chunk.build.light.smooth.SmoothLightPipeline;
 public class BuilderResources {
     public final ThreadBuilderPack builderPack = new ThreadBuilderPack();
     public final TintCache tintCache = new TintCache();
+    public final RenderRegionBuilder regionBuilder = new RenderRegionBuilder();
 
     public final BlockRenderer blockRenderer;
     public final FluidRenderer fluidRenderer;

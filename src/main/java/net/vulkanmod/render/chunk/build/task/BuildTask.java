@@ -1,6 +1,7 @@
 package net.vulkanmod.render.chunk.build.task;
 
 import net.minecraft.client.Minecraft;
+import net.minecraft.world.level.Level;
 import net.minecraft.client.renderer.ItemBlockRenderTypes;
 import net.minecraft.client.renderer.blockentity.BlockEntityRenderer;
 import net.minecraft.client.renderer.chunk.VisGraph;
@@ -35,17 +36,22 @@ import java.util.EnumMap;
 public class BuildTask extends ChunkTask {
     @Nullable
     protected RenderRegion region;
+    private final Level level;
+    private final int sectionX, sectionY, sectionZ;
 
     private final SceneSectionKey sceneKey;
     private final long sceneGeneration;
     private final TerrainSurfaceSectionKey terrainSurfaceKey;
     private final long terrainSurfaceGeneration;
 
-    public BuildTask(RenderSection renderSection, RenderRegion renderRegion, boolean highPriority,
+    public BuildTask(RenderSection renderSection, Level level, int sectionX, int sectionY, int sectionZ, boolean highPriority,
                      SceneSectionKey sceneKey, long sceneGeneration,
                      TerrainSurfaceSectionKey terrainSurfaceKey, long terrainSurfaceGeneration) {
         super(renderSection);
-        this.region = renderRegion;
+        this.level = level;
+        this.sectionX = sectionX;
+        this.sectionY = sectionY;
+        this.sectionZ = sectionZ;
         this.highPriority = highPriority;
         this.sceneKey = sceneKey;
         this.sceneGeneration = sceneGeneration;
@@ -64,6 +70,8 @@ public class BuildTask extends ChunkTask {
         if (this.cancelled.get()) {
             return Result.CANCELLED;
         }
+
+        this.region = builderResources.regionBuilder.createRegion(level, sectionX, sectionY, sectionZ);
 
         Vec3 vec3 = WorldRenderer.getCameraPos();
         float x = (float) vec3.x;

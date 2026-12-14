@@ -18,6 +18,8 @@ import net.vulkanmod.render.chunk.buffer.UploadManager;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.Queue;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicInteger;
 
 public class TaskDispatcher {
     private final Queue<CompileResult> compileResults = Queues.newLinkedBlockingDeque();
@@ -29,6 +31,9 @@ public class TaskDispatcher {
     private int idleThreads;
     private final Queue<ChunkTask> highPriorityTasks = Queues.newConcurrentLinkedQueue();
     private final Queue<ChunkTask> lowPriorityTasks = Queues.newConcurrentLinkedQueue();
+    private final ConcurrentHashMap<RenderSection, ChunkTask> pendingTasks = new ConcurrentHashMap<>();
+    private final AtomicInteger consecutiveHighPriority = new AtomicInteger();
+    private static final int HIGH_PRIORITY_BUDGET = 8;
 
     public TaskDispatcher() {
         this.fixedBuffers = new ThreadBuilderPack();
@@ -93,13 +98,24 @@ public class TaskDispatcher {
             if (task == null)
                 continue;
 
-            task.runTask(builderResources);
+            try {
+                task.runTask(builderResources);
+            } finally {
+                pendingTasks.remove(task.section, task);
+            }
         }
     }
 
     public void schedule(ChunkTask chunkTask) {
         if (chunkTask == null)
             return;
+
+        ChunkTask previous = pendingTasks.put(chunkTask.section, chunkTask);
+        if (previous != null) {
+            previous.cancel();
+            highPriorityTasks.remove(previous);
+            lowPriorityTasks.remove(previous);
+        }
 
         if (chunkTask.highPriority) {
             this.highPriorityTasks.offer(chunkTask);
@@ -115,12 +131,28 @@ public class TaskDispatcher {
 
     @Nullable
     private ChunkTask pollTask() {
-        ChunkTask task = this.highPriorityTasks.poll();
-
-        if (task == null)
-            task = this.lowPriorityTasks.poll();
-
+        ChunkTask task = null;
+        if (consecutiveHighPriority.get() < HIGH_PRIORITY_BUDGET) {
+            task = pollCurrent(this.highPriorityTasks);
+            if (task != null) consecutiveHighPriority.incrementAndGet();
+        }
+        if (task == null) {
+            task = pollCurrent(this.lowPriorityTasks);
+            if (task != null) consecutiveHighPriority.set(0);
+        }
+        if (task == null) {
+            task = pollCurrent(this.highPriorityTasks);
+            if (task != null) consecutiveHighPriority.incrementAndGet();
+        }
         return task;
+    }
+
+    private ChunkTask pollCurrent(Queue<ChunkTask> queue) {
+        ChunkTask task;
+        while ((task = queue.poll()) != null) {
+            if (!task.cancelled.get() && pendingTasks.get(task.section) == task) return task;
+        }
+        return null;
     }
 
     public void stopThreads() {
@@ -286,6 +318,7 @@ public class TaskDispatcher {
                 chunkTask.cancel();
             }
         }
+        pendingTasks.clear();
     }
 
     public String getStats() {
@@ -295,5 +328,14 @@ public class TaskDispatcher {
 
     public BuilderResources[] getResourcesArray() {
         return resources;
+    }
+
+    public void removeRegionCache(int x, int z) {
+        BuilderResources[] currentResources = this.resources;
+        if (currentResources != null) {
+            for (BuilderResources builderResources : currentResources) {
+                builderResources.regionBuilder.remove(x, z);
+            }
+        }
     }
 }

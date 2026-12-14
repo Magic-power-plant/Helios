@@ -125,7 +125,7 @@ public final class OverlayManager {
             try {
                 entry.layer.render(context, drawList);
             } catch (Throwable throwable) {
-                Initializer.LOGGER.error("VulkanMod overlay layer failed for owner {} at stage {}",
+                Initializer.LOGGER.error("Helios overlay layer failed for owner {} at stage {}",
                         entry.ownerId, stage, throwable);
             }
         }

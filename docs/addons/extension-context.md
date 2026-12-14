@@ -36,7 +36,7 @@ Device requirements are declared from the optional
 `onInitialize`, `context.deviceRequirements()` exposes the resulting status,
 diagnostic, lookup, and immutable capability snapshot. The deprecated Java
 declaration methods do not recreate the logical device. Unsupported optional
-requirements are reported to the addon and do not reject VulkanMod's normal
+requirements are reported to the addon and do not reject Helios's normal
 renderer.
 
 `gpuResources()` is additive and has an unavailable default for older external
@@ -64,7 +64,7 @@ owned by the same extension and composes it over the world before hand and GUI
 overlays. It does not expose Vulkan handles or command recording.
 
 `shaderLoader()` is the supported loader-independent handoff in Extension API
-1.9.0. VulkanMod does not discover, parse, compile, or activate shader packs.
+1.9.0. Helios does not discover, parse, compile, or activate shader packs.
 An addon may claim the single slot and use the existing public context
 services for resource reloads, managed RGBA8 image allocation/uploads,
 render-stage observation, and world-image composition. This is an external

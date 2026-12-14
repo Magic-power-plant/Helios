@@ -1,7 +1,7 @@
 # Rendering extension API
 
 The rendering API is split into observational hooks and explicitly scoped GPU
-services. VulkanMod remains the owner of rendering order, resources,
+services. Helios remains the owner of rendering order, resources,
 synchronization, and submission. Addons use public contracts and never receive
 renderer or Vulkan handles.
 

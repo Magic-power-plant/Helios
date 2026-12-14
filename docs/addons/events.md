@@ -6,7 +6,7 @@ Register a client-ready listener from `onInitialize`:
 
 ```java
 context.events().client().onReady(event ->
-        context.logger().info("VulkanMod API ready: {}", event.apiVersion()));
+        context.logger().info("Helios API ready: {}", event.apiVersion()));
 ```
 
 This event fires after accepted extensions have initialized. If an extension

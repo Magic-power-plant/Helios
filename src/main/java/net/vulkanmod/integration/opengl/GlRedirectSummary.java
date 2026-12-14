@@ -24,7 +24,7 @@ public final class GlRedirectSummary {
     private static void onScreenInit(ScreenEvent.Init.Post event) {
         if (logged || !(event.getScreen() instanceof TitleScreen)) return;
         logged = true;
-        var logger = LogManager.getLogger("VulkanModGLRedirect");
+        var logger = LogManager.getLogger("HeliosGLRedirect");
         String candidates = System.getProperty(PREFIX + "candidates");
         if (candidates == null) {
             logger.info("VULKANMOD_GL_REDIRECT_SUMMARY service=absent (no scan ran: service jar not loaded or disabled)");

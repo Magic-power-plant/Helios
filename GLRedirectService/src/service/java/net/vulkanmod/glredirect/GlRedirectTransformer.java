@@ -12,7 +12,7 @@ import java.util.stream.Collectors;
 
 /** Applies the shared rewrite contract to the scanned candidate classes, behind the cold-switch backend gates. */
 final class GlRedirectTransformer implements ITransformer<ClassNode> {
-    private static final Logger LOGGER = LogManager.getLogger("VulkanModGLRedirect");
+    private static final Logger LOGGER = LogManager.getLogger("HeliosGLRedirect");
     private final GlCandidateScanner scanner;
 
     private final GlCallRewriter rewriter;

@@ -1,6 +1,6 @@
 # World extraction boundary
 
-VulkanMod exposes two related but distinct read-only data surfaces:
+Helios exposes two related but distinct read-only data surfaces:
 
 - `FrameContext` provides safe player/world metadata and the legacy `ChunkInfo`,
   `EntityInfo`, and `BlockMaterialInfo` vocabulary. It does not enumerate

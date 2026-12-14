@@ -1,8 +1,8 @@
 # Compatibility
 
-The API targets VulkanMod Forge 1.20.1 and Java 17. Addons should:
+The API targets Helios Forge 1.20.1 and Java 17. Addons should:
 
-- declare VulkanMod as a mandatory Forge dependency;
+- declare the `vulkanmod` mod ID as a mandatory Forge dependency;
 - compile against the exact API version they support;
 - use `VulkanModAPI.API_VERSION` when they intentionally require the current
   API at build time;

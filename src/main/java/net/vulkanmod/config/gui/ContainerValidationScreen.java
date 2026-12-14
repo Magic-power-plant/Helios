@@ -41,7 +41,7 @@ public class ContainerValidationScreen extends ContainerScreen {
         container.setItem(20, new ItemStack(Items.LAPIS_LAZULI, 21));
 
         ChestMenu menu = ChestMenu.threeRows(0, player.getInventory(), container);
-        return new ContainerValidationScreen(menu, player.getInventory(), Component.literal("VulkanMod Container Validation"), tooltipPreviewStack);
+        return new ContainerValidationScreen(menu, player.getInventory(), Component.literal("Helios Container Validation"), tooltipPreviewStack);
     }
 
     @Override

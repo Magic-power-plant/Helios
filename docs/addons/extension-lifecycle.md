@@ -5,17 +5,17 @@ The lifecycle has two independent tracks:
 Static pre-device track:
 
 1. Forge scans mod files and parses each mod's `modproperties.<modId>` table.
-2. VulkanMod reads the parsed metadata and inserts typed optional requirements.
+2. Helios reads the parsed metadata and inserts typed optional requirements.
 3. The requirement registry seals before `DeviceManager` negotiates the logical
    device.
 
 Java extension track:
 
 1. Forge constructs the addon and it calls `VulkanModAPI.register`.
-2. VulkanMod validates the metadata API version and stores the registration.
+2. Helios validates the metadata API version and stores the registration.
 3. Accepted extensions receive `VulkanExtension.onInitialize(context)` once.
 4. The extension consumes the resolved device capability/status results.
-5. VulkanMod calls `onShutdown()` during its extension-runtime shutdown hook.
+5. Helios calls `onShutdown()` during its extension-runtime shutdown hook.
 
 The pre-device guarantee applies to static metadata discovery before registry
 sealing. It does not depend on the relative timing of addon Java construction

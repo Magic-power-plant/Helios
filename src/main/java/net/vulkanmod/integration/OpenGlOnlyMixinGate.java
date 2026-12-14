@@ -9,7 +9,7 @@ import java.util.regex.Pattern;
 
 public final class OpenGlOnlyMixinGate {
     private static final Pattern LEGACY = Pattern.compile("(^|[.])(iris|oculus|iris_like)[.]", Pattern.CASE_INSENSITIVE);
-    private static final System.Logger LOG = System.getLogger("VulkanMod");
+    private static final System.Logger LOG = System.getLogger("Helios");
     private static boolean registered;
 
     private OpenGlOnlyMixinGate() {}

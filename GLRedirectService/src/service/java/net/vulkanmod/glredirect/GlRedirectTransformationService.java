@@ -27,7 +27,7 @@ import java.util.Set;
  */
 public final class GlRedirectTransformationService implements ITransformationService {
     public static final String DISABLED_FLAG = "vulkanmod.glRedirect.disabled";
-    private static final Logger LOGGER = LogManager.getLogger("VulkanModGLRedirect");
+    private static final Logger LOGGER = LogManager.getLogger("HeliosGLRedirect");
     private static final Set<String> SKIPPED_MODS = Set.of("minecraft", "forge");
     private static final String OWN_MOD = "vulkanmod";
 

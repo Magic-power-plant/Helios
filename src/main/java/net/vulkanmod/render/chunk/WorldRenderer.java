@@ -782,6 +782,7 @@ public class WorldRenderer {
         if (this.sectionGrid != null) {
             this.sectionGrid.setDirty(x, y, z, flag);
             this.renderRegionCache.remove(x, z);
+            this.taskDispatcher.removeRegionCache(x, z);
         }
     }
 
@@ -796,6 +797,7 @@ public class WorldRenderer {
         target.setDirty(flag);
         this.scheduleGraphUpdate();
         this.renderRegionCache.remove(x, z);
+        this.taskDispatcher.removeRegionCache(x, z);
         return true;
     }
 

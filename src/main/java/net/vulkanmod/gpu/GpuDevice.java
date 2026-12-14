@@ -62,6 +62,7 @@ public final class GpuDevice {
             instance.backend.close();
             instance = null;
         }
+        LegacyPipelines.clearAll();
         // Keep immutable metadata for compatibility queries during the remaining shutdown callbacks.
     }
 

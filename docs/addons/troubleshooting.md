@@ -20,8 +20,8 @@ extension has initialized. Stage IDs are strings; log the observed
 
 ### A class cannot be found at runtime
 
-Do not bundle a second VulkanMod JAR. Use VulkanMod as `compileOnly` in the
-addon and install one matching VulkanMod JAR beside the addon in `mods/`.
+Do not bundle a second Helios JAR. Use Helios as `compileOnly` in the
+addon and install one matching Helios JAR beside the addon in `mods/`.
 
 ### An API is missing
 

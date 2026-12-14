@@ -1,7 +1,7 @@
 # Declarative device negotiation
 
 Phase 3A uses Forge's parsed `modproperties` metadata to declare optional
-Vulkan device capabilities before VulkanMod creates the logical device. The
+Vulkan device capabilities before Helios creates the logical device. The
 provider's Java classes do not need to be instantiated for discovery.
 
 ## Metadata declaration
@@ -19,8 +19,8 @@ vulkanmod_device_requirements="ray_tracing_pipeline"
 ```
 
 Forge 47.4.10 exposes this table through `IModInfo.getModProperties()`.
-VulkanMod reads that parsed map before `DeviceManager.init()` seals the device
-requirement registry. The metadata owner is the Forge `modId`; the VulkanMod
+Helios reads that parsed map before `DeviceManager.init()` seals the device
+requirement registry. The metadata owner is the Forge `modId`; the Helios
 extension ID should normally use the same value.
 
 The value is a comma-separated string. Tokens are trimmed and compared
@@ -79,7 +79,7 @@ Forge scans mod files
     ↓
 FMLLoader.getLoadingModList().getMods() / IModInfo.getModProperties()
     ↓
-VulkanMod translates metadata into typed requirements
+Helios translates metadata into typed requirements
     ↓
 DeviceRequirementRegistry remains OPEN
     ↓
@@ -100,7 +100,7 @@ The later `ModList` view is used only as a fallback when the loading list is no
 longer available at the discovery boundary.
 
 All requirements are optional. Unsupported hardware or unavailable capability
-discovery does not reject VulkanMod's normal renderer or change physical-device
+discovery does not reject Helios's normal renderer or change physical-device
 selection.
 
 ## Boundaries

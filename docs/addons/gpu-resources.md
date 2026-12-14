@@ -1,7 +1,7 @@
 # Managed GPU resources
 
 The managed GPU service provides a controlled bridge from an addon to
-VulkanMod-owned GPU memory. `ExtensionContext.gpuResources()` returns an
+Helios-owned GPU memory. `ExtensionContext.gpuResources()` returns an
 owner-bound `GpuResourceAccess`; the owner is taken from `ExtensionMetadata.id()`
 and cannot be supplied by the addon during allocation.
 
@@ -42,7 +42,7 @@ destination range is checked with overflow-safe fixed-size arithmetic. An
 oversized upload is rejected; the buffer is never resized.
 
 `GpuCompletion.Status` is `PENDING`, `COMPLETE`, or `FAILED`. The token is
-opaque and remains safe to inspect after VulkanMod recycles its internal command
+opaque and remains safe to inspect after Helios recycles its internal command
 buffer and fence. Phase 3B intentionally provides status inspection only; it
 does not provide a general blocking wait.
 
@@ -116,7 +116,7 @@ GpuCompletion upload = context.gpuResources().upload(image, pixels);
 The upload requires exactly `width * height * 4` bytes, copies the caller's
 remaining bytes before returning, and reports an opaque `PENDING`, `COMPLETE`,
 or `FAILED` token. The caller does not provide or observe an image layout,
-queue, descriptor, native handle, or command buffer. VulkanMod transitions the
+queue, descriptor, native handle, or command buffer. Helios transitions the
 image from its internal upload state to shader-read state only after the
 graphics-queue upload completion is visible to the compositor.
 

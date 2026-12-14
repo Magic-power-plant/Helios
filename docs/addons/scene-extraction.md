@@ -19,7 +19,7 @@ logical unsigned 32-bit index; convert a read value with
 `Integer.toUnsignedLong(value)` when a `long` is required. Buffer accessors
 return read-only views and copy their source data defensively.
 
-Terrain quads are converted to a triangle list using VulkanMod observed
+Terrain quads are converted to a triangle list using Helios observed
 quad winding: `(0,1,2)` and `(2,3,0)`. The stable semantic layers are
 `SOLID`, `CUTOUT_MIPPED`, `CUTOUT`, `TRANSLUCENT`, `WATER`, and `TRIPWIRE`.
 They are labels, not Forge `RenderType` instances or material promises. The

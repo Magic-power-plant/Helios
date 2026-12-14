@@ -10,11 +10,11 @@ ExtensionContext.advancedVulkan exposes high-level read-only information only:
 - support queries for the currently recognized feature names:
   samplerAnisotropy, logicOp, geometryShader, multiDrawIndirect,
   wideLines, and shaderDrawParameters;
-- physical-memory heap totals and VulkanMod's tracked allocation totals.
+- physical-memory heap totals and Helios's tracked allocation totals.
 
 Unknown format or feature names return false. Optional device, queue, and
 memory descriptions may be empty when Vulkan has not reached a usable state.
-The allocation values are VulkanMod's tracking values, not a complete
+The allocation values are Helios's tracking values, not a complete
 accounting of every native allocation. Memory heap totals count each heap once
 per property category.
 

@@ -1,6 +1,6 @@
 # Independent shader-loader integration
 
-VulkanMod does not ship a bundled shader-pack loader. Shader-pack discovery,
+Helios does not ship a bundled shader-pack loader. Shader-pack discovery,
 parsing, source transformation, compilation, pipeline selection, and pack
 configuration belong to an independent addon. The handoff below is part of the
 current Extension API 1.9.0.
@@ -42,10 +42,10 @@ resources, native libraries, or shader packs on behalf of the addon.
 
 The claim is intentionally an ownership boundary, not a renderer-internals
 escape hatch. The addon must use the public `ResourceAccess`,
-`GpuResourceAccess`, render hooks, and `CompositorAccess` contracts. VulkanMod
+`GpuResourceAccess`, render hooks, and `CompositorAccess` contracts. Helios
 does not expose native handles, command buffers, synchronization objects,
 shader replacement hooks, or arbitrary command recording. This keeps the
-shader-off renderer and the rest of the public VulkanMod extension API stable
+shader-off renderer and the rest of the public Helios extension API stable
 while allowing an independent addon to own its loader and presentation policy.
 
 `ShaderLoaderAccess.capabilities()` reports the implemented handoff precisely:
@@ -71,11 +71,11 @@ checked, and a failed or closed source falls back to the normal world path.
 The addon should close its compositor registration before closing its image,
 and release both on reload, resize, dimension changes, and shutdown. The
 coordinate facts used by that handoff are available from
-`context.render().coordinateContract()`; VulkanMod does not provide a generic
+`context.render().coordinateContract()`; Helios does not provide a generic
 Y-flip helper.
 
 The runnable public-only sample is
 [`examples/ExternalShaderLoaderImageExample.java`](examples/ExternalShaderLoaderImageExample.java).
 The example is intentionally limited to the public API boundary and does not
-import VulkanMod internals. It does not claim shader compilation, programmable
+import Helios internals. It does not claim shader compilation, programmable
 passes, or a full shader-pack loader.

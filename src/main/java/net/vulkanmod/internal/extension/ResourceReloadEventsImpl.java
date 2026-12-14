@@ -42,7 +42,7 @@ final class ResourceReloadEventsImpl implements ResourceReloadEvents {
             try {
                 listener.accept(event);
             } catch (RuntimeException exception) {
-                logger.error("VulkanMod extension listener failed during resource reload", exception);
+                logger.error("Helios extension listener failed during resource reload", exception);
             }
         }
     }

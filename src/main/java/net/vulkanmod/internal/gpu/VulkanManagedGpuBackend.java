@@ -12,7 +12,7 @@ final class VulkanManagedGpuBackend implements ManagedGpuBackend {
     @Override
     public Object allocate(long size, int usageFlags) {
         if (MemoryTypes.GPU_MEM == null) {
-            throw new IllegalStateException("VulkanMod device-local memory type is unavailable");
+            throw new IllegalStateException("Helios device-local memory type is unavailable");
         }
         Buffer buffer = new Buffer(usageFlags, MemoryTypes.GPU_MEM);
         buffer.createBuffer(size);

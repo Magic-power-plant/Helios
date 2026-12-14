@@ -20,12 +20,12 @@ The normal path is:
                          \-> FAILED
     ACTIVE/DEGRADED -> SHUTTING_DOWN -> SHUTDOWN
 
-Initialization can be retried after FAILED. VulkanMod invokes registered
+Initialization can be retried after FAILED. Helios invokes registered
 backend shutdown during addon shutdown, clears registrations, and deactivates
 the access object. A retained ExtensionContext must not be used after
 onShutdown.
 
-When VulkanMod's extension/native-backend lifecycle is deactivated, registered
+When Helios's extension/native-backend lifecycle is deactivated, registered
 backends are given an opportunity to shut down before their registrations are
 discarded. Deactivation first prevents new registration and initialization,
 then processes the existing registrations. A discovered-but-never-initialized

@@ -9,7 +9,7 @@ ExtensionMetadata.of("my_addon", "My Addon", "1.0.0", "1.0.0");
 
 Compatibility follows the API's semantic version: the major version must
 match, and the requested minor/patch version must not be newer than the
-installed API. A newer major version is incompatible. VulkanMod returns
+installed API. A newer major version is incompatible. Helios returns
 `false` from registration for an incompatible requirement and logs the reason.
 
 Major versions may remove or change contracts. Minor versions add compatible
@@ -33,7 +33,7 @@ and semantic flags after the corresponding Vulkan terrain build is accepted.
 Existing 1.0 through 1.7 addons remain compatible because the context method
 has an unavailable default.
 API `1.9.0` adds the optional `ExtensionContext.shaderLoader()` ownership
-handoff. VulkanMod does not discover, parse, compile, or activate shader packs;
+handoff. Helios does not discover, parse, compile, or activate shader packs;
 an independent addon may claim the single slot and publish an uploaded managed
 world image using the existing public context services. The public API does
 not provide arbitrary shader compilation, dispatch, pass insertion, G-buffer,
@@ -42,4 +42,4 @@ supported by API 1.9.0 alone. Existing 1.0 through 1.8 addons remain
 compatible because the context method has an unavailable default.
 Patch versions correct implementation or documentation defects
 without changing the contract. Addons should keep their own extension version
-independent from the VulkanMod API version.
+independent from the Helios API version.

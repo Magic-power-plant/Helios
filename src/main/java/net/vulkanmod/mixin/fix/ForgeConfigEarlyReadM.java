@@ -25,7 +25,7 @@ import java.util.concurrent.ConcurrentHashMap;
  */
 @Mixin(value = ForgeConfigSpec.ConfigValue.class, remap = false)
 public abstract class ForgeConfigEarlyReadM {
-    @Unique private static final Logger VULKANMOD$LOGGER = LogManager.getLogger("VulkanMod");
+    @Unique private static final Logger VULKANMOD$LOGGER = LogManager.getLogger("Helios");
     @Unique private static final Set<String> VULKANMOD$REPORTED = ConcurrentHashMap.newKeySet();
 
     @Shadow @Final private List<String> path;

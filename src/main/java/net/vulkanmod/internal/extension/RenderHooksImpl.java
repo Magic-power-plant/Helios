@@ -65,7 +65,7 @@ final class RenderHooksImpl implements RenderHooks {
             try {
                 listener.accept(event);
             } catch (RuntimeException exception) {
-                logger.error("VulkanMod extension listener failed during render stage {}", exception,
+                logger.error("Helios extension listener failed during render stage {}", exception,
                         event.stage());
             }
         }

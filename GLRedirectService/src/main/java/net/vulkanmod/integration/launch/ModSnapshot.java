@@ -47,7 +47,7 @@ public record ModSnapshot(Map<String, Entry> entries, boolean failed) {
             }
             return new ModSnapshot(entries, false);
         } catch (RuntimeException failure) {
-            LogManager.getLogger("VulkanMod").warn("Incomplete Forge compatibility metadata", failure);
+            LogManager.getLogger("Helios").warn("Incomplete Forge compatibility metadata", failure);
             return new ModSnapshot(entries, true);
         }
     }

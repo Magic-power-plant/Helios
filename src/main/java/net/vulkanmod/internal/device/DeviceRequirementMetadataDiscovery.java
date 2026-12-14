@@ -40,18 +40,18 @@ public final class DeviceRequirementMetadataDiscovery {
             List<ModMetadata> mods = loadModMetadata();
             if (mods == null) {
                 Initializer.LOGGER.warn(
-                        "VulkanMod device metadata discovery is waiting for Forge's parsed mod list");
+                        "Helios device metadata discovery is waiting for Forge's parsed mod list");
                 return report;
             }
             report = discover(mods, DeviceRequirementRegistry.INSTANCE);
             discovered = true;
             Initializer.LOGGER.info(
-                    "VulkanMod device metadata discovery: scanned {} mod(s), found {} provider(s), "
+                    "Helios device metadata discovery: scanned {} mod(s), found {} provider(s), "
                             + "accepted {} requirement(s), ignored {} invalid value(s)",
                     report.scannedMods(), report.providers(), report.requirements(), report.invalidValues());
         } catch (RuntimeException exception) {
             Initializer.LOGGER.warn(
-                    "VulkanMod device metadata discovery was unavailable; optional requirements were not added",
+                    "Helios device metadata discovery was unavailable; optional requirements were not added",
                     exception);
             report = new DiscoveryReport(0, 0, 0, 0);
         }
@@ -99,7 +99,7 @@ public final class DeviceRequirementMetadataDiscovery {
             invalidValues += parsed.invalidValues();
             if (parsed.invalidValues() > 0) {
                 Initializer.LOGGER.warn(
-                        "Ignoring {} invalid VulkanMod device requirement value(s) from mod '{}'",
+                        "Ignoring {} invalid Helios device requirement value(s) from mod '{}'",
                         parsed.invalidValues(), mod.modId());
             }
 

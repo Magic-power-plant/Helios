@@ -106,7 +106,7 @@ final class VulkanModEventsImpl implements VulkanModEvents {
     }
 
     private void reportListenerFailure(String eventName, RuntimeException exception) {
-        logger.error("VulkanMod extension listener failed during {}", exception, eventName);
+        logger.error("Helios extension listener failed during {}", exception, eventName);
     }
 
     private final class ClientEventsImpl implements ClientEvents {

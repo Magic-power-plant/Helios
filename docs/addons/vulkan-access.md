@@ -13,5 +13,5 @@ The current API exposes only initialization state, compatibility-instance
 mode, and an optional selected device name. It does not expose `VkDevice`,
 allocators, queues, command buffers, buffers, textures, synchronization,
 native pointers, or renderer managers. This prevents an addon from coupling to
-the current backend and preserves VulkanMod's ownership of all GPU lifetime
+the current backend and preserves Helios's ownership of all GPU lifetime
 and synchronization.

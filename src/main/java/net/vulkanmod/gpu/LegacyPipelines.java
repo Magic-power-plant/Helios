@@ -35,6 +35,12 @@ public final class LegacyPipelines {
         SHADER.clear();
     }
 
+    /** Drops every cached pipeline when the GPU device is shut down. */
+    static void clearAll() {
+        SHADER.clear();
+        BOUND.clear();
+    }
+
     private static ResourceLocation location(String path) {
         return new ResourceLocation("vulkanmod", path.toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9/._-]", "_"));
     }

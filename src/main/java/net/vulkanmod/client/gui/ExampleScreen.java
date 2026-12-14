@@ -25,7 +25,7 @@ public final class ExampleScreen extends Screen {
     private Button openContainerButton;
 
     public ExampleScreen(@Nullable Screen parent) {
-        super(Component.literal("VulkanMod Example Screen"));
+        super(Component.literal("Helios Example Screen"));
         this.parent = parent;
     }
 
@@ -120,7 +120,7 @@ public final class ExampleScreen extends Screen {
             minecraft.setScreen(new ExampleContainerScreen(
                     new ExampleMenu(0, minecraft.player.getInventory()),
                     minecraft.player.getInventory(),
-                    Component.literal("VulkanMod Example Container"),
+                    Component.literal("Helios Example Container"),
                     this
             ));
         }

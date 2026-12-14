@@ -13,7 +13,7 @@ final class OverlayDrawListImpl implements OverlayDrawList {
     @Override
     public void draw(OverlayBatch batch, int instanceCount, OverlayScissor scissor) {
         if (!(batch instanceof OverlayBatchImpl managedBatch) || managedBatch.isClosed()) {
-            throw new IllegalArgumentException("Batch was not created by this VulkanMod overlay access");
+            throw new IllegalArgumentException("Batch was not created by this Helios overlay access");
         }
         if (instanceCount <= 0 || instanceCount > managedBatch.maxInstances()) {
             throw new IllegalArgumentException("Overlay draw instance count is outside batch capacity");

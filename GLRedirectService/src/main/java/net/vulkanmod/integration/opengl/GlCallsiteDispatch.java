@@ -12,7 +12,7 @@ import java.util.concurrent.atomic.AtomicLong;
 
 /** Java entry points used by the Forge GL call-site coremod. */
 public final class GlCallsiteDispatch {
-    private static final Logger LOGGER = LogManager.getLogger("VulkanModGLRedirect");
+    private static final Logger LOGGER = LogManager.getLogger("HeliosGLRedirect");
     // Only audited fixed functions are admitted. Call counts never grow a per-call diagnostic map.
     private static final Counters BIND = new Counters();
     private static final Counters STATUS = new Counters();

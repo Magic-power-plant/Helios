@@ -2,7 +2,7 @@
 
 RenderStage names are stable observation labels over the Forge 1.20.1 events
 currently used by the adapter, except `FINAL_COMPOSITE`, which is the
-VulkanMod-owned world-composition boundary. They are not Vulkan render-pass names and do
+Helios-owned world-composition boundary. They are not Vulkan render-pass names and do
 not grant permission to insert, reorder, or mutate renderer work.
 
 | API stage | Support | Current Forge boundary | Safe assumption |
@@ -13,7 +13,7 @@ not grant permission to insert, reorder, or mutate renderer work.
 | AFTER_PARTICLES | supported | RenderLevelStageEvent.AFTER_PARTICLES | The callback runs at the Forge particle-stage boundary. |
 | BEFORE_UI | supported | RenderGuiEvent.Pre | The callback runs when Forge posts the GUI pre-event. It does not expose a framebuffer or permit UI replacement. |
 | AFTER_UI | supported | RenderGuiEvent.Post | The callback runs when Forge posts the GUI post-event. It is not a final compositor or swapchain guarantee. |
-| FINAL_COMPOSITE | supported | VulkanMod world-finalization boundary | Read-only notification after the core world compositor and before hand/UI; it is not a Forge event, swapchain access, or after-present callback. |
+| FINAL_COMPOSITE | supported | Helios world-finalization boundary | Read-only notification after the core world compositor and before hand/UI; it is not a Forge event, swapchain access, or after-present callback. |
 
 RenderHooks.isStageSupported is the authoritative check for the current
 installation. Registering an unsupported stage is a no-op subscription and

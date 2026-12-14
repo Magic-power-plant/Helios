@@ -51,6 +51,7 @@
     "compatibility.gl.GL30CM",
     "compatibility.gl.GL30M",
     "debug.DebugScreenOverlayM",
+    "debug.GlxCpuInfoM",
     "debug.KeyboardHandlerM",
     "debug.crash_report.SystemReportM",
     "accessor.FontManagerAccessor",

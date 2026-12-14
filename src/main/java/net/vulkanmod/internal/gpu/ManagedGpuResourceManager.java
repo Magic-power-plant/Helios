@@ -552,7 +552,7 @@ public final class ManagedGpuResourceManager {
     private ManagedGpuBufferImpl requireOwnedBuffer(String ownerId, ManagedGpuBuffer publicBuffer) {
         if (!(publicBuffer instanceof ManagedGpuBufferImpl buffer)) {
             throw failure(GpuResourceFailure.OWNER_MISMATCH,
-                    "Buffer was not allocated by VulkanMod's managed GPU resource service");
+                    "Buffer was not allocated by Helios's managed GPU resource service");
         }
         if (buffer.manager() != this || !buffer.ownerId().equals(ownerId)) {
             throw failure(GpuResourceFailure.OWNER_MISMATCH,
@@ -564,7 +564,7 @@ public final class ManagedGpuResourceManager {
     private ManagedGpuImageImpl requireOwnedImage(String ownerId, ManagedGpuImage publicImage) {
         if (!(publicImage instanceof ManagedGpuImageImpl image)) {
             throw failure(GpuResourceFailure.OWNER_MISMATCH,
-                    "Image was not allocated by VulkanMod's managed GPU resource service");
+                    "Image was not allocated by Helios's managed GPU resource service");
         }
         if (image.manager() != this || !image.ownerId().equals(ownerId)) {
             throw failure(GpuResourceFailure.OWNER_MISMATCH,

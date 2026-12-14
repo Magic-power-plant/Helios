@@ -28,7 +28,7 @@ import java.util.stream.Stream;
  */
 public final class EmbeddedModLocator extends AbstractJarFileModLocator {
     static final String EMBEDDED_JAR = "META-INF/vulkanmod/vulkanmod-mod.jar";
-    private static final Logger LOGGER = LogManager.getLogger("VulkanModGLRedirect");
+    private static final Logger LOGGER = LogManager.getLogger("HeliosGLRedirect");
 
     @Override
     public Stream<Path> scanCandidates() {

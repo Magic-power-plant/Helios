@@ -13,7 +13,7 @@ import net.minecraft.nbt.StringTag;
 import net.vulkanmod.Initializer;
 
 public class ItemGridValidationScreen extends Screen {
-    private static final Component TITLE = Component.literal("VulkanMod Item Grid Validation");
+    private static final Component TITLE = Component.literal("Helios Item Grid Validation");
     private static final Component HELP_TEXT = Component.literal("Validates slot UI, item rendering, overlays, and tooltips.");
     private static final Component DONE_TEXT = Component.literal("Done");
 
@@ -116,7 +116,7 @@ public class ItemGridValidationScreen extends Screen {
         stack.setHoverName(Component.literal("Validation Notes"));
 
         CompoundTag tag = stack.getOrCreateTag();
-        tag.putString("author", "VulkanMod");
+        tag.putString("author", "Helios");
         tag.putString("title", "Validation Notes");
 
         ListTag pages = new ListTag();

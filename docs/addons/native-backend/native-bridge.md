@@ -1,7 +1,7 @@
 # Native bridge boundary
 
 JNI, Panama, JNA, C++ headers, DLL names, extraction paths, and compiler
-details belong inside the backend addon. They must not be added to VulkanMod
+details belong inside the backend addon. They must not be added to Helios
 core or to net.vulkanmod.api.nativebackend.
 
 The existing VulkanMod-Native NativeLibraryLoader and NativeBridge remain

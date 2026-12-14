@@ -18,7 +18,7 @@ import java.nio.file.Path;
  * classes; only reached through {@link EmbeddiumCompat} when Embeddium is installed.
  */
 final class EmbeddiumSharedSettings {
-    /** Embeddium's settings before it has loaded them (VulkanMod's renderer starts first), read once from its file. */
+    /** Embeddium's settings before it has loaded them (Helios's renderer starts first), read once from its file. */
     private static JsonObject earlySnapshot;
     private static boolean earlySnapshotRead;
 
@@ -85,7 +85,7 @@ final class EmbeddiumSharedSettings {
     }
 
     /**
-     * The first time Embeddium is seen, carries VulkanMod's values for the shared settings over to Embeddium's
+     * The first time Embeddium is seen, carries Helios's values for the shared settings over to Embeddium's
      * file, which is their only home from then on.
      */
     static void importOnce() {
@@ -101,11 +101,11 @@ final class EmbeddiumSharedSettings {
         try {
             options.writeChanges();
         } catch (Exception e) {
-            Initializer.LOGGER.warn("Could not write VulkanMod's shared settings into Embeddium's settings", e);
+            Initializer.LOGGER.warn("Could not write Helios's shared settings into Embeddium's settings", e);
             return;
         }
         config.embeddiumSettingsImported = true;
         config.write();
-        Initializer.LOGGER.info("Imported VulkanMod's chunk builder threads, culling and render queue settings into Embeddium's");
+        Initializer.LOGGER.info("Imported Helios's chunk builder threads, culling and render queue settings into Embeddium's");
     }
 }

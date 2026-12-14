@@ -476,7 +476,7 @@ public abstract class MinecraftMixin {
 
         if (devAutoOpenVulkanOptionsEnabled && !this.vulkanmod$devAutoOpenVulkanOptionsLogged) {
             this.vulkanmod$devAutoOpenVulkanOptionsLogged = true;
-            Initializer.LOGGER.info("Dev auto-open VulkanMod options requested via {} or {}",
+            Initializer.LOGGER.info("Dev auto-open Helios options requested via {} or {}",
                     VULKANMOD_DEV_AUTOOPEN_VULKAN_OPTIONS_PROPERTY,
                     VULKANMOD_DEV_AUTOOPEN_VULKAN_OPTIONS_ENV);
         }
@@ -490,7 +490,7 @@ public abstract class MinecraftMixin {
         }
 
         this.vulkanmod$devAutoOpenVulkanOptionsTriggered = true;
-        Initializer.LOGGER.info("Dev auto-open enabled, opening VulkanMod options screen");
+        Initializer.LOGGER.info("Dev auto-open enabled, opening Helios options screen");
         this.setScreen(new VOptionScreen(Component.translatable("options.video"), optionsScreen));
     }
 

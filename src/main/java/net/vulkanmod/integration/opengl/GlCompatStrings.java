@@ -5,9 +5,9 @@ import org.lwjgl.opengl.GL20;
 
 /** The semantic provider and call-site wrappers read the same frozen identity. */
 public final class GlCompatStrings {
-    public static final String VENDOR = "VulkanMod";
-    public static final String RENDERER = "VulkanMod Vulkan Compatibility Renderer";
-    public static final String SHADING_LANGUAGE_VERSION = "3.30 VulkanMod Compatibility";
+    public static final String VENDOR = "Helios";
+    public static final String RENDERER = "Helios Vulkan Compatibility Renderer";
+    public static final String SHADING_LANGUAGE_VERSION = "3.30 Helios Compatibility";
     /** GL_ARB_shader_bit_encoding: floatBitsToInt/intBitsToFloat family, part of the GLSL 3.30 the compiler accepts. */
     public static final java.util.List<String> EXTENSION_NAMES = GlCompatCapabilities.current().extensions();
     public static final String EXTENSIONS = String.join(" ", EXTENSION_NAMES);

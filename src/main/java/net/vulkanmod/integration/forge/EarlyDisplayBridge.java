@@ -40,7 +40,7 @@ import java.util.concurrent.TimeUnit;
  * no GL context under Vulkan.
  */
 public final class EarlyDisplayBridge {
-    private static final Logger LOGGER = LogManager.getLogger("VulkanMod");
+    private static final Logger LOGGER = LogManager.getLogger("Helios");
     private static final ResourceLocation MOJANG_LOGO = new ResourceLocation("textures/gui/title/mojangstudios.png");
     private static final long SHUTDOWN_TIMEOUT_MS = 2000L;
 

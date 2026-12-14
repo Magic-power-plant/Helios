@@ -3,7 +3,7 @@
 API `1.5.0` adds a deliberately narrow, owner-bound ray-tracing service. It
 lets an addon describe static triangle geometry, a bottom-level acceleration
 structure (BLAS), a top-level acceleration structure (TLAS), one fixed
-ray-tracing program, and a trace pass. VulkanMod owns every Vulkan object and
+ray-tracing program, and a trace pass. Helios owns every Vulkan object and
 records the work at the world GPU boundary.
 
 ## Capability and ownership
@@ -24,7 +24,7 @@ states reject creation and dispatch. Compatibility-instance mode therefore
 remains unavailable.
 
 The service is optional. Addons that do not declare the requirement keep the
-normal VulkanMod path and receive an unavailable service; no RT manager, SBT,
+normal Helios path and receive an unavailable service; no RT manager, SBT,
 pipeline, scratch allocation, or per-frame trace is created for them.
 
 ## Geometry ABI
@@ -85,7 +85,7 @@ The output is an existing owner-bound `ManagedGpuImage` with
 result should replace the world through the existing compositor. The image
 may be GPU-produced; core readiness is set only after the ordered trace write.
 
-VulkanMod creates and retires the shader binding table internally. It queries
+Helios creates and retires the shader binding table internally. It queries
 the selected device's shader-group handle size, handle alignment, base
 alignment, stride limit, and acceleration-structure scratch alignment. The
 addon never calculates or receives SBT handles, offsets, strides, addresses,

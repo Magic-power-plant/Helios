@@ -1,6 +1,6 @@
 # Real SDM / LDLib Vulkan acceptance run
 
-This is a real-library run, not the earlier synthetic GL fixture probe. The opt-in init adds only `tests/ui-libs-runtime/java` as sourceSet `uiLibsRuntime` to the development VulkanMod mod. It does not modify main sources/output, package probe classes into a jar, or include `tests/gl-redirect/runtime/java`.
+This is a real-library run, not the earlier synthetic GL fixture probe. The opt-in init adds only `tests/ui-libs-runtime/java` as sourceSet `uiLibsRuntime` to the development Helios mod. It does not modify main sources/output, package probe classes into a jar, or include `tests/gl-redirect/runtime/java`.
 
 ## Fixed offline runtime dependencies
 

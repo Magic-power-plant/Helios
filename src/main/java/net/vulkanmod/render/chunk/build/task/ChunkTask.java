@@ -2,6 +2,7 @@ package net.vulkanmod.render.chunk.build.task;
 
 import net.vulkanmod.render.chunk.RenderSection;
 import net.vulkanmod.render.chunk.build.RenderRegion;
+import net.minecraft.world.level.Level;
 import net.vulkanmod.render.chunk.build.thread.BuilderResources;
 import net.vulkanmod.render.profiling.BuildTimeProfiler;
 import net.vulkanmod.render.profiling.ProfilerOverlay;
@@ -17,11 +18,11 @@ public abstract class ChunkTask {
         return ProfilerOverlay.shouldRender || BuildTimeProfiler.isBenchActive();
     }
 
-    public static BuildTask createBuildTask(RenderSection renderSection, RenderRegion renderRegion,
+    public static BuildTask createBuildTask(RenderSection renderSection, Level level, int secX, int secY, int secZ,
                                             boolean highPriority, SceneSectionKey sceneKey,
                                             long sceneGeneration, TerrainSurfaceSectionKey terrainKey,
                                             long terrainGeneration) {
-        return new BuildTask(renderSection, renderRegion, highPriority, sceneKey, sceneGeneration,
+        return new BuildTask(renderSection, level, secX, secY, secZ, highPriority, sceneKey, sceneGeneration,
                 terrainKey, terrainGeneration);
     }
 

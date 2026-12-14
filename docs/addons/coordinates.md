@@ -43,7 +43,7 @@ The public fixture introduced in 0.8 is intentionally upload-only and reports
 
 ## Ownership and testing
 
-VulkanMod owns its render passes, command buffers, synchronization, and image
+Helios owns its render passes, command buffers, synchronization, and image
 layout transitions. Addons submit only through the public managed-image and
 compositor methods. Test initial size, resize/swapchain recreation, resource
 reload, dimension changes, and shutdown independently. A source-level constant

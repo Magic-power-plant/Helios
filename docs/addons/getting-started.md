@@ -37,10 +37,10 @@ public final class ExampleAddon implements VulkanExtension {
 ```
 
 The constructor runs through Forge's ordinary `@Mod` entrypoint. Registration
-is queued if VulkanMod has not reached client setup yet. VulkanMod later calls
+is queued if Helios has not reached client setup yet. Helios later calls
 `onInitialize` once with a context for this extension.
 
-To use the API from a different package, add the VulkanMod API JAR to the
+To use the API from a different package, add the Helios API JAR to the
 addon compile classpath. The example in
 [examples/ExampleAddon.java](examples/ExampleAddon.java) also demonstrates a
 client-ready event, a world-render-stage event, a capability query, and safe

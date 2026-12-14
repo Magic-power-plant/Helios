@@ -27,7 +27,7 @@ public class DebugScreenOverlayM {
         cir.setReturnValue(lines);
 
         lines.add("");
-        lines.add(String.format(Locale.ROOT, "VulkanMod %s", Initializer.getVersion()));
+        lines.add(String.format(Locale.ROOT, "Helios %s", Initializer.getVersion()));
         lines.add(String.format(Locale.ROOT, "Off-heap: %dMB", this.getOffHeapMemoryMb()));
 
         MemoryManager memoryManager = MemoryManager.getInstance();

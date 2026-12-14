@@ -36,7 +36,7 @@ public final class BackendSelection {
     public static final String VULKAN_INIT_MARKER = "vulkanmod_vulkan_init.marker";
     private static final String KEY = "backend";
     private static final RenderBackend DEFAULT = RenderBackend.VULKAN;
-    private static final Logger LOGGER = LogManager.getLogger("VulkanMod");
+    private static final Logger LOGGER = LogManager.getLogger("Helios");
 
     private static RenderBackend active;
     private static RenderBackend next;
@@ -218,8 +218,8 @@ public final class BackendSelection {
         try {
             Files.createDirectories(file.getParent());
             try (Writer writer = Files.newBufferedWriter(file, StandardCharsets.UTF_8)) {
-                writer.write("# VulkanMod rendering backend: vulkan or opengl. Takes effect after a restart.\n");
-                writer.write("# opengl disables every VulkanMod renderer hook and runs the vanilla OpenGL renderer.\n");
+                writer.write("# Helios rendering backend: vulkan or opengl. Takes effect after a restart.\n");
+                writer.write("# opengl disables every Helios renderer hook and runs the vanilla OpenGL renderer.\n");
                 writer.write(KEY + "=" + backend.id() + "\n");
             }
             return true;
