@@ -43,6 +43,24 @@ public class StagingBuffer extends Buffer {
         this.usedBytes += size;
     }
 
+    public void copyBufferRows(int rowBytes, int rowCount, long sourceRowStride, long sourcePtr) {
+        long uploadSize = (long) rowBytes * rowCount;
+        if (uploadSize > this.bufferSize) {
+            throw new IllegalArgumentException("Upload size is greater than staging buffer size.");
+        }
+
+        if (uploadSize > this.bufferSize - this.usedBytes) {
+            submitUploads();
+        }
+
+        this.offset = this.usedBytes;
+        long destinationPtr = this.dataPtr + this.usedBytes;
+        for (int row = 0; row < rowCount; row++) {
+            nmemcpy(destinationPtr + (long) row * rowBytes, sourcePtr + (long) row * sourceRowStride, rowBytes);
+        }
+        this.usedBytes += uploadSize;
+    }
+
     public void align(int alignment) {
         long alignedOffset = Util.align(usedBytes, alignment);
 

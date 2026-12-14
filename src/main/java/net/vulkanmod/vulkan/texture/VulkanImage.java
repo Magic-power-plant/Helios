@@ -360,7 +360,9 @@ public class VulkanImage {
     {
         requireLegacy2DTransfer();
         int rowLength = unpackRowLength != 0 ? unpackRowLength : width;
-        long uploadSize = ((long) rowLength * Math.max(height - 1, 0) + width) * this.formatSize;
+        int rowBytes = Math.multiplyExact(width, this.formatSize);
+        long sourceRowStride = (long) rowLength * this.formatSize;
+        long uploadSize = (long) rowBytes * height;
 
         StagingBuffer stagingBuffer = Vulkan.getStagingBuffer();
 
@@ -374,7 +376,11 @@ public class VulkanImage {
         srcPtr += ((long) rowLength * unpackSkipRows + unpackSkipPixels) * this.formatSize;
 
         stagingBuffer.align(this.formatSize);
-        stagingBuffer.copyBuffer((int) uploadSize, srcPtr);
+        if (rowLength == width) {
+            stagingBuffer.copyBuffer((int) uploadSize, srcPtr);
+        } else {
+            stagingBuffer.copyBufferRows(rowBytes, height, sourceRowStride, srcPtr);
+        }
 
         long bufferId = stagingBuffer.getId();
 
@@ -386,7 +392,7 @@ public class VulkanImage {
 
             ImageUtil.copyBufferToImageCmd(stack, commandBuffer, bufferId, this.id,
                                            arrayLayer, mipLevel, width, height, xOffset, yOffset,
-                                           srcOffset, unpackRowLength, height);
+                                           srcOffset, rowLength == width ? unpackRowLength : 0, height);
             ImageUploadHelper.INSTANCE.recordUpload(this);
         }
     }
