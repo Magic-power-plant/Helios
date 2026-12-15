@@ -148,6 +148,11 @@ public final class GpuDevice {
         return this.backend.supportsIndependentSamplers();
     }
 
+    /** Number of simultaneous colour attachments accepted by {@link CommandEncoder#createRenderPass}. */
+    public int maxColorAttachments() {
+        return this.backend.maxColorAttachments();
+    }
+
     /** Minimum offset alignment for storage-buffer ranges, or one when storage buffers are unavailable. */
     public long storageBufferOffsetAlignment() {
         return this.backend.storageBufferOffsetAlignment();

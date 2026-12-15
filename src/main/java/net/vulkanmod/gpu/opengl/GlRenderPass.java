@@ -7,7 +7,6 @@ import com.mojang.blaze3d.platform.GlStateManager;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.BufferUploader;
 import com.mojang.blaze3d.vertex.VertexFormat;
-import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.ShaderInstance;
 import net.vulkanmod.gpu.BlendFunction;
 import net.vulkanmod.gpu.DepthTestFunction;
@@ -26,6 +25,7 @@ import org.lwjgl.opengl.GL32;
 
 import java.util.OptionalDouble;
 import java.util.OptionalInt;
+import java.util.List;
 
 final class GlRenderPass implements RenderPassBackend {
     private FixedState savedState;
@@ -37,19 +37,19 @@ final class GlRenderPass implements RenderPassBackend {
     private boolean previousScissorEnabled;
     private final GpuTextureView[] textures = new GpuTextureView[12];
     private final GpuSampler[] samplers = new GpuSampler[12];
-    private final GlTexture colorTexture;
+    private final List<GlTexture> colorTextures;
     private final GlTexture depthTexture;
     private RenderPipeline pipeline;
     private GlBuffer vertexBuffer;
     private GlBuffer indexBuffer;
     private VertexFormat.IndexType indexType;
 
-    GlRenderPass(GlDeviceBackend device, @Nullable GpuTextureView color, OptionalInt clearColor,
+    GlRenderPass(GlDeviceBackend device, List<GpuTextureView> colors, List<OptionalInt> clearColors,
                  @Nullable GpuTextureView depth, OptionalDouble clearDepth) {
         this.device = device;
-        this.colorTexture = color == null ? null : (GlTexture) color.texture();
+        this.colorTextures = colors.stream().map(view -> (GlTexture) view.texture()).toList();
         this.depthTexture = depth == null ? null : (GlTexture) depth.texture();
-        this.targeted = color != null;
+        this.targeted = !colors.isEmpty() || depth != null;
         if (!this.targeted) {
             this.previousFramebuffer = 0;
             return;
@@ -57,24 +57,25 @@ final class GlRenderPass implements RenderPassBackend {
 
         this.previousFramebuffer = GL11.glGetInteger(GL30.GL_DRAW_FRAMEBUFFER_BINDING);
         GL11.glGetIntegerv(GL11.GL_VIEWPORT, this.previousViewport);
-        GlStateManager._glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, device.framebuffer(color, depth));
+        GlStateManager._glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, device.framebuffer(colors, depth));
         this.disableScissor();
-        GlStateManager._viewport(0, 0, color.width(), color.height());
+        GpuTextureView extent = !colors.isEmpty() ? colors.get(0) : depth;
+        GlStateManager._viewport(0, 0, extent.width(), extent.height());
 
-        int mask = 0;
-        if (clearColor.isPresent()) {
+        for (int index = 0; index < clearColors.size(); index++) {
+            OptionalInt clearColor = clearColors.get(index);
+            if (clearColor.isEmpty()) continue;
             int argb = clearColor.getAsInt();
-            RenderSystem.clearColor((argb >> 16 & 0xFF) / 255.0F, (argb >> 8 & 0xFF) / 255.0F, (argb & 0xFF) / 255.0F, (argb >>> 24) / 255.0F);
-            GlStateManager._colorMask(true, true, true, true);
-            mask |= GL11.GL_COLOR_BUFFER_BIT;
+            try (var stack = org.lwjgl.system.MemoryStack.stackPush()) {
+                GL30.glClearBufferfv(GL11.GL_COLOR, index, stack.floats(
+                        ((argb >> 16) & 0xFF) / 255.0F, ((argb >> 8) & 0xFF) / 255.0F,
+                        (argb & 0xFF) / 255.0F, (argb >>> 24) / 255.0F));
+            }
         }
         if (clearDepth.isPresent()) {
-            RenderSystem.clearDepth(clearDepth.getAsDouble());
-            GlStateManager._depthMask(true);
-            mask |= GL11.GL_DEPTH_BUFFER_BIT;
-        }
-        if (mask != 0) {
-            RenderSystem.clear(mask, Minecraft.ON_OSX);
+            try (var stack = org.lwjgl.system.MemoryStack.stackPush()) {
+                GL30.glClearBufferfv(GL11.GL_DEPTH, 0, stack.floats((float) clearDepth.getAsDouble()));
+            }
         }
     }
 
@@ -338,9 +339,7 @@ final class GlRenderPass implements RenderPassBackend {
             this.savedState.restore();
             this.savedState = null;
         }
-        if (this.colorTexture != null) {
-            this.colorTexture.markWritten();
-        }
+        this.colorTextures.forEach(GlTexture::markWritten);
         if (this.depthTexture != null) {
             this.depthTexture.markWritten();
         }

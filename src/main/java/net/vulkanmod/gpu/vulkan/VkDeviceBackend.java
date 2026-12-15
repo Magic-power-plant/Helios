@@ -3,6 +3,7 @@ package net.vulkanmod.gpu.vulkan;
 import net.minecraft.server.packs.resources.ResourceProvider;
 import net.vulkanmod.gpu.GpuBuffer;
 import net.vulkanmod.gpu.GpuTexture;
+import net.vulkanmod.gpu.GpuTextureView;
 import net.vulkanmod.gpu.RenderPipeline;
 import net.vulkanmod.gpu.TextureFormat;
 import net.vulkanmod.gpu.backend.CommandEncoderBackend;
@@ -79,10 +80,22 @@ public final class VkDeviceBackend implements GpuDeviceBackend {
 
     @Override
     public CommandEncoderBackend createCommandEncoder() {
-        return (color, clearColor, depth, clearDepth) -> color == null
-                ? new VkRenderPassBackend(this)
-                : new VkRenderPassBackend(this, this.target((VkTexture) color.texture(),
-                        depth == null ? null : (VkTexture) depth.texture(), color.baseMipLevel()), clearColor, clearDepth);
+        return (colors, clearColors, depth, clearDepth) -> {
+            if (colors.size() > 1) {
+                throw new UnsupportedOperationException("Vulkan backend currently supports one colour attachment");
+            }
+            GpuTextureView color = colors.isEmpty() ? null : colors.get(0);
+            java.util.OptionalInt clearColor = clearColors.isEmpty() ? java.util.OptionalInt.empty() : clearColors.get(0);
+            return color == null
+                    ? new VkRenderPassBackend(this)
+                    : new VkRenderPassBackend(this, this.target((VkTexture) color.texture(),
+                            depth == null ? null : (VkTexture) depth.texture(), color.baseMipLevel()), clearColor, clearDepth);
+        };
+    }
+
+    @Override
+    public int maxColorAttachments() {
+        return 1;
     }
 
     @Override

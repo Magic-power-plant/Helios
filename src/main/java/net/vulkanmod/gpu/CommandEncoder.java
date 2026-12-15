@@ -11,6 +11,7 @@ import org.lwjgl.system.MemoryUtil;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.Objects;
+import java.util.List;
 import java.util.OptionalDouble;
 import java.util.OptionalInt;
 import java.util.function.Supplier;
@@ -272,7 +273,7 @@ public final class CommandEncoder implements AutoCloseable {
      * targets (main target, GUI) from legacy rendering code.
      */
     public RenderPass createRenderPass(Supplier<String> label) {
-        return this.open(label, null, OptionalInt.empty(), null, OptionalDouble.empty());
+        return this.open(label, List.of(), List.of(), null, OptionalDouble.empty());
     }
 
     /**
@@ -280,7 +281,7 @@ public final class CommandEncoder implements AutoCloseable {
      * legacy draw. Encoder debug groups still apply.
      */
     public RenderPass createRenderPass() {
-        return this.open(null, null, OptionalInt.empty(), null, OptionalDouble.empty());
+        return this.open(null, List.of(), List.of(), null, OptionalDouble.empty());
     }
 
     public RenderPass createRenderPass(Supplier<String> label, GpuTextureView colorTexture, OptionalInt clearColor) {
@@ -293,22 +294,57 @@ public final class CommandEncoder implements AutoCloseable {
      */
     public RenderPass createRenderPass(Supplier<String> label, GpuTextureView colorTexture, OptionalInt clearColor,
                                        @Nullable GpuTextureView depthTexture, OptionalDouble clearDepth) {
-        checkAttachment(colorTexture, false);
+        return this.createRenderPass(label, List.of(colorTexture), List.of(clearColor), depthTexture, clearDepth);
+    }
+
+    /**
+     * Opens a pass with one or more colour attachments. A missing clear value loads that attachment's existing
+     * contents. Colour attachments must have matching dimensions and mip levels.
+     */
+    public RenderPass createRenderPass(Supplier<String> label, List<GpuTextureView> colorTextures,
+                                       List<OptionalInt> clearColors, @Nullable GpuTextureView depthTexture,
+                                       OptionalDouble clearDepth) {
+        colorTextures = List.copyOf(Objects.requireNonNull(colorTextures, "colorTextures"));
+        clearColors = List.copyOf(Objects.requireNonNull(clearColors, "clearColors"));
+        Objects.requireNonNull(clearDepth, "clearDepth");
+        if (colorTextures.isEmpty() && depthTexture == null) {
+            throw new IllegalArgumentException("A render pass needs at least one attachment");
+        }
+        if (colorTextures.size() > GpuDevice.get().maxColorAttachments()) {
+            throw new UnsupportedOperationException(GpuDevice.get().getBackendName() + " supports at most "
+                    + GpuDevice.get().maxColorAttachments() + " colour attachments");
+        }
+        if (clearColors.size() != colorTextures.size()) {
+            throw new IllegalArgumentException("Expected one clear value per colour attachment");
+        }
+        GpuTextureView extent = colorTextures.isEmpty() ? depthTexture : colorTextures.get(0);
+        java.util.Set<GpuTexture> uniqueColors = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
+        for (GpuTextureView colorTexture : colorTextures) {
+            checkAttachment(colorTexture, false);
+            if (!uniqueColors.add(colorTexture.texture())) {
+                throw new IllegalArgumentException("A texture cannot occupy multiple colour attachment slots");
+            }
+            if (colorTexture.width() != extent.width() || colorTexture.height() != extent.height()
+                    || colorTexture.baseMipLevel() != extent.baseMipLevel()) {
+                throw new IllegalArgumentException("Colour attachments must select the same mip and dimensions");
+            }
+        }
         if (depthTexture != null) {
             checkAttachment(depthTexture, true);
-            if (depthTexture.baseMipLevel() != colorTexture.baseMipLevel()) {
-                throw new IllegalArgumentException("Colour and depth attachments must select the same mip level");
-            }
-            if (depthTexture.width() != colorTexture.width() || depthTexture.height() != colorTexture.height()) {
-                throw new IllegalArgumentException("Colour and depth attachments differ in size");
+            if (depthTexture.baseMipLevel() != extent.baseMipLevel()
+                    || depthTexture.width() != extent.width() || depthTexture.height() != extent.height()) {
+                throw new IllegalArgumentException("Colour and depth attachments differ in mip or size");
             }
         } else if (clearDepth.isPresent()) {
             throw new IllegalArgumentException("Depth clear value given without a depth attachment");
         }
-        return this.open(label, colorTexture, clearColor, depthTexture, clearDepth);
+        for (OptionalInt clearColor : clearColors) {
+            Objects.requireNonNull(clearColor, "clearColors contains null");
+        }
+        return this.open(label, colorTextures, clearColors, depthTexture, clearDepth);
     }
 
-    private RenderPass open(Supplier<String> label, @Nullable GpuTextureView color, OptionalInt clearColor,
+    private RenderPass open(Supplier<String> label, List<GpuTextureView> colors, List<OptionalInt> clearColors,
                             @Nullable GpuTextureView depth, OptionalDouble clearDepth) {
         this.checkNoRenderPass();
         String name = label == null ? null : DebugGroups.label(label);
@@ -317,7 +353,7 @@ public final class CommandEncoder implements AutoCloseable {
             if (name != null) {
                 scope.push(this.device, name);
             }
-            var pass = this.backend.createRenderPass(color, clearColor, depth, clearDepth);
+            var pass = this.backend.createRenderPass(List.copyOf(colors), List.copyOf(clearColors), depth, clearDepth);
             this.inRenderPass = true;
             return new RenderPass(pass, this.device, () -> {
                 try {

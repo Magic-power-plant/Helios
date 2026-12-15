@@ -34,6 +34,9 @@ public interface GpuDeviceBackend {
 
     boolean supportsIndependentSamplers();
 
+    /** Maximum number of simultaneous colour attachments supported by this backend. */
+    int maxColorAttachments();
+
     long storageBufferOffsetAlignment();
 
     /** Starts a native debug label and returns its matching end action. */

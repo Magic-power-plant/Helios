@@ -90,7 +90,7 @@ public final class GlDeviceBackend implements GpuDeviceBackend {
 
     @Override
     public CommandEncoderBackend createCommandEncoder() {
-        return (color, clearColor, depth, clearDepth) -> new GlRenderPass(this, color, clearColor, depth, clearDepth);
+        return (colors, clearColors, depth, clearDepth) -> new GlRenderPass(this, colors, clearColors, depth, clearDepth);
     }
 
     @Override
@@ -112,6 +112,14 @@ public final class GlDeviceBackend implements GpuDeviceBackend {
     @Override
     public boolean supportsIndependentSamplers() {
         return GL.getCapabilities().OpenGL33;
+    }
+
+    @Override
+    public int maxColorAttachments() {
+        return GL.getCapabilities().OpenGL30
+                ? Math.min(GL11.glGetInteger(GL30.GL_MAX_COLOR_ATTACHMENTS),
+                        GL11.glGetInteger(GL30.GL_MAX_DRAW_BUFFERS))
+                : 1;
     }
 
     @Override
@@ -323,7 +331,8 @@ public final class GlDeviceBackend implements GpuDeviceBackend {
 
     private int textureFramebuffer(GlTexture texture, int level) {
         return this.framebuffer(texture.format().isDepth()
-                ? new Attachments(null, texture, level) : new Attachments(texture, null, level));
+                ? new Attachments(java.util.List.of(), texture, level)
+                : new Attachments(java.util.List.of(texture), null, level));
     }
 
     @Override
@@ -380,25 +389,40 @@ public final class GlDeviceBackend implements GpuDeviceBackend {
     }
 
     /** Framebuffer for a colour attachment, a depth attachment, or both. */
-    int framebuffer(GpuTextureView color, @Nullable GpuTextureView depth) {
-        return this.framebuffer(new Attachments((GlTexture) color.texture(),
-                depth == null ? null : (GlTexture) depth.texture(), color.baseMipLevel()));
+    int framebuffer(java.util.List<GpuTextureView> colors, @Nullable GpuTextureView depth) {
+        java.util.List<GlTexture> colorTextures = colors.stream().map(view -> (GlTexture) view.texture()).toList();
+        int level = colors.isEmpty() ? depth.baseMipLevel() : colors.get(0).baseMipLevel();
+        return this.framebuffer(new Attachments(colorTextures,
+                depth == null ? null : (GlTexture) depth.texture(), level));
     }
 
     private int framebuffer(Attachments attachments) {
         return this.framebuffers.computeIfAbsent(attachments, key -> {
-            GlTexture color = key.color();
+            java.util.List<GlTexture> colors = key.colors();
             GlTexture depth = key.depth();
             int level = key.level();
             int previousRead = GlStateManager._getInteger(GL30.GL_READ_FRAMEBUFFER_BINDING);
             int previousDraw = GlStateManager._getInteger(GL30.GL_DRAW_FRAMEBUFFER_BINDING);
             int id = GlStateManager.glGenFramebuffers();
             GlStateManager._glBindFramebuffer(GL30.GL_FRAMEBUFFER, id);
-            if (color == null) {
+            if (colors.isEmpty()) {
                 GL11.glDrawBuffer(GL11.GL_NONE);
                 GL11.glReadBuffer(GL11.GL_NONE);
             } else {
-                GlStateManager._glFramebufferTexture2D(GL30.GL_FRAMEBUFFER, GL30.GL_COLOR_ATTACHMENT0, GL11.GL_TEXTURE_2D, color.id, level);
+                for (int index = 0; index < colors.size(); index++) {
+                    GlTexture color = colors.get(index);
+                    GlStateManager._glFramebufferTexture2D(GL30.GL_FRAMEBUFFER, GL30.GL_COLOR_ATTACHMENT0 + index,
+                            GL11.GL_TEXTURE_2D, color.id, level);
+                }
+                if (colors.size() > 1) {
+                    try (var stack = org.lwjgl.system.MemoryStack.stackPush()) {
+                        var drawBuffers = stack.mallocInt(colors.size());
+                        for (int index = 0; index < colors.size(); index++) {
+                            drawBuffers.put(index, GL30.GL_COLOR_ATTACHMENT0 + index);
+                        }
+                        org.lwjgl.opengl.GL20.glDrawBuffers(drawBuffers);
+                    }
+                }
             }
             if (depth != null) {
                 GlStateManager._glFramebufferTexture2D(GL30.GL_FRAMEBUFFER, GL30.GL_DEPTH_ATTACHMENT, GL11.GL_TEXTURE_2D, depth.id, level);
@@ -408,7 +432,7 @@ public final class GlDeviceBackend implements GpuDeviceBackend {
             GlStateManager._glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, previousDraw);
             if (status != GL30.GL_FRAMEBUFFER_COMPLETE) {
                 GlStateManager._glDeleteFramebuffers(id);
-                GlTexture attachment = color != null ? color : depth;
+                GlTexture attachment = !colors.isEmpty() ? colors.get(0) : depth;
                 throw new IllegalStateException("Incomplete framebuffer for " + attachment.label() + ": 0x"
                         + Integer.toHexString(status));
             }
@@ -419,7 +443,7 @@ public final class GlDeviceBackend implements GpuDeviceBackend {
     void onTextureClosed(GlTexture texture) {
         this.framebuffers.entrySet().removeIf(entry -> {
             Attachments key = entry.getKey();
-            boolean uses = key.color() == texture || key.depth() == texture;
+            boolean uses = key.colors().contains(texture) || key.depth() == texture;
             if (uses) {
                 GlStateManager._glDeleteFramebuffers(entry.getValue());
             }
@@ -446,5 +470,5 @@ public final class GlDeviceBackend implements GpuDeviceBackend {
         });
     }
 
-    private record Attachments(@Nullable GlTexture color, @Nullable GlTexture depth, int level) {}
+    private record Attachments(java.util.List<GlTexture> colors, @Nullable GlTexture depth, int level) {}
 }
