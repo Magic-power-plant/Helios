@@ -80,6 +80,11 @@ public class DefaultMainPass implements MainPass {
     }
 
     @Override
+    public RenderPass loadPass() {
+        return this.auxRenderPass;
+    }
+
+    @Override
     public void resume(VkCommandBuffer commandBuffer, MemoryStack stack) {
         // Same as begin(), but with the LOAD pass: begin() clears colour and depth, so resuming with it after a
         // mid-frame flush (screenshot, texture readback, fence) wiped everything drawn so far and presented only

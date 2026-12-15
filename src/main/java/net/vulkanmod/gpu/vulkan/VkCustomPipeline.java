@@ -84,10 +84,11 @@ final class VkCustomPipeline {
     }
 
     /** Points the storage descriptors at this draw's buffers, in declaration order. */
-    void bindStorageBuffers(List<GpuBuffer> storageBuffers) {
+    void bindStorageBuffers(List<net.vulkanmod.gpu.GpuBufferSlice> storageBuffers) {
         var descriptors = this.graphicsPipeline.getStorageBuffers();
         for (int index = 0; index < descriptors.size(); index++) {
-            descriptors.get(index).setBuffer(((VkGpuBuffer) storageBuffers.get(index)).deviceBuffer());
+            var slice = storageBuffers.get(index);
+            descriptors.get(index).setBuffer(((VkGpuBuffer) slice.buffer()).deviceBuffer(), slice.offset(), slice.length());
         }
     }
 

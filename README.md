@@ -23,19 +23,27 @@ Helios 是基于 [VulkanForge 上游项目](https://github.com/y271727uy/VulkanF
 - Forge：47.4.x
 - Java：17
 
-使用以下命令构建可直接安装的单文件发布包：
+使用以下命令同时构建主 JAR 和可选兼容副 JAR：
 
 ```powershell
-.\gradlew.bat releaseJar
+.\gradlew.bat releaseAll
 ```
 
 产物位于：
 
 ```text
 build/release/Helios-1.20.1-0.8-alpha.jar
+fws/build/libs/Helios-FWS-1.20.1-0.8-alpha.jar
 ```
 
-安装时请将该发布包放入整合包的 `mods` 目录。不要在未确认的情况下同时安装原版 VulkanMod，以免出现重复加载或渲染冲突。
+主 JAR 包含 Vulkan 启动、渲染核心、GL 重定向与语义 Provider，可独立安装。GL Redirect Service 的源码、资源和构建已合并进主工程，不再作为独立子项目；它只保留 ASM 核心与最小启动计划，Flywheel 指纹、Mixin 取消规则和可选 Mixin 白名单仍下沉到 `fws`。`fws` 副 JAR 包含 Embeddium、Oculus、Flywheel、Modern UI、SDM Core、ImmediatelyFast 等第三方兼容适配器和 Mixin；需要这些兼容时，将两个 JAR 一起放入 `mods` 目录。不要同时安装原版 VulkanMod，以免出现重复加载或渲染冲突。
+
+源码组织：
+
+- `src/main/java`：Mod 入口、Vulkan 渲染核心与 GAME 层启动状态。
+- `src/service/java`：ModLauncher TransformationService 与 ASM 重定向实现。
+- `glredirect/`：Service 构建脚本、GL 合约与入口清单。
+- `fws/`：可选第三方兼容适配器、Mixin 与副 JAR 资源。
 
 ## 上游与许可
 

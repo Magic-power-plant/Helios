@@ -40,40 +40,7 @@ public final class RenderStateSnapshot {
 
     public static RenderStateSnapshot capture(Profile profile) {
         Objects.requireNonNull(profile, "profile");
-        GlCompatState compat = VRenderSystem.getCompatState();
-        float[] color = RenderSystem.getShaderColor();
-        return capture(State.builder()
-                .blendEnabled(compat.blendEnabled())
-                .blendFuncSeparate(compat.blendSrcRgb(), compat.blendDstRgb(),
-                        compat.blendSrcAlpha(), compat.blendDstAlpha())
-                .blendEquation(compat.blendEquationRgb(), compat.blendEquationAlpha())
-                .depthTestEnabled(compat.depthTestEnabled())
-                .depthWriteMask(compat.depthWriteMask())
-                .depthCompareFunction(compat.depthCompareFunction())
-                .stencilTestEnabled(compat.stencilTestEnabled())
-                .frontStencil(toSnapshot(compat.frontStencil()))
-                .backStencil(toSnapshot(compat.backStencil()))
-                .cullEnabled(compat.cullEnabled())
-                .cullFace(compat.cullFace())
-                .frontFace(compat.frontFace())
-                .polygonMode(compat.polygonMode())
-                .polygonOffsetEnabled(compat.polygonOffsetEnabled())
-                .polygonOffset(VRenderSystem.polygonOffsetSlope(), VRenderSystem.polygonOffsetConstant())
-                .colorMask(compat.colorMaskRed(), compat.colorMaskGreen(), compat.colorMaskBlue(), compat.colorMaskAlpha())
-                .indexedColorState(compat.indexedColorState())
-                .smallState(VRenderSystem.captureSmallState())
-                .logicOpEnabled(compat.logicOpEnabled())
-                .logicOpFunction(compat.logicOpFunction())
-                .scissor(compat.scissorEnabled(), compat.scissorX(), compat.scissorY(),
-                        compat.scissorWidth(), compat.scissorHeight())
-                .viewport(compat.viewportX(), compat.viewportY(), compat.viewportWidth(), compat.viewportHeight())
-                .shaderColor(color[0], color[1], color[2], color[3])
-                .shaderTexture(0, RenderSystem.getShaderTexture(0))
-                .shaderTexture(1, RenderSystem.getShaderTexture(1))
-                .lightDirections(toLight(VRenderSystem.lightDirection0), toLight(VRenderSystem.lightDirection1))
-                .guiRenderPass(VRenderSystem.isGuiRenderPass())
-                .topology(VRenderSystem.topology)
-                .build());
+        return new RenderStateSnapshot(new State(VRenderSystem.getCompatState()));
     }
 
     private static StencilFaceState toSnapshot(GlCompatState.StencilFaceState state) {
@@ -308,6 +275,56 @@ public final class RenderStateSnapshot {
         private final boolean guiRenderPass;
         private final int topology;
         private final net.vulkanmod.integration.opengl.GlSmallState.Snapshot smallState;
+
+        /** Render-thread capture writes the immutable payload directly, including indexed scalar aliases. */
+        private State(GlCompatState compat) {
+            indexedColorState = compat.indexedColorState();
+            blendEnabled = indexedColorState.blend(0);
+            blendSrcRgb = compat.blendSrcRgb();
+            blendDstRgb = compat.blendDstRgb();
+            blendSrcAlpha = compat.blendSrcAlpha();
+            blendDstAlpha = compat.blendDstAlpha();
+            blendEquationRgb = compat.blendEquationRgb();
+            blendEquationAlpha = compat.blendEquationAlpha();
+            depthTestEnabled = compat.depthTestEnabled();
+            depthWriteMask = compat.depthWriteMask();
+            depthCompareFunction = compat.depthCompareFunction();
+            stencilTestEnabled = compat.stencilTestEnabled();
+            frontStencil = toSnapshot(compat.frontStencil());
+            backStencil = compat.frontStencil() == compat.backStencil() ? frontStencil : toSnapshot(compat.backStencil());
+            cullEnabled = compat.cullEnabled();
+            cullFace = compat.cullFace();
+            frontFace = compat.frontFace();
+            polygonMode = compat.polygonMode();
+            polygonOffsetEnabled = compat.polygonOffsetEnabled();
+            polygonOffsetFactor = VRenderSystem.polygonOffsetSlope();
+            polygonOffsetUnits = VRenderSystem.polygonOffsetConstant();
+            int mask = indexedColorState.mask(0);
+            colorMaskRed = (mask & 1) != 0;
+            colorMaskGreen = (mask & 2) != 0;
+            colorMaskBlue = (mask & 4) != 0;
+            colorMaskAlpha = (mask & 8) != 0;
+            smallState = VRenderSystem.captureSmallState();
+            logicOpEnabled = compat.logicOpEnabled();
+            logicOpFunction = compat.logicOpFunction();
+            scissorEnabled = compat.scissorEnabled();
+            scissorX = compat.scissorX();
+            scissorY = compat.scissorY();
+            scissorWidth = compat.scissorWidth();
+            scissorHeight = compat.scissorHeight();
+            viewportX = compat.viewportX();
+            viewportY = compat.viewportY();
+            viewportWidth = compat.viewportWidth();
+            viewportHeight = compat.viewportHeight();
+            float[] color = RenderSystem.getShaderColor();
+            shaderColor = new Color(color[0], color[1], color[2], color[3]);
+            shaderTexture0 = RenderSystem.getShaderTexture(0);
+            shaderTexture1 = RenderSystem.getShaderTexture(1);
+            light0 = toLight(VRenderSystem.lightDirection0);
+            light1 = toLight(VRenderSystem.lightDirection1);
+            guiRenderPass = VRenderSystem.isGuiRenderPass();
+            topology = VRenderSystem.topology;
+        }
 
         private State(Builder builder) {
             blendEnabled = builder.blendEnabled;

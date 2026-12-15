@@ -49,7 +49,7 @@ isolatedJUnitSuite('cpuInfo', ['**/CpuInfoTest.class'], [test('cpu-info/net/vulk
 
 isolatedJUnitSuite('flywheelCompat', ['**/FlywheelCompatAdapterTest.class'],
         javaTree('tests/flywheel') + files(
-                production('src/main/java/net/vulkanmod/integration/flywheel/FlywheelCompatAdapter.java'),
+                production('fws/src/main/java/net/vulkanmod/integration/flywheel/FlywheelCompatAdapter.java'),
                 production('src/main/java/net/vulkanmod/integration/CompatEnvironment.java')),
         rootProject.files(), rootProject.files())
 
@@ -131,11 +131,12 @@ isolatedJUnitSuite('shaderApply', ['**/ShaderApplyRegressionTest.class'],
 def immediatelyFastJar = rootProject.file('libs/ImmediatelyFast-Forge-1.5.5+1.20.4.jar')
 isolatedJUnitSuiteWithProperties('immediatelyFast', ['**/ImmediatelyFastRegressionTest.class'],
         javaTree('tests/immediatelyfast/stubs') + [
-                production('src/main/java/net/vulkanmod/integration/OpenGlOnlyMixinGate.java'),
-                production('src/main/java/net/vulkanmod/integration/immediatelyfast/ImmediatelyFastApiBridge.java'),
-                production('GLRedirectService/src/main/java/net/vulkanmod/integration/launch/MixinCancellations.java'),
+                production('fws/src/main/java/net/vulkanmod/integration/OpenGlOnlyMixinGate.java'),
+                production('fws/src/main/java/net/vulkanmod/integration/immediatelyfast/ImmediatelyFastApiBridge.java'),
+                production('fws/src/main/java/net/vulkanmod/integration/launch/MixinCancellations.java'),
                 test('immediatelyfast/ImmediatelyFastRegressionTest.java')
-        ], mainSource.compileClasspath, mainSource.runtimeClasspath, [
+        ], mainSource.compileClasspath + rootProject.sourceSets.fws.compileClasspath,
+                mainSource.runtimeClasspath + rootProject.sourceSets.fws.runtimeClasspath, [
                 'vulkanmod.test.repo': rootProject.projectDir.absolutePath,
                 'vulkanmod.test.immediatelyFastJar': immediatelyFastJar.absolutePath
         ])
@@ -252,24 +253,25 @@ def lwjglOpenglJar = {
 }
 
 def serviceCore = ['MiniJson', 'GlRedirectRules', 'GlCallRewriter', 'GlCandidateScanner', 'GlSourceCoverage'].collect {
-    production("GLRedirectService/src/service/java/net/vulkanmod/glredirect/${it}.java")
+    production("src/service/java/net/vulkanmod/glredirect/${it}.java")
 }
 isolatedJUnitSuiteWithProperties('glRedirectCore', ['**/DispatchRegressionTest.class', '**/ServiceRegressionTest.class', '**/ServiceCoverageReport.class'],
         javaTree('tests/gl-redirect/stubs') + [
-                production('GLRedirectService/src/main/java/net/vulkanmod/integration/opengl/GlCallsiteDispatch.java'),
-                production('GLRedirectService/src/main/java/net/vulkanmod/integration/opengl/GlCapabilitySource.java'),
-                production('GLRedirectService/src/main/java/net/vulkanmod/integration/opengl/GlCompatCapabilities.java'),
+                production('src/main/java/net/vulkanmod/integration/opengl/GlCallsiteDispatch.java'),
+                production('src/main/java/net/vulkanmod/integration/opengl/GlCapabilitySource.java'),
+                production('src/main/java/net/vulkanmod/integration/opengl/GlCompatCapabilities.java'),
                 test('gl-redirect/DispatchRegressionTest.java'),
                 test('gl-redirect/ServiceRegressionTest.java'),
                 test('gl-redirect/ServiceCoverageReport.java')
         ] + serviceCore, mainSource.compileClasspath, mainSource.runtimeClasspath, [
                 'vulkanmod.test.repo': rootProject.projectDir.absolutePath,
-                'vulkanmod.test.mappings': production('GLRedirectService/src/service/resources/glredirect/vulkanmod_gl_redirect_mappings.json').absolutePath,
-                'vulkanmod.test.exclusions': production('GLRedirectService/src/service/resources/glredirect/vulkanmod_gl_redirect_exclusions.json').absolutePath,
+                'vulkanmod.test.mappings': production('src/service/resources/glredirect/vulkanmod_gl_redirect_mappings.json').absolutePath,
+                'vulkanmod.test.exclusions': production('src/service/resources/glredirect/vulkanmod_gl_redirect_exclusions.json').absolutePath,
                 'vulkanmod.test.lwjglOpenglJar': lwjglOpenglJar
         ])
 
 isolatedJUnitSuite('glRedirectBuffer', [
+        '**/ImageUploadBatchTest.class',
         '**/BufferSemanticRegressionTest.class', '**/VertexAttributeHelperRegressionTest.class',
         '**/SmallStateRegressionTest.class', '**/TextureStateRegressionTest.class',
         '**/IndexedColorStateRegressionTest.class', '**/FramebufferPlanRegressionTest.class',
@@ -278,6 +280,9 @@ isolatedJUnitSuite('glRedirectBuffer', [
         '**/SamplerDescriptorRegressionTest.class', '**/SamplerSemanticRegressionTest.class',
         '**/VertexSemanticRegressionTest.class', '**/UniformBlockLayoutRegressionTest.class'
 ], javaTree('tests/gl-redirect/buffer-stubs') + [
+        production('src/main/java/net/vulkanmod/render/texture/ImageUploadBatch.java'),
+        production('src/main/java/net/vulkanmod/render/texture/SpritePixels.java'),
+        test('gl-redirect/ImageUploadBatchTest.java'),
         production('src/main/java/net/vulkanmod/gl/VkGlBuffer.java'),
         production('src/main/java/net/vulkanmod/gl/GlBufferLimits.java'),
         production('src/main/java/net/vulkanmod/gl/GlSamplerObjects.java'),
@@ -303,8 +308,8 @@ isolatedJUnitSuite('glRedirectBuffer', [
         production('src/main/java/net/vulkanmod/vulkan/shader/VertexInputLayout.java'),
         production('src/main/java/net/vulkanmod/integration/opengl/GlCompatErrors.java'),
         production('src/main/java/net/vulkanmod/integration/opengl/GlDrawStateVersion.java'),
-        production('GLRedirectService/src/main/java/net/vulkanmod/integration/opengl/GlCapabilitySource.java'),
-        production('GLRedirectService/src/main/java/net/vulkanmod/integration/opengl/GlCompatCapabilities.java'),
+        production('src/main/java/net/vulkanmod/integration/opengl/GlCapabilitySource.java'),
+        production('src/main/java/net/vulkanmod/integration/opengl/GlCompatCapabilities.java'),
         production('src/main/java/net/vulkanmod/integration/opengl/GlCompatStrings.java'),
         production('src/main/java/net/vulkanmod/integration/opengl/GlBufferUniformBlock.java'),
         production('src/main/java/net/vulkanmod/integration/opengl/shader/GlUniformBlocks.java'),
@@ -427,24 +432,27 @@ isolatedJUnitSuite('glRedirectStateQuery', ['**/StateQueryRegressionTest.class']
                 production('src/main/java/net/vulkanmod/gl/VkGlVertexArray.java'),
                 production('src/main/java/net/vulkanmod/integration/opengl/GlCompatQueries.java'),
                 production('src/main/java/net/vulkanmod/integration/opengl/GlQueryValues.java'),
-                production('GLRedirectService/src/main/java/net/vulkanmod/integration/opengl/GlCapabilitySource.java'),
-                production('GLRedirectService/src/main/java/net/vulkanmod/integration/opengl/GlCompatCapabilities.java'),
+                production('src/main/java/net/vulkanmod/integration/opengl/GlCapabilitySource.java'),
+                production('src/main/java/net/vulkanmod/integration/opengl/GlCompatCapabilities.java'),
                 production('src/main/java/net/vulkanmod/integration/opengl/GlCompatStrings.java'),
                 test('gl-redirect/StateQueryRegressionTest.java')
         ], mainSource.compileClasspath, mainSource.runtimeClasspath)
 
-def mixinConfig = new groovy.json.JsonSlurper().parse(rootProject.file('src/main/resources/vulkanmod.mixins.json'))
+def mixinConfig = new groovy.json.JsonSlurper().parse(rootProject.file('fws/src/main/resources/vulkanmod.fws.mixins.json'))
 def optionalMixins = (mixinConfig.client + (mixinConfig.mixins ?: []) + (mixinConfig.server ?: [])).findAll {
     it.startsWith('compatibility.') && !it.startsWith('compatibility.gl.') && it != 'compatibility.PostPassM'
 }.collect { it.substring('compatibility.'.length()) }
-def serviceJar = rootProject.project(':GLRedirectService').tasks.jar.archiveFile.get().asFile
+def serviceJar = rootProject.tasks.named('glRedirectServiceJar').get().archiveFile.get().asFile
 def renderPlanSuite = isolatedJUnitSuiteWithProperties('renderPlan', ['**/RenderPlanTest.class'],
-        [test('render-plan/RenderPlanTest.java')], mainSource.output + mainSource.compileClasspath,
-        mainSource.output + mainSource.runtimeClasspath, [
+        [test('render-plan/RenderPlanTest.java')],
+        mainSource.output + rootProject.sourceSets.fws.output + mainSource.compileClasspath + rootProject.sourceSets.fws.compileClasspath,
+        mainSource.output + rootProject.sourceSets.fws.output + mainSource.runtimeClasspath + rootProject.sourceSets.fws.runtimeClasspath, [
                 'vulkanmod.test.glRedirectServiceJar': serviceJar.absolutePath,
                 'vulkanmod.test.optionalMixins': optionalMixins.join(',')
         ])
-renderPlanSuite.configure { dependsOn rootProject.project(':GLRedirectService').tasks.jar }
+renderPlanSuite.configure {
+    dependsOn rootProject.tasks.named('glRedirectServiceJar'), rootProject.tasks.named('fwsClasses')
+}
 
 def suiteTasks = [
         'cpuInfoTest', 'flywheelCompatTest', 'renderTargetAllocationTest', 'indexedScopeTest',

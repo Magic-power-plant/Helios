@@ -50,6 +50,8 @@ public class TerrainBufferBuilder implements VertexConsumer {
     }
 
     private void resize(int i) {
+        net.vulkanmod.dev.PerformanceProbe.count(net.vulkanmod.dev.PerformanceProbe.Count.BUFFER_GROWTHS);
+        net.vulkanmod.dev.PerformanceProbe.count(net.vulkanmod.dev.PerformanceProbe.Count.BUFFER_GROWTH_BYTES, i - this.capacity);
         long phase4ChunkStart = net.vulkanmod.dev.Phase4Chunks.start(net.vulkanmod.dev.Phase4Chunks.Scope.GROWTH);
         try {
         long oldAddress = this.bufferPtr;

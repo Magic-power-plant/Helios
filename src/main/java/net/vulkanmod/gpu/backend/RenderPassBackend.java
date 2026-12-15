@@ -5,6 +5,7 @@ import java.nio.ByteBuffer;
 import com.mojang.blaze3d.vertex.VertexFormat;
 import net.vulkanmod.gpu.GpuBuffer;
 import net.vulkanmod.gpu.GpuTextureView;
+import net.vulkanmod.gpu.GpuSampler;
 import net.vulkanmod.gpu.RenderPipeline;
 
 public interface RenderPassBackend {
@@ -17,7 +18,7 @@ public interface RenderPassBackend {
     void setVertexBuffer(GpuBuffer buffer);
 
     /** {@code view == null} clears the override for that sampler. */
-    void bindTexture(int samplerIndex, GpuTextureView view);
+    void bindTexture(int samplerIndex, GpuTextureView view, GpuSampler sampler);
 
     /** The shader values are resolved by the facade; a backend must not leave them in shared state. */
     void draw(int firstVertex, int vertexCount, int instanceCount, DrawUniforms uniforms);

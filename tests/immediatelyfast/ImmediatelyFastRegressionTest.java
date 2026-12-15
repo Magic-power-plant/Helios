@@ -124,10 +124,10 @@ public final class ImmediatelyFastRegressionTest {
     }
 
     private static void testStaticWiring(Path repo) throws Exception {
-        String plugin = Files.readString(repo.resolve("src/main/java/net/vulkanmod/mixin/MixinPlugin.java"));
-        String config = Files.readString(repo.resolve("src/main/resources/vulkanmod.mixins.json"));
-        String mixin = Files.readString(repo.resolve("src/main/java/net/vulkanmod/mixin/compatibility/ImmediatelyFastForgeMixin.java"));
-        check(plugin.contains("return allowed.contains(mixinClassName)") && plugin.contains("plan.mixins.stream()"),
+        String plugin = Files.readString(repo.resolve("fws/src/main/java/net/vulkanmod/fws/mixin/FwsMixinPlugin.java"));
+        String config = Files.readString(repo.resolve("fws/src/main/resources/vulkanmod.fws.mixins.json"));
+        String mixin = Files.readString(repo.resolve("fws/src/main/java/net/vulkanmod/mixin/compatibility/ImmediatelyFastForgeMixin.java"));
+        check(plugin.contains("allowed.contains(mixinClassName)") && plugin.contains("compatibility.mixins().stream()"),
                 "Compatibility mixins use the published plan");
         check(MixinCancellerRegistrar.shouldCancel("example.iris.mixin.SheetsMixin"), "Actual Iris interface dependency");
         check(!MixinCancellerRegistrar.shouldCancel("example.iris.mixin.Unrelated"), "Unrelated iris package");
@@ -140,7 +140,7 @@ public final class ImmediatelyFastRegressionTest {
         check(!mixin.contains("ci.cancel()"), "Never cancel mod construction");
         check(mixin.contains("ImmediatelyFastApiBridge.install();"), "Constructor hook installs API bridge");
         String gradle = Files.readString(repo.resolve("build.gradle"));
-        check(gradle.contains("compileOnly fg.deobf('maven.modrinth:5ZwdcRci:rvsLEEZU')"), "Dependency remains compile-only");
+        check(gradle.contains("fwsOptionalApis fg.deobf('maven.modrinth:5ZwdcRci:rvsLEEZU')"), "Dependency remains fws compile-only");
         check(!Pattern.compile("(?m)^\\s*(developmentMods|runtimeOnly|implementation|jarJar).*(ImmediatelyFast|5ZwdcRci)").matcher(gradle).find(),
                 "No automatic client/runtime/bundled ImmediatelyFast dependency");
         System.out.println("PASS static wiring: OpenGL/absence guards, client registration, constructor TAIL, compile-only dependency");

@@ -1,0 +1,70 @@
+allprojects {
+    afterEvaluate { project ->
+        if (project != project.rootProject || project.extensions.findByName('minecraft') == null) return
+        def run = project.findProperty('heliosBaselineRun')
+        def repeat = project.findProperty('heliosBaselineRepeat')
+        def backend = project.findProperty('heliosBaselineBackend')
+        def frameLimit = project.findProperty('heliosBaselineFrameLimit') ?: '260'
+        def frames = project.findProperty('heliosBaselineFrames') ?: '720'
+        def jfr = (project.findProperty('heliosBaselineJfr') ?: 'false').toString().toLowerCase()
+        if (!(run ==~ /[A-Za-z0-9_-]+/) || !(repeat ==~ /[0-9]+/) ||
+                !(backend in ['vulkan', 'opengl']) || !(frameLimit ==~ /[0-9]+/) ||
+                !(frames ==~ /[0-9]+/) || !(jfr in ['true', 'false'])) {
+            throw new GradleException('Specify heliosBaselineRun, heliosBaselineRepeat, heliosBaselineBackend, frameLimit, frames and jfr')
+        }
+
+        def directory = project.file("run/helios-baseline/$run/$backend-$repeat").canonicalFile
+        def probe = project.sourceSets.getByName('heliosBaselineProbe')
+        def client = project.minecraft.runs.client
+        client.workingDirectory = directory
+        client.mods.getByName('vulkanmod').source(probe)
+        def compatibilityMod = client.mods.findByName('vulkanmod_fws')
+        if (compatibilityMod != null) client.mods.remove(compatibilityMod)
+        client.jvmArgs '--add-modules', 'jdk.jfr'
+        client.args '--width', '960', '--height', '540', '--username', 'Baseline'
+        [
+                'vulkanmod.backend': backend,
+                'vulkanmod.validation': false,
+                'vulkanmod.devMode': false,
+                'vulkanmod.performance': false,
+                'vulkanmod.glRedirect.diagnostics': false,
+                'helios.baseline.directory': directory.absolutePath,
+                'helios.baseline.backend': backend,
+                'helios.baseline.warmup': 240,
+                'helios.baseline.frames': frames,
+                'helios.baseline.frameLimit': frameLimit,
+                'helios.baseline.jfr': jfr
+        ].each { key, value -> client.property(key, value.toString()) }
+
+        project.tasks.matching { it.name == 'runClient' }.configureEach {
+            dependsOn(project.tasks.named(probe.classesTaskName))
+            doFirst {
+                for (int index = client.args.size() - 2; index >= 0; index--) {
+                    if (client.args[index] == '--mixin.config' && client.args[index + 1] == 'vulkanmod.fws.mixins.json') {
+                        client.args.remove(index + 1)
+                        client.args.remove(index)
+                    }
+                }
+                directory.mkdirs()
+                new File(directory, 'capture.json').delete()
+                new File(directory, 'benchmark.jfr').delete()
+                if (backend == 'vulkan') {
+                    def config = new File(directory, 'config')
+                    config.mkdirs()
+                    new File(config, 'vulkanmod_settings.json').setText(groovy.json.JsonOutput.toJson([device: 0]), 'UTF-8')
+                }
+                new File(directory, 'options.txt').setText("""version:3465
+onboardAccessibility:false
+pauseOnLostFocus:false
+tutorialStep:none
+renderDistance:6
+simulationDistance:5
+guiScale:2
+enableVsync:false
+maxFps:${frameLimit}
+lang:en_us
+""", 'UTF-8')
+            }
+        }
+    }
+}

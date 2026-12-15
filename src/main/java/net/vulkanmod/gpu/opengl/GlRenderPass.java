@@ -12,6 +12,7 @@ import net.minecraft.client.renderer.ShaderInstance;
 import net.vulkanmod.gpu.BlendFunction;
 import net.vulkanmod.gpu.DepthTestFunction;
 import net.vulkanmod.gpu.GpuBuffer;
+import net.vulkanmod.gpu.GpuSampler;
 import net.vulkanmod.gpu.GpuTextureView;
 import net.vulkanmod.gpu.RenderPipeline;
 import net.vulkanmod.gpu.VanillaShaders;
@@ -35,6 +36,7 @@ final class GlRenderPass implements RenderPassBackend {
     private int[] previousScissor;
     private boolean previousScissorEnabled;
     private final GpuTextureView[] textures = new GpuTextureView[12];
+    private final GpuSampler[] samplers = new GpuSampler[12];
     private final GlTexture colorTexture;
     private final GlTexture depthTexture;
     private RenderPipeline pipeline;
@@ -102,8 +104,9 @@ final class GlRenderPass implements RenderPassBackend {
     }
 
     @Override
-    public void bindTexture(int samplerIndex, GpuTextureView view) {
+    public void bindTexture(int samplerIndex, GpuTextureView view, GpuSampler sampler) {
         this.textures[samplerIndex] = view;
+        this.samplers[samplerIndex] = sampler;
     }
 
     @Override
@@ -195,10 +198,14 @@ final class GlRenderPass implements RenderPassBackend {
             return; // failed to compile, already reported
         }
         int[] textureIds = new int[this.textures.length];
+        int[] samplerIds = new int[this.samplers.length];
         for (int i = 0; i < this.textures.length; i++) {
             GpuTextureView view = this.textures[i];
             if (view != null) {
                 textureIds[i] = ((GlTexture) view.texture()).samplingId(view);
+            }
+            if (this.samplers[i] != null) {
+                samplerIds[i] = this.device.samplerId(this.samplers[i]);
             }
         }
         if (this.savedState == null) {
@@ -207,7 +214,7 @@ final class GlRenderPass implements RenderPassBackend {
         applyState(pipeline);
         try {
             if (pipeline.isCustom()) {
-                program.draw(uniforms.custom(), textureIds, uniforms.storageBuffers(), () -> this.drawVertices(vertexId, commands));
+                program.draw(uniforms.custom(), textureIds, samplerIds, uniforms.storageBuffers(), () -> this.drawVertices(vertexId, commands));
             } else {
                 ShaderInstance shader = VanillaShaders.resolve(pipeline);
                 VanillaShaders.applyStandardUniforms(shader, pipeline.vertexFormatMode(), uniforms.projection(), uniforms.transforms());
@@ -217,10 +224,12 @@ final class GlRenderPass implements RenderPassBackend {
                         shader.setSampler("Sampler" + i, textureIds[i]);
                     }
                 }
+                int[] previousSamplers = bindSamplerOverrides(samplerIds);
                 try {
                     shader.apply();
                     this.drawVertices(vertexId, commands);
                 } finally {
+                    restoreSamplerOverrides(samplerIds, previousSamplers);
                     shader.clear();
                     VanillaShaders.resetChunkOffset(shader);
                     VanillaShaders.applyRenderSystemSamplers(shader);
@@ -230,6 +239,25 @@ final class GlRenderPass implements RenderPassBackend {
             // Vanilla tracks the bound vertex array; make it rebind on its next draw.
             BufferUploader.invalidate();
             GlStateManager._glBindVertexArray(0);
+        }
+    }
+
+    private static int[] bindSamplerOverrides(int[] samplerIds) {
+        int[] previous = new int[samplerIds.length];
+        for (int unit = 0; unit < samplerIds.length; unit++) {
+            if (samplerIds[unit] != 0) {
+                previous[unit] = org.lwjgl.opengl.GL30.glGetIntegeri(org.lwjgl.opengl.GL33.GL_SAMPLER_BINDING, unit);
+                org.lwjgl.opengl.GL33.glBindSampler(unit, samplerIds[unit]);
+            }
+        }
+        return previous;
+    }
+
+    private static void restoreSamplerOverrides(int[] samplerIds, int[] previous) {
+        for (int unit = 0; unit < samplerIds.length; unit++) {
+            if (samplerIds[unit] != 0) {
+                org.lwjgl.opengl.GL33.glBindSampler(unit, previous[unit]);
+            }
         }
     }
 

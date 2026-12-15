@@ -255,6 +255,18 @@ public final class CommandEncoder implements AutoCloseable {
         }
     }
 
+    /** Writes at the start of {@code destination}, bounded by the slice length. */
+    public void writeToBuffer(GpuBufferSlice destination, ByteBuffer data) {
+        Objects.requireNonNull(destination, "destination");
+        Objects.requireNonNull(data, "data");
+        destination.validateOpen();
+        if (data.remaining() > destination.length()) {
+            throw new IllegalArgumentException("Write of " + data.remaining() + " bytes exceeds slice length "
+                    + destination.length());
+        }
+        this.writeToBuffer(destination.buffer(), destination.offset(), data);
+    }
+
     /**
      * Opens a render pass drawing into the framebuffer that is currently bound, for drawing into vanilla's own
      * targets (main target, GUI) from legacy rendering code.

@@ -11,6 +11,9 @@ public interface MainPass {
 
     void end(VkCommandBuffer commandBuffer);
 
+    /** Compatible LOAD pass for an in-place interruption of the current command buffer. */
+    default net.vulkanmod.vulkan.framebuffer.RenderPass loadPass() { return null; }
+
     /**
      * Re-opens the main pass after a mid-frame submit ({@code Renderer.flushCmds}), keeping what the frame already drew.
      * {@link #begin} clears, so it is only right at the start of a frame.

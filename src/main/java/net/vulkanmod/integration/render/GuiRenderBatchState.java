@@ -180,8 +180,10 @@ public final class GuiRenderBatchState {
                     }
                 }
                 // Empty/finished batches must not survive a full flush (or an automatic type switch).
-                for (RenderType pending : batches.keySet().toArray(RenderType[]::new)) {
-                    if (!hasVertices(pending, batches.get(pending))) remove(pending);
+                if (!batches.isEmpty()) {
+                    for (RenderType pending : batches.keySet().toArray(RenderType[]::new)) {
+                        if (!hasVertices(pending, batches.get(pending))) remove(pending);
+                    }
                 }
             } finally {
                 flushDepth--;

@@ -1,6 +1,7 @@
 package net.vulkanmod.gpu.opengl;
 
 import net.vulkanmod.gpu.GpuBuffer;
+import net.vulkanmod.gpu.GpuBufferSlice;
 import net.vulkanmod.gpu.backend.StorageBlocks;
 import org.lwjgl.opengl.GL31;
 import org.lwjgl.opengl.GL43;
@@ -155,9 +156,10 @@ final class GlProgram {
         };
     }
 
-    void draw(Map<String, UniformValue> values, int[] textures, List<GpuBuffer> storageBuffers, Runnable commands) {
+    void draw(Map<String, UniformValue> values, int[] textures, int[] samplers, List<GpuBufferSlice> storageBuffers, Runnable commands) {
         int previousProgram = GL11.glGetInteger(GL20.GL_CURRENT_PROGRAM);
         int[] previousTextures = new int[this.samplers.size()];
+        int[] previousSamplers = new int[this.samplers.size()];
         int boundTextures = 0;
         GL20.glUseProgram(this.id);
         try {
@@ -169,13 +171,16 @@ final class GlProgram {
                 GL20.glUniform1i(sampler.location(), unit);
                 GlStateManager._activeTexture(GL13.GL_TEXTURE0 + unit);
                 previousTextures[boundTextures++] = GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D);
+                previousSamplers[boundTextures - 1] = GL11.glGetInteger(org.lwjgl.opengl.GL33.GL_SAMPLER_BINDING);
                 int texture = textures[unit];
                 GlStateManager._bindTexture(texture != 0 || !sampler.numbered() ? texture : RenderSystem.getShaderTexture(unit));
+                org.lwjgl.opengl.GL33.glBindSampler(unit, samplers[unit]);
             }
             for (int index = 0; index < this.storageBindings.length; index++) {
                 if (this.storageBindings[index] >= 0) {
-                    GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, this.storageBindings[index],
-                            ((GlBuffer) storageBuffers.get(index)).id);
+                    GpuBufferSlice slice = storageBuffers.get(index);
+                    GL30.glBindBufferRange(GL43.GL_SHADER_STORAGE_BUFFER, this.storageBindings[index],
+                            ((GlBuffer) slice.buffer()).id, slice.offset(), slice.length());
                 }
             }
             commands.run();
@@ -189,6 +194,7 @@ final class GlProgram {
             for (int index = 0; index < boundTextures; index++) {
                 GlStateManager._activeTexture(GL13.GL_TEXTURE0 + this.samplers.get(index).unit());
                 GlStateManager._bindTexture(previousTextures[index]);
+                org.lwjgl.opengl.GL33.glBindSampler(this.samplers.get(index).unit(), previousSamplers[index]);
             }
             GlStateManager._activeTexture(GL13.GL_TEXTURE0);
             GL20.glUseProgram(previousProgram);

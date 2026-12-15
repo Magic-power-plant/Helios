@@ -382,19 +382,8 @@ public class VulkanImage {
             stagingBuffer.copyBufferRows(rowBytes, height, sourceRowStride, srcPtr);
         }
 
-        long bufferId = stagingBuffer.getId();
-
-        VkCommandBuffer commandBuffer = ImageUploadHelper.INSTANCE.getOrStartCommandBuffer().getHandle();
-        try (MemoryStack stack = stackPush()) {
-            transferDstLayout(stack, commandBuffer);
-
-            final int srcOffset = (int) (stagingBuffer.getOffset());
-
-            ImageUtil.copyBufferToImageCmd(stack, commandBuffer, bufferId, this.id,
-                                           arrayLayer, mipLevel, width, height, xOffset, yOffset,
-                                           srcOffset, rowLength == width ? unpackRowLength : 0, height);
-            ImageUploadHelper.INSTANCE.recordUpload(this);
-        }
+        ImageUploadHelper.INSTANCE.copyToImage(this, stagingBuffer.getId(), stagingBuffer.getOffset(),
+                mipLevel, arrayLayer, xOffset, yOffset, width, height);
     }
 
     /** Uploads tightly packed base-level bytes; existing single-layer semantics are retained. */
@@ -455,6 +444,27 @@ public class VulkanImage {
                 ImageUploadHelper.INSTANCE.recordUpload(this);
             }
         } finally { if (owned != null) MemoryUtil.memFree(owned); }
+    }
+
+    /** Upload a client-memory GL update between the draws that see the old and new contents. */
+    public boolean tryUploadInFrame(int mip, int x, int y, int w, int h, ByteBuffer pixels) {
+        Renderer renderer = Renderer.getInstance();
+        if (renderer == null || !Renderer.isRecording() || !isSampledOnly() || samples != VK_SAMPLE_COUNT_1_BIT
+                || aspect != VK_IMAGE_ASPECT_COLOR_BIT || blockInfo != null || viewType != VK_IMAGE_VIEW_TYPE_2D
+                || (usage & VK_IMAGE_USAGE_TRANSFER_DST_BIT) == 0) return false;
+        ImageTransferPlan region = new ImageTransferPlan(mip, 0, 1, x, y, 0, w, h, 1);
+        region.validate(description(), null);
+        if (pixels.remaining() != region.byteSize(formatSize, null)) return false;
+        return renderer.tryRecordTransfer(commands -> {
+            var staging = Renderer.getDrawer().stageTexture(pixels, ImageTransferPlan.stagingAlignment(formatSize, null));
+            try (MemoryStack stack = stackPush()) {
+                transitionImageLayout(stack, commands, mip, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+                VkBufferImageCopy.Buffer copy = VkBufferImageCopy.malloc(1, stack);
+                region.describe(copy.get(0), aspect, staging.getOffset());
+                vkCmdCopyBufferToImage(commands, staging.getId(), id, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, copy);
+                transitionImageLayout(stack, commands, mip, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+            }
+        });
     }
 
     /** Immutable cached view. Owned by this image and destroyed only with its deferred image retirement. */
@@ -637,6 +647,9 @@ public class VulkanImage {
         PerformanceProbe.transition(image,newLayout);
         if (oldLayout == newLayout) {
             return;
+        }
+        if (oldLayout == VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL) {
+            ImageUploadHelper.INSTANCE.flushCopies();
         }
 
         int sourceStage, srcAccessMask, destinationStage, dstAccessMask = 0;

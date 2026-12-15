@@ -126,11 +126,16 @@ final class VkTexture extends GpuTexture {
     /** {@code null} samples the image's own default view and sampler (wrapped textures). */
     @org.jetbrains.annotations.Nullable
     VTextureSelector.SampledView samplingView(GpuTextureView view) {
+        return this.samplingView(view, false);
+    }
+
+    @org.jetbrains.annotations.Nullable
+    VTextureSelector.SampledView samplingView(GpuTextureView view, boolean forceMipmaps) {
         if (this.external) {
             return null;
         }
         int base = view.baseMipLevel();
-        int count = this.useMipmaps() ? view.mipLevelCount() : 1;
+        int count = this.useMipmaps() || forceMipmaps ? view.mipLevelCount() : 1;
         long handle;
         if (base == 0 && count == this.mipLevels()) {
             handle = this.image.getImageView();

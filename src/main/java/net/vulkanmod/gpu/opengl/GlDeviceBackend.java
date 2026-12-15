@@ -10,6 +10,10 @@ import net.minecraftforge.event.TickEvent;
 import net.vulkanmod.gpu.GpuBuffer;
 import net.vulkanmod.gpu.GpuTexture;
 import net.vulkanmod.gpu.GpuTextureView;
+import net.vulkanmod.gpu.GpuSampler;
+import net.vulkanmod.gpu.SamplerDescription;
+import net.vulkanmod.gpu.FilterMode;
+import net.vulkanmod.gpu.AddressMode;
 import net.vulkanmod.gpu.RenderPipeline;
 import net.vulkanmod.gpu.TextureFormat;
 import net.vulkanmod.gpu.backend.CommandEncoderBackend;
@@ -40,6 +44,7 @@ public final class GlDeviceBackend implements GpuDeviceBackend {
             new ShaderPipelineCache<>(GlProgram::new, GlProgram::close, GlProgram::close);
     private final Map<VertexFormat, Integer> vertexArrays = new IdentityHashMap<>();
     private final Map<Attachments, Integer> framebuffers = new HashMap<>();
+    private final Map<SamplerDescription, Integer> samplers = new HashMap<>();
 
     private static final int[] PACK_PARAMETERS = {GL11.GL_PACK_ALIGNMENT, GL11.GL_PACK_ROW_LENGTH,
             GL11.GL_PACK_SKIP_ROWS, GL11.GL_PACK_SKIP_PIXELS, GL11.GL_PACK_SWAP_BYTES};
@@ -102,6 +107,18 @@ public final class GlDeviceBackend implements GpuDeviceBackend {
     @Override
     public boolean supportsStorageBuffers() {
         return GL.getCapabilities().OpenGL43;
+    }
+
+    @Override
+    public boolean supportsIndependentSamplers() {
+        return GL.getCapabilities().OpenGL33;
+    }
+
+    @Override
+    public long storageBufferOffsetAlignment() {
+        return this.supportsStorageBuffers()
+                ? Integer.toUnsignedLong(org.lwjgl.opengl.GL11C.glGetInteger(org.lwjgl.opengl.GL43.GL_SHADER_STORAGE_BUFFER_OFFSET_ALIGNMENT))
+                : 1L;
     }
 
     @Override
@@ -351,6 +368,8 @@ public final class GlDeviceBackend implements GpuDeviceBackend {
         this.readbacks.clear();
         this.framebuffers.values().forEach(GlStateManager::_glDeleteFramebuffers);
         this.framebuffers.clear();
+        this.samplers.values().forEach(org.lwjgl.opengl.GL33::glDeleteSamplers);
+        this.samplers.clear();
         this.vertexArrays.values().forEach(GlStateManager::_glDeleteVertexArrays);
         this.vertexArrays.clear();
     }
@@ -405,6 +424,25 @@ public final class GlDeviceBackend implements GpuDeviceBackend {
                 GlStateManager._glDeleteFramebuffers(entry.getValue());
             }
             return uses;
+        });
+    }
+
+    int samplerId(GpuSampler sampler) {
+        SamplerDescription description = sampler.description();
+        return this.samplers.computeIfAbsent(description, state -> {
+            int id = org.lwjgl.opengl.GL33.glGenSamplers();
+            int min = state.minFilter() == FilterMode.LINEAR ? GL11.GL_LINEAR : GL11.GL_NEAREST;
+            int mag = state.magFilter() == FilterMode.LINEAR ? GL11.GL_LINEAR : GL11.GL_NEAREST;
+            if (state.mipmapped()) {
+                min = state.minFilter() == FilterMode.LINEAR ? GL11.GL_LINEAR_MIPMAP_LINEAR : GL11.GL_NEAREST_MIPMAP_NEAREST;
+            }
+            org.lwjgl.opengl.GL33.glSamplerParameteri(id, GL11.GL_TEXTURE_MIN_FILTER, min);
+            org.lwjgl.opengl.GL33.glSamplerParameteri(id, GL11.GL_TEXTURE_MAG_FILTER, mag);
+            org.lwjgl.opengl.GL33.glSamplerParameteri(id, GL11.GL_TEXTURE_WRAP_S,
+                    state.addressU() == AddressMode.REPEAT ? GL11.GL_REPEAT : GL12.GL_CLAMP_TO_EDGE);
+            org.lwjgl.opengl.GL33.glSamplerParameteri(id, GL11.GL_TEXTURE_WRAP_T,
+                    state.addressV() == AddressMode.REPEAT ? GL11.GL_REPEAT : GL12.GL_CLAMP_TO_EDGE);
+            return id;
         });
     }
 

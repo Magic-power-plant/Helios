@@ -62,7 +62,7 @@ $source = $scan.archives | Where-Object path -eq 'ldlib-forge-1.20.1-1.0.52.a.ja
 if ((Get-FileHash -LiteralPath "libs/$($source.path)").Hash -ne $source.sha256) { throw 'LDLib changed during run' }
 $results = [ordered]@{
     revision = (git rev-parse HEAD)
-    changes = @(git status --short -- src GLRedirectService tests/render-baseline)
+    changes = @(git status --short -- src src/service glredirect tests/render-baseline)
     snapshotRun = $SnapshotRun
     saveManifestSha256 = (Get-FileHash -LiteralPath "$Root/save.sha256").Hash
     original = $source

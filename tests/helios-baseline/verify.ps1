@@ -1,0 +1,60 @@
+param(
+    [Parameter(Mandatory)][string]$Root,
+    [Parameter(Mandatory)][ValidateSet('vulkan', 'opengl')][string]$Backend,
+    [Parameter(Mandatory)][int]$FrameLimit,
+    [int]$Frames = 720,
+    [string]$Jfr = 'False'
+)
+$ErrorActionPreference = 'Stop'
+Set-StrictMode -Version Latest
+
+$capture = Get-Content -Raw -Encoding UTF8 -LiteralPath (Join-Path $Root 'capture.json') | ConvertFrom-Json
+if ($capture.backend -ne $Backend) { throw "Unexpected backend: $($capture.backend)" }
+if ($capture.mods.vulkanmod -ne '0.8-alpha') { throw "Unexpected Helios version: $($capture.mods.vulkanmod)" }
+foreach ($forbidden in 'embeddium', 'ldlib') {
+    if ($capture.mods.PSObject.Properties.Name -contains $forbidden) { throw "Forbidden mod loaded: $forbidden" }
+}
+if (($capture.resolution -join 'x') -ne '960x540' -or $capture.distance -ne 6 -or
+    $capture.simulationDistance -ne 5 -or $capture.fov -ne 70 -or
+    $capture.frameLimit -ne $FrameLimit -or $capture.vsync) {
+    throw 'Unexpected render settings'
+}
+if ($capture.worldTime -ne 6000 -or $capture.rain -ne 0 -or $capture.warmupFrames -ne 240 -or
+    $capture.sampleCount -ne $Frames -or $capture.samples.Count -ne $Frames) {
+    throw 'Unexpected scene or sample count'
+}
+for ($i = 0; $i -lt $capture.samples.Count; $i++) {
+    $sample = $capture.samples[$i]
+    if ($sample.index -ne $i -or $sample.intervalNs -le 0 -or $sample.renderThreadCpuNs -lt 0 -or
+        $sample.allocatedBytes -lt 0) {
+        throw "Invalid sample at index $i"
+    }
+}
+if (!(Test-Path -LiteralPath (Join-Path $Root 'world.png'))) { throw 'Missing world screenshot' }
+if ($Jfr -eq 'True') {
+    $jfr = Join-Path $Root 'benchmark.jfr'
+    if (!(Test-Path -LiteralPath $jfr) -or (Get-Item -LiteralPath $jfr).Length -le 0) { throw 'Missing JFR recording' }
+    if ($null -eq $capture.jfr -or $capture.jfr.file -ne 'benchmark.jfr' -or
+        $capture.jfr.sampleFrames -ne $Frames -or $capture.jfr.durationMs -le 0) {
+        throw 'Invalid JFR metadata'
+    }
+    if ((Get-FileHash -LiteralPath $jfr -Algorithm SHA256).Hash -ne $capture.jfr.sha256) {
+        throw 'JFR hash mismatch'
+    }
+}
+
+$verified = [ordered]@{
+    backend = $capture.backend
+    gpu = $capture.gpu
+    driver = $capture.driver
+    helios = $capture.mods.vulkanmod
+    sampleCount = $capture.sampleCount
+    summary = $capture.summary
+    worldCamera = $capture.worldCamera
+    worldTime = $capture.worldTime
+    entities = $capture.entities
+    mods = $capture.mods
+    jfr = $capture.jfr
+}
+$verified | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $Root 'verified.json') -Encoding UTF8
+Write-Host "Verified Helios baseline: $Root"

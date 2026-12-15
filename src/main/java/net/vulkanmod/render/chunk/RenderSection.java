@@ -59,6 +59,8 @@ public class RenderSection {
 
     public int xOffset, yOffset, zOffset;
     private final DrawBuffers.DrawParameters[] drawParametersArray;
+    // One byte per terrain type, one bit per committed face (including UNDEFINED).
+    private long drawableFaces;
 
     // Graph-info
     public byte mainDir;
@@ -66,6 +68,7 @@ public class RenderSection {
     public byte sourceDirs;
     public byte steps;
     public byte directionChanges;
+    public boolean queuedForTraversal;
 
     public RenderSection(int index, int x, int y, int z) {
         this.xOffset = x;
@@ -391,10 +394,20 @@ public class RenderSection {
     }
 
     public void resetDrawParameters(TerrainRenderType renderType) {
+        drawableFaces &= ~(0xffL << (renderType.ordinal() * 8));
         for (int i = 0; i < QuadFacing.COUNT; ++i) {
             DrawBuffers.DrawParameters parameters = this.drawParametersArray[renderType.ordinal() * QuadFacing.COUNT + i];
             if (parameters != null) parameters.reset(this.chunkArea, renderType);
         }
+    }
+
+    public void setDrawable(TerrainRenderType type, int facing, boolean drawable) {
+        long bit = 1L << (type.ordinal() * 8 + facing);
+        drawableFaces = drawable ? drawableFaces | bit : drawableFaces & ~bit;
+    }
+
+    public int drawableFaces(TerrainRenderType type) {
+        return (int) (drawableFaces >>> (type.ordinal() * 8)) & 0xff;
     }
 
     public DrawBuffers.DrawParameters getDrawParameters(TerrainRenderType renderType, int facing) {
@@ -446,12 +459,13 @@ public class RenderSection {
             return (byte) (this.visibility >> (Util.getOppositeDirIdx(this.mainDir) << 3));
         }
 
+        int sources = sourceDirs & 0x3f;
+        if (sources != 0 && visibility == OPEN_VISIBILITY) return (byte) 0xff;
         byte visibleDirections = 0;
-        for (int direction = 0; direction < 6; direction++) {
-            if ((this.sourceDirs & 1 << direction) != 0) {
-                visibleDirections = (byte) (visibleDirections
-                        | (byte) (this.visibility >> (Util.getOppositeDirIdx((byte) direction) << 3)));
-            }
+        while (sources != 0) {
+            int direction = Integer.numberOfTrailingZeros(sources);
+            visibleDirections |= (byte) (visibility >>> (Util.getOppositeDirIdx((byte) direction) << 3));
+            sources &= sources - 1;
         }
         return visibleDirections;
     }
@@ -499,10 +513,7 @@ public class RenderSection {
             return;
 
         for (TerrainRenderType renderType : TerrainRenderType.VALUES) {
-            for (QuadFacing facing : QuadFacing.VALUES) {
-                DrawBuffers.DrawParameters parameters = this.drawParametersArray[renderType.ordinal() * QuadFacing.COUNT + facing.ordinal()];
-                if (parameters != null) parameters.reset(this.chunkArea, renderType);
-            }
+            resetDrawParameters(renderType);
         }
     }
 

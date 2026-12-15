@@ -109,7 +109,7 @@ final class OverlayApiRenderer {
         }
 
         CommandEncoder encoder = device.createCommandEncoder();
-        encoder.writeToBuffer(this.instances, 0, data);
+        encoder.writeToBuffer(this.instances.slice(0, (long) total * STRIDE), data);
         try (RenderPass pass = encoder.createRenderPass(() -> "vulkanmod overlay")) {
             pass.setPipeline(PIPELINE);
             pass.bindStorageBuffer("OverlayInstances", this.instances);

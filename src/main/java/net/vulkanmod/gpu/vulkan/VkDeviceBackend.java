@@ -107,6 +107,16 @@ public final class VkDeviceBackend implements GpuDeviceBackend {
     }
 
     @Override
+    public boolean supportsIndependentSamplers() {
+        return true;
+    }
+
+    @Override
+    public long storageBufferOffsetAlignment() {
+        return DeviceManager.deviceProperties.limits().minStorageBufferOffsetAlignment();
+    }
+
+    @Override
     public boolean supportsDebugGroups() {
         return DeviceManager.physicalDevice.getInstance().getCapabilities().VK_EXT_debug_utils;
     }

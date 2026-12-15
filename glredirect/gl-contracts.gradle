@@ -1,0 +1,111 @@
+// Derive the cumulative core requirements from the exact LWJGL shipped with this Minecraft version.
+// No GL class is initialized or allowed to resolve a native library in Gradle.
+def bindings = configurations.create('glContractBindings')
+dependencies.add(bindings.name, 'org.lwjgl:lwjgl-opengl:3.3.1')
+dependencies.add(bindings.name, 'org.lwjgl:lwjgl:3.3.1')
+def manifest = file('glredirect/gl-entry.contracts')
+def redirects = file('src/service/resources/glredirect/vulkanmod_gl_redirect_mappings.json')
+def generated = layout.buildDirectory.dir('generated/glContracts')
+def generateContracts = tasks.register('generateGlContracts') {
+    inputs.files(bindings)
+    inputs.files(manifest, redirects)
+    outputs.dir(generated)
+    doLast {
+        def directory = generated.get().dir('net/vulkanmod/integration/opengl').asFile
+        directory.mkdirs()
+        def requirements = []
+        def apiMethods = []
+        new URLClassLoader(bindings.files.collect { it.toURI().toURL() } as URL[], ClassLoader.platformClassLoader).withCloseable { loader ->
+            for (version in [11, 12, 13, 14, 15, 20, 21, 30, 31, 32, 33]) {
+                def api = Class.forName("org.lwjgl.opengl.GL${version}C", false, loader)
+                apiMethods.addAll(api.declaredMethods.findAll { java.lang.reflect.Modifier.isPublic(it.modifiers) })
+                def names = api.declaredMethods.findAll { java.lang.reflect.Modifier.isNative(it.modifiers) }
+                        .collect { it.name.replaceFirst('^ngl', 'gl') }.unique().sort()
+                if (!names) throw new GradleException("Missing GL${version}C native methods")
+                def entries = names.collect { '"' + it + '"' }.join(', ')
+                requirements.add("Map.entry($version, Set.of($entries))")
+            }
+            generateEntries(directory, manifest, redirects, apiMethods)
+        }
+        new File(directory, 'GlCoreRequirements.java').setText("""package net.vulkanmod.integration.opengl;
+
+import java.util.Map;
+import java.util.Set;
+
+final class GlCoreRequirements {
+    static final Map<Integer, Set<String>> FUNCTIONS = Map.ofEntries(
+            ${requirements.join(',\n            ')});
+}
+""", 'UTF-8')
+    }
+}
+sourceSets.main.java.srcDir(generateContracts)
+
+// Emit typed callback glue. The Java overload set comes from LWJGL, including NIO and array variants.
+static void generateEntries(File directory, File manifest, File redirects, List methods) {
+    def types = [
+            'void':['VOID', 'V'], 'int':['SINT32', 'I', 'int'], 'float':['FLOAT', 'F', 'float'],
+            'bool':['UINT8', 'Z', 'boolean'], 'size':['POINTER_SIZED', 'J', 'pointerSized'],
+            'pointer':['POINTER', 'J', 'pointer']
+    ]
+    for (direction in ['in', 'out', 'offset', 'inOrOffset', 'outOrOffset']) types[direction] = types.pointer
+    def mappings = new groovy.json.JsonSlurper().parse(redirects, 'UTF-8').mappings
+    def registrations = []
+    def generatedMappings = []
+    def entries = [:]
+    def descriptor = { method ->
+        java.lang.invoke.MethodType.methodType(method.returnType, method.parameterTypes).toMethodDescriptorString()
+    }
+    manifest.readLines('UTF-8').findAll { it && !it.startsWith('#') }.each { row ->
+        def (name, result, parameters, status, thread, handler, domain) = row.split('\\|', -1)
+        def args = parameters.tokenize()
+        if (!domain || entries.containsKey(name) || !types[result] || args.any { !types[it] }) {
+            throw new GradleException("Invalid or duplicate GL entry: $row")
+        }
+        def overloads = methods.findAll { it.name == name || it.name == 'n' + name }
+        def abi = '(' + args.collect { types[it][1] }.join() + ')' + types[result][1]
+        if (!overloads.any { java.lang.reflect.Modifier.isNative(it.modifiers) && descriptor(it) == abi }) {
+            throw new GradleException("LWJGL native ABI mismatch for $name $abi")
+        }
+        def javaCalls = overloads.collect { method ->
+            def mapping = [source_owner:'org/lwjgl/opengl/GL*', name:method.name, descriptor:descriptor(method),
+                           target_owner:'net/vulkanmod/integration/opengl/GlCallsiteDispatch', target_name:method.name]
+            if (!mappings.contains(mapping)) throw new GradleException("Missing Java adapter: $mapping")
+            mapping
+        }
+        generatedMappings.addAll(javaCalls)
+        entries[name] = [abi:abi, result:result, arguments:args, thread:thread, status:status, handler:handler, domain:domain,
+                         test:'EntryProbe.draw', overloads:javaCalls]
+        def kinds = ([result] + args).collect { 'GlNativeKind.' + types[it][0] }.join(', ')
+        def decoded = []
+        args.eachWithIndex { type, i -> decoded.add("GlNativeCall.${types[type][2]}Arg(args, $i)") }
+        if (handler == 'strings.getString') decoded.add('context')
+        String call = handler + '(' + decoded.join(', ') + ')'
+        if (result == 'int') call = "GlNativeCall.returnInt(ret, $call)"
+        if (result == 'pointer') call = "GlNativeCall.returnPointer(ret, $call)"
+        registrations.add("""        registry.add("$name", GlNativeSignature.of($kinds),
+                GlContractStatus.$status, GlThreadPolicy.$thread,
+                (context, args, ret) -> $call);""")
+    }
+    def remaining = mappings.findAll { !generatedMappings.contains(it) }
+    def serviceRules = new File(directory, 'vulkanmod_gl_redirect_mappings.json')
+    serviceRules.setText(groovy.json.JsonOutput.toJson([schema_version:1, mappings:remaining + generatedMappings]), 'UTF-8')
+    new File(directory, 'gl-entry.json').setText(groovy.json.JsonOutput.prettyPrint(
+            groovy.json.JsonOutput.toJson(entries)), 'UTF-8')
+    new File(directory, 'GlEntryContracts.java').setText("""package net.vulkanmod.integration.opengl;
+
+final class GlEntryContracts {
+    static void register(GlFunctionRegistry registry, GlProviderStrings strings) {
+${registrations.join('\n')}
+    }
+}
+""", 'UTF-8')
+}
+
+// Preserve the checked-in table for standalone scanners. The distributed service consumes the generated rules.
+tasks.named('processGlRedirectServiceResources').configure {
+    dependsOn(generateContracts)
+    from(generated.map { it.file('net/vulkanmod/integration/opengl/vulkanmod_gl_redirect_mappings.json') }) {
+        into 'glredirect'
+    }
+}

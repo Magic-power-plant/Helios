@@ -39,6 +39,11 @@ public abstract class GpuBuffer implements AutoCloseable {
         return this.size;
     }
 
+    /** Returns a non-owning view of a byte range in this buffer. */
+    public final GpuBufferSlice slice(long offset, long length) {
+        return new GpuBufferSlice(this, offset, length);
+    }
+
     /**
      * Copies bytes into {@code out} from its position to its limit without advancing it.
      * Call on the render thread, after any texture readback into this buffer completes.

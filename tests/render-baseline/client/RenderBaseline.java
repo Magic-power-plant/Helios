@@ -1,6 +1,11 @@
 package net.vulkanmod.integration.opengl;
 
 import com.google.gson.GsonBuilder;
+import com.mojang.blaze3d.platform.NativeImage;
+import net.minecraft.client.renderer.texture.SpriteContents;
+import net.minecraft.client.resources.metadata.animation.AnimationMetadataSection;
+import net.minecraft.client.resources.metadata.animation.FrameSize;
+import net.minecraft.resources.ResourceLocation;
 import com.lowdragmc.lowdraglib.client.scene.FBOWorldSceneRenderer;
 import com.lowdragmc.lowdraglib.gui.modular.IUIHolder;
 import com.lowdragmc.lowdraglib.gui.modular.ModularUIGuiContainer;
@@ -31,6 +36,8 @@ import net.minecraftforge.fml.ModList;
 import net.minecraftforge.fml.common.Mod;
 import net.vulkanmod.backend.BackendSelection;
 import net.vulkanmod.dev.PerformanceProbe;
+import net.vulkanmod.gl.VkGlTexture;
+import net.vulkanmod.vulkan.texture.ImageUtil;
 import net.vulkanmod.vulkan.Renderer;
 import net.vulkanmod.vulkan.device.DeviceManager;
 import net.vulkanmod.vulkan.memory.MemoryManager;
@@ -77,12 +84,79 @@ public final class RenderBaseline {
         if (!LIFECYCLE || event.getStage() != RenderLevelStageEvent.Stage.AFTER_ENTITIES) return;
         if (VULKAN) worldFrame = Renderer.getInstance().getFrameSerial();
         if (phase != Phase.RETURN && phase != Phase.FINAL) return;
+        if (VULKAN && overlays == 0) verifyFrameTransfers(Minecraft.getInstance());
         var buffers = Minecraft.getInstance().renderBuffers().bufferSource();
         Vec3 center = Minecraft.getInstance().player.getLookAngle().scale(2);
         LevelRenderer.renderLineBox(event.getPoseStack(), buffers.getBuffer(RenderType.lines()),
                 AABB.ofSize(center, 0.5, 0.5, 0.5), 1, 0, 1, 1);
         buffers.endBatch(RenderType.lines());
         overlays++;
+    }
+
+    private static void verifyFrameTransfers(Minecraft mc) {
+        var main = mc.getMainRenderTarget();
+        var target = new com.mojang.blaze3d.pipeline.TextureTarget(main.width, main.height, true, false);
+        int texture = VkGlTexture.genTextureId();
+        int previous = VRenderSystem.getCompatState().textureBinding2D();
+        try {
+            main.bindWrite(true);
+            int gl = GL11.GL_TEXTURE_2D;
+            VkGlTexture.bindTexture(gl, texture);
+            VkGlTexture.texImage(gl, 0, GL11.GL_RGBA8, 2, 1, 1, 0, GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, 0L, 2);
+            var source = VkGlTexture.getTexture(main.getDepthTextureId()).getVulkanImage();
+            var destination = VkGlTexture.getTexture(target.getDepthTextureId()).getVulkanImage();
+            var renderer = Renderer.getInstance();
+            long serial = renderer.getSubmissionSerial();
+            if (!ImageUtil.tryCopyDepthInFrame(source, destination, main.width, main.height)) {
+                throw new AssertionError("Main depth did not support frame recording");
+            }
+            target.copyDepthFrom(main);
+            var pixels = java.nio.ByteBuffer.allocateDirect(4);
+            for (int i = 0; i < 2; i++) {
+                pixels.putInt(0, 0x12345678 + i);
+                VkGlTexture.texSubImage(gl, 0, i, 0, 0, 1, 1, 1, GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, pixels, 2);
+            }
+            if (serial != renderer.getSubmissionSerial() || renderer.getBoundFramebuffer() != renderer.getSwapChain()) {
+                throw new AssertionError("Frame transfer split the submission or lost the main target");
+            }
+            var read = java.nio.ByteBuffer.allocate(8);
+            if (!VkGlTexture.getTextureImage(gl, 0, GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, read)
+                    || read.getInt(0) != 0x12345678 || read.getInt(4) != 0x12345679) {
+                throw new AssertionError("Frame texture transfer lost staged pixels");
+            }
+            int x = main.width / 2, y = main.height / 2;
+            if (!ImageUtil.downloadDepthPixel(source, x, y).equals(ImageUtil.downloadDepthPixel(destination, x, y))) {
+                throw new AssertionError("Depth mismatch after frame copy");
+            }
+            verifySpriteInterpolation(gl);
+            evidence.put("frameTransfers" + phase, true);
+        } finally {
+            VkGlTexture.bindTexture(GL11.GL_TEXTURE_2D, previous);
+            VkGlTexture.glDeleteTextures(texture);
+            target.destroyBuffers();
+            main.bindWrite(true);
+        }
+    }
+
+    private static void verifySpriteInterpolation(int gl) {
+        var sheet = new NativeImage(2, 2, false);
+        sheet.setPixelRGBA(0, 0, 0x80302010);
+        sheet.setPixelRGBA(1, 0, 0xff705030);
+        sheet.setPixelRGBA(0, 1, 0x00604020);
+        sheet.setPixelRGBA(1, 1, 0xff604020);
+        var animation = new AnimationMetadataSection(List.of(), 1, 1, 2, true);
+        try (var sprite = new SpriteContents(ResourceLocation.tryParse("helios:probe"),
+                new FrameSize(1, 1), sheet, animation, null);
+             var ticker = sprite.createTicker()) {
+            ticker.tickAndUpload(0, 0); // Halfway from 0 to 1, with alpha from frame 0.
+            ticker.tickAndUpload(1, 0); // Full frame 1.
+            ticker.tickAndUpload(1, 0); // Overlapping write across the row boundary to frame 2.
+            var read = java.nio.ByteBuffer.allocate(8).order(java.nio.ByteOrder.nativeOrder());
+            if (!VkGlTexture.getTextureImage(gl, 0, GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, read)
+                    || read.getInt(0) != 0x80503820 || read.getInt(4) != 0xff684828) {
+                throw new AssertionError("Interpolated sprite pixels or overlapping copy order differed");
+            }
+        }
     }
 
     @SubscribeEvent

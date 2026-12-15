@@ -99,6 +99,7 @@ public class DrawBuffers {
 
             for (int i = 0; i < QuadFacing.COUNT; i++) {
                 section.getDrawParameters(renderType, i).set(0, -1, -1, 0);
+                section.setDrawable(renderType, i, false);
             }
 
             buffer.release();
@@ -154,6 +155,7 @@ public class DrawBuffers {
             UploadManager.INSTANCE.addCompletionCallback(() -> {
                 if (uploadState.matches(section)) {
                     drawParameters.set(committedIndexCount, committedFirstIndex, committedVertexOffset, committedBaseInstance);
+                    section.setDrawable(renderType, committedFacing, committedIndexCount > 0);
                 }
             });
         }
@@ -220,21 +222,18 @@ public class DrawBuffers {
         if (backFaceCulling) {
             for (var iterator = queue.iterator(false); iterator.hasNext(); ) {
                 final RenderSection section = iterator.next();
+                int drawable = section.drawableFaces(terrainRenderType);
+                if (drawable == 0) continue;
                 int mask = getMask(cameraPos, section);
                 long ptr = bufferPtr + ((long) drawCount * CMD_STRIDE);
 
-                for (int i = 0; i < QuadFacing.COUNT; i++) {
-                    if ((mask & (1 << i)) == 0) {
-                        continue;
-                    }
-
+                for (int faces = mask & drawable; faces != 0; faces &= faces - 1) {
+                    int i = Integer.numberOfTrailingZeros(faces);
                     DrawParameters drawParameters = section.getDrawParameters(terrainRenderType, i);
-                    if (drawParameters.indexCount <= 0) {
-                        continue;
+                    if (net.vulkanmod.dev.IceWaterProbe.ACTIVE) {
+                        net.vulkanmod.dev.IceWaterProbe.submission(section, terrainRenderType, drawCount,
+                                false, mask, drawParameters, this.getAreaBuffer(terrainRenderType), this.indexBuffer, "indirect_directional");
                     }
-
-                    net.vulkanmod.dev.IceWaterProbe.submission(section, terrainRenderType, drawCount,
-                            false, mask, drawParameters, this.getAreaBuffer(terrainRenderType), this.indexBuffer, "indirect_directional");
 
                     MemoryUtil.memPutInt(ptr, drawParameters.indexCount);
                     MemoryUtil.memPutInt(ptr + 4, 1);
@@ -249,14 +248,13 @@ public class DrawBuffers {
         } else {
             for (var iterator = queue.iterator(isTranslucent); iterator.hasNext(); ) {
                 final RenderSection section = iterator.next();
+                if ((section.drawableFaces(terrainRenderType) & (1 << UNDEFINED_FACING_IDX)) == 0) continue;
                 DrawParameters drawParameters = section.getDrawParameters(terrainRenderType, UNDEFINED_FACING_IDX);
-                if (drawParameters.indexCount <= 0) {
-                    continue;
+                if (net.vulkanmod.dev.IceWaterProbe.ACTIVE) {
+                    net.vulkanmod.dev.IceWaterProbe.submission(section, terrainRenderType, drawCount,
+                            isTranslucent, getMask(cameraPos, section), drawParameters,
+                            this.getAreaBuffer(terrainRenderType), this.indexBuffer, "indirect_sorted");
                 }
-
-                net.vulkanmod.dev.IceWaterProbe.submission(section, terrainRenderType, drawCount,
-                        isTranslucent, getMask(cameraPos, section), drawParameters,
-                        this.getAreaBuffer(terrainRenderType), this.indexBuffer, "indirect_sorted");
 
                 long ptr = bufferPtr + ((long) drawCount * CMD_STRIDE);
                 MemoryUtil.memPutInt(ptr, drawParameters.indexCount);
@@ -276,6 +274,8 @@ public class DrawBuffers {
         ByteBuffer byteBuffer = MemoryUtil.memByteBuffer(CMD_BUFFER_PTR, drawCount * CMD_STRIDE);
         indirectBuffer.recordCopyCmd(byteBuffer.position(0));
         net.vulkanmod.dev.PerformanceProbe.count(net.vulkanmod.dev.PerformanceProbe.Count.DRAWS);
+        net.vulkanmod.dev.PerformanceProbe.count(net.vulkanmod.dev.PerformanceProbe.Count.INDIRECT_DRAW_CALLS);
+        net.vulkanmod.dev.PerformanceProbe.count(net.vulkanmod.dev.PerformanceProbe.Count.INDIRECT_DRAW_ITEMS, drawCount);
         { long commandStart = net.vulkanmod.dev.PerformanceProbe.start(net.vulkanmod.dev.PerformanceProbe.Cpu.COMMAND_DRAW);
         try { if (Renderer.isDrawReady()) vkCmdDrawIndexedIndirect(Renderer.getCommandBuffer(), indirectBuffer.getId(), indirectBuffer.getOffset(), drawCount, CMD_STRIDE); }
         finally { net.vulkanmod.dev.PerformanceProbe.stop(net.vulkanmod.dev.PerformanceProbe.Cpu.COMMAND_DRAW, commandStart); } }
@@ -294,17 +294,13 @@ public class DrawBuffers {
         if (backFaceCulling) {
             for (var iterator = queue.iterator(false); iterator.hasNext(); ) {
                 final RenderSection section = iterator.next();
+                int drawable = section.drawableFaces(terrainRenderType);
+                if (drawable == 0) continue;
                 int mask = getMask(cameraPos, section);
 
-                for (int i = 0; i < QuadFacing.COUNT; i++) {
-                    if ((mask & (1 << i)) == 0) {
-                        continue;
-                    }
-
+                for (int faces = mask & drawable; faces != 0; faces &= faces - 1) {
+                    int i = Integer.numberOfTrailingZeros(faces);
                     DrawParameters drawParameters = section.getDrawParameters(terrainRenderType, i);
-                    if (drawParameters.indexCount <= 0) {
-                        continue;
-                    }
 
                     if (net.vulkanmod.dev.IceWaterProbe.ACTIVE) {
                         net.vulkanmod.dev.IceWaterProbe.submission(section, terrainRenderType, drawCount,
@@ -313,6 +309,7 @@ public class DrawBuffers {
 
                     int firstIndex = drawParameters.firstIndex == -1 ? 0 : drawParameters.firstIndex;
                     net.vulkanmod.dev.PerformanceProbe.count(net.vulkanmod.dev.PerformanceProbe.Count.DRAWS);
+                    net.vulkanmod.dev.PerformanceProbe.count(net.vulkanmod.dev.PerformanceProbe.Count.DIRECT_DRAW_CALLS);
                     { long commandStart = net.vulkanmod.dev.PerformanceProbe.start(net.vulkanmod.dev.PerformanceProbe.Cpu.COMMAND_DRAW);
                     try { if (Renderer.isDrawReady()) vkCmdDrawIndexed(commandBuffer, drawParameters.indexCount, 1, firstIndex, drawParameters.vertexOffset, drawParameters.baseInstance); }
                     finally { net.vulkanmod.dev.PerformanceProbe.stop(net.vulkanmod.dev.PerformanceProbe.Cpu.COMMAND_DRAW, commandStart); } }
@@ -322,10 +319,8 @@ public class DrawBuffers {
         } else {
             for (var iterator = queue.iterator(isTranslucent); iterator.hasNext(); ) {
                 final RenderSection section = iterator.next();
+                if ((section.drawableFaces(terrainRenderType) & (1 << UNDEFINED_FACING_IDX)) == 0) continue;
                 DrawParameters drawParameters = section.getDrawParameters(terrainRenderType, UNDEFINED_FACING_IDX);
-                if (drawParameters.indexCount <= 0) {
-                    continue;
-                }
 
                 if (net.vulkanmod.dev.IceWaterProbe.ACTIVE) {
                     net.vulkanmod.dev.IceWaterProbe.submission(section, terrainRenderType, drawCount,
@@ -335,6 +330,7 @@ public class DrawBuffers {
 
                 int firstIndex = drawParameters.firstIndex == -1 ? 0 : drawParameters.firstIndex;
                 net.vulkanmod.dev.PerformanceProbe.count(net.vulkanmod.dev.PerformanceProbe.Count.DRAWS);
+                net.vulkanmod.dev.PerformanceProbe.count(net.vulkanmod.dev.PerformanceProbe.Count.DIRECT_DRAW_CALLS);
                 { long commandStart = net.vulkanmod.dev.PerformanceProbe.start(net.vulkanmod.dev.PerformanceProbe.Cpu.COMMAND_DRAW);
                 try { if (Renderer.isDrawReady()) vkCmdDrawIndexed(commandBuffer, drawParameters.indexCount, 1, firstIndex, drawParameters.vertexOffset, drawParameters.baseInstance); }
                 finally { net.vulkanmod.dev.PerformanceProbe.stop(net.vulkanmod.dev.PerformanceProbe.Cpu.COMMAND_DRAW, commandStart); } }

@@ -38,9 +38,10 @@ public final class RenderPass implements AutoCloseable {
     @Nullable private Matrix4fc projection;
     @Nullable private DynamicTransforms transforms;
     private final Map<String, GpuTextureView> textureBindings = new HashMap<>();
+    private final Map<String, GpuSampler> samplerBindings = new HashMap<>();
     private final String[] samplerNames = new String[12];
     private final Map<String, UniformValue> uniformOverrides = new HashMap<>();
-    private final Map<String, GpuBuffer> storageBuffers = new HashMap<>();
+    private final Map<String, GpuBufferSlice> storageBuffers = new HashMap<>();
     private boolean closed;
 
     RenderPass(RenderPassBackend backend, GpuDeviceBackend device, Runnable onClose) {
@@ -90,7 +91,8 @@ public final class RenderPass implements AutoCloseable {
             }
         }
         for (int slot = 0; slot < this.samplerNames.length; slot++) {
-            this.backend.bindTexture(slot, this.textureBindings.get(this.samplerNames[slot]));
+            String name = this.samplerNames[slot];
+            this.backend.bindTexture(slot, this.textureBindings.get(name), this.samplerBindings.get(name));
         }
     }
 
@@ -99,6 +101,11 @@ public final class RenderPass implements AutoCloseable {
      * Numbered samplers otherwise read from RenderSystem.
      */
     public void bindTexture(String samplerName, @Nullable GpuTextureView view) {
+        this.bindTexture(samplerName, view, null);
+    }
+
+    /** Binds a texture with an optional sampler override. A null sampler uses the texture's default state. */
+    public void bindTexture(String samplerName, @Nullable GpuTextureView view, @Nullable GpuSampler sampler) {
         this.checkOpen();
         RenderPipeline.validateSamplerName(samplerName);
         if (view != null) {
@@ -109,14 +116,26 @@ public final class RenderPass implements AutoCloseable {
                 throw new IllegalArgumentException("Texture was not created with USAGE_TEXTURE_BINDING: " + view.texture().label());
             }
         }
+        if (sampler != null) {
+            sampler.checkOpen();
+            if (!GpuDevice.get().supportsIndependentSamplers()) {
+                throw new UnsupportedOperationException(GpuDevice.get().getBackendName()
+                        + " does not support independent samplers");
+            }
+        }
         if (view == null) {
             this.textureBindings.remove(samplerName);
         } else {
             this.textureBindings.put(samplerName, view);
         }
+        if (sampler == null) {
+            this.samplerBindings.remove(samplerName);
+        } else {
+            this.samplerBindings.put(samplerName, sampler);
+        }
         for (int slot = 0; slot < this.samplerNames.length; slot++) {
             if (samplerName.equals(this.samplerNames[slot])) {
-                this.backend.bindTexture(slot, view);
+                this.backend.bindTexture(slot, view, sampler);
                 break;
             }
         }
@@ -128,14 +147,25 @@ public final class RenderPass implements AutoCloseable {
      * keep the earlier contents.
      */
     public void bindStorageBuffer(String name, @Nullable GpuBuffer buffer) {
+        this.bindStorageBuffer(name, buffer == null ? null : buffer.slice(0, buffer.size()));
+    }
+
+    /** Binds a range of a buffer to one of the pipeline's storage blocks. */
+    public void bindStorageBuffer(String name, @Nullable GpuBufferSlice slice) {
         this.checkOpen();
         Objects.requireNonNull(name, "name");
-        if (buffer == null) {
+        if (slice == null) {
             this.storageBuffers.remove(name);
             return;
         }
-        checkDrawBuffer(buffer, GpuBuffer.USAGE_STORAGE, "STORAGE");
-        this.storageBuffers.put(name, buffer);
+        slice.validateOpen();
+        checkDrawBuffer(slice.buffer(), GpuBuffer.USAGE_STORAGE, "STORAGE");
+        long alignment = Math.max(1L, GpuDevice.get().storageBufferOffsetAlignment());
+        if (slice.offset() % alignment != 0) {
+            throw new IllegalArgumentException("Storage buffer offset " + slice.offset()
+                    + " is not aligned to " + alignment + " bytes");
+        }
+        this.storageBuffers.put(name, slice);
     }
 
     /** Overrides a custom uniform for subsequent draws in this pass. Matrix components are column-major. */
@@ -324,7 +354,7 @@ public final class RenderPass implements AutoCloseable {
                 throw new IllegalArgumentException("Undeclared draw uniform '" + name + "' for " + this.pipeline.location());
             }
         }
-        List<GpuBuffer> storage = this.resolveStorageBuffers();
+        List<GpuBufferSlice> storage = this.resolveStorageBuffers();
         if (this.pipeline.uniforms().isEmpty()) {
             return new DrawUniforms(projection, resolvedTransforms, Map.of(), storage);
         }
@@ -346,19 +376,19 @@ public final class RenderPass implements AutoCloseable {
         return new DrawUniforms(projection, resolvedTransforms, Map.copyOf(resolved), storage);
     }
 
-    private List<GpuBuffer> resolveStorageBuffers() {
+    private List<GpuBufferSlice> resolveStorageBuffers() {
         List<String> names = this.pipeline.storageBuffers();
         if (names.isEmpty()) {
             return List.of();
         }
-        List<GpuBuffer> buffers = new ArrayList<>(names.size());
+        List<GpuBufferSlice> buffers = new ArrayList<>(names.size());
         for (String name : names) {
-            GpuBuffer buffer = this.storageBuffers.get(name);
-            if (buffer == null || buffer.isClosed()) {
+            GpuBufferSlice slice = this.storageBuffers.get(name);
+            if (slice == null || slice.buffer().isClosed()) {
                 throw new IllegalStateException("Storage buffer '" + name + "' for pipeline " + this.pipeline.location()
                         + " is not bound; call bindStorageBuffer before drawing");
             }
-            buffers.add(buffer);
+            buffers.add(slice);
         }
         return List.copyOf(buffers);
     }

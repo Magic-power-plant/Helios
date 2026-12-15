@@ -19,14 +19,14 @@ $matches = @(Get-ChildItem -LiteralPath $coordinate -Recurse -File -ErrorAction 
 if ($matches.Count -ne 1) { throw "Expected exactly one cached lwjgl-opengl 3.3.1 jar; found $($matches.Count). No downloads attempted." }
 # Read as data only (capability honesty guard); never put on the classpath, the GL stubs stand in for it.
 $lwjglOpengl = $matches[0].FullName
-$production = Join-Path $repo 'GLRedirectService/src/main/java/net/vulkanmod/integration/opengl/GlCallsiteDispatch.java'
-$capabilitySource = Join-Path $repo 'GLRedirectService/src/main/java/net/vulkanmod/integration/opengl/GlCapabilitySource.java'
-$capabilities = Join-Path $repo 'GLRedirectService/src/main/java/net/vulkanmod/integration/opengl/GlCompatCapabilities.java'
-$mapping = Join-Path $repo 'GLRedirectService/src/service/resources/glredirect/vulkanmod_gl_redirect_mappings.json'
-$exclusions = Join-Path $repo 'GLRedirectService/src/service/resources/glredirect/vulkanmod_gl_redirect_exclusions.json'
+$production = Join-Path $repo 'src/main/java/net/vulkanmod/integration/opengl/GlCallsiteDispatch.java'
+$capabilitySource = Join-Path $repo 'src/main/java/net/vulkanmod/integration/opengl/GlCapabilitySource.java'
+$capabilities = Join-Path $repo 'src/main/java/net/vulkanmod/integration/opengl/GlCompatCapabilities.java'
+$mapping = Join-Path $repo 'src/service/resources/glredirect/vulkanmod_gl_redirect_mappings.json'
+$exclusions = Join-Path $repo 'src/service/resources/glredirect/vulkanmod_gl_redirect_exclusions.json'
 # Launcher-independent service core only; the ModLauncher/FML-facing classes are compiled by Gradle.
 $serviceCore = @('MiniJson', 'GlRedirectRules', 'GlCallRewriter', 'GlCandidateScanner', 'GlSourceCoverage') | ForEach-Object {
-    Join-Path $repo "GLRedirectService/src/service/java/net/vulkanmod/glredirect/$_.java"
+    Join-Path $repo "src/service/java/net/vulkanmod/glredirect/$_.java"
 }
 foreach ($required in (@($production, $capabilitySource, $capabilities, $mapping, $exclusions) + $serviceCore)) {
     if (!(Test-Path -LiteralPath $required -PathType Leaf)) { throw "Missing production input: $required" }
@@ -101,8 +101,8 @@ $bufferSources += @('src/main/java/net/vulkanmod/gl/VkGlBuffer.java',
     'src/main/java/net/vulkanmod/vulkan/shader/VertexInputLayout.java',
     'tests/gl-redirect/VertexSemanticRegressionTest.java',
     'src/main/java/net/vulkanmod/integration/opengl/GlCompatErrors.java','src/main/java/net/vulkanmod/integration/opengl/GlDrawStateVersion.java',
-    'GLRedirectService/src/main/java/net/vulkanmod/integration/opengl/GlCapabilitySource.java',
-    'GLRedirectService/src/main/java/net/vulkanmod/integration/opengl/GlCompatCapabilities.java',
+    'src/main/java/net/vulkanmod/integration/opengl/GlCapabilitySource.java',
+    'src/main/java/net/vulkanmod/integration/opengl/GlCompatCapabilities.java',
     'src/main/java/net/vulkanmod/integration/opengl/GlCompatStrings.java',
     'src/main/java/net/vulkanmod/integration/opengl/GlBufferUniformBlock.java',
     'src/main/java/net/vulkanmod/integration/opengl/shader/GlUniformBlocks.java',

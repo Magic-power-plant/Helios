@@ -1,6 +1,5 @@
 package net.vulkanmod.render.chunk.graph;
 
-import com.google.common.collect.Lists;
 import net.minecraft.client.Camera;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.culling.Frustum;
@@ -21,7 +20,6 @@ import net.vulkanmod.render.chunk.util.ResettableQueue;
 import net.vulkanmod.render.profiling.Profiler;
 import org.joml.FrustumIntersection;
 
-import java.util.List;
 
 @SuppressWarnings("all")
 public class SectionGraph {
@@ -78,10 +76,15 @@ public class SectionGraph {
         this.initUpdate();
         this.initializeQueueForFullUpdate(camera);
 
-        if (flag)
-            this.updateRenderChunks();
-        else
-            this.updateRenderChunksSpectator();
+        long graphStart = net.vulkanmod.dev.PerformanceProbe.start(net.vulkanmod.dev.PerformanceProbe.Cpu.SECTION_GRAPH);
+        try {
+            if (flag)
+                this.updateRenderChunks();
+            else
+                this.updateRenderChunksSpectator();
+        } finally {
+            net.vulkanmod.dev.PerformanceProbe.stop(net.vulkanmod.dev.PerformanceProbe.Cpu.SECTION_GRAPH, graphStart);
+        }
 
         this.scheduleRebuilds();
 
@@ -99,7 +102,6 @@ public class SectionGraph {
             int x = Mth.floor(vec3.x / 16.0D) * 16;
             int z = Mth.floor(vec3.z / 16.0D) * 16;
 
-            List<RenderSection> list = Lists.newArrayList();
             int renderDistance = WorldRenderer.getInstance().getRenderDistance();
 
             for (int x1 = -renderDistance; x1 <= renderDistance; ++x1) {
@@ -108,14 +110,10 @@ public class SectionGraph {
                     RenderSection renderSection1 = this.sectionGrid.getSectionAtBlockPos(new BlockPos(x + SectionPos.sectionToBlockCoord(x1, 8), y, z + SectionPos.sectionToBlockCoord(z1, 8)));
                     if (renderSection1 != null) {
                         initFirstNode(renderSection1, this.lastFrame);
-                        list.add(renderSection1);
+                        this.sectionQueue.ensureCapacity(1);
+                        this.sectionQueue.add(renderSection1);
                     }
                 }
-            }
-
-            this.sectionQueue.ensureCapacity(list.size());
-            for (RenderSection chunkInfo : list) {
-                this.sectionQueue.add(chunkInfo);
             }
 
         } else {
@@ -131,6 +129,7 @@ public class SectionGraph {
         renderSection.sourceDirs = (byte) (1 << 7);
         renderSection.directions = (byte) 0xFF;
         renderSection.setLastFrame(frame);
+        renderSection.queuedForTraversal = true;
         renderSection.visibility |= initVisibility();
         renderSection.directionChanges = 0;
         renderSection.steps = 0;
@@ -167,11 +166,10 @@ public class SectionGraph {
 
         while (this.sectionQueue.hasNext()) {
             RenderSection renderSection = this.sectionQueue.poll();
+            net.vulkanmod.dev.PerformanceProbe.count(net.vulkanmod.dev.PerformanceProbe.Count.SECTION_VISITS);
+            renderSection.queuedForTraversal = false;
 
-            if (notInFrustum(renderSection))
-                continue;
-
-            if (renderSection.directionChanges > maxDirectionsChanges)
+            if (renderSection.directionChanges > maxDirectionsChanges || notInFrustum(renderSection))
                 continue;
 
             this.queueSectionForDrawing(renderSection);
@@ -195,6 +193,7 @@ public class SectionGraph {
             renderSection.getChunkArea().sectionQueue.add(renderSection);
             this.chunkAreaQueue.add(renderSection.getChunkArea());
             this.nonEmptyChunks++;
+            net.vulkanmod.dev.PerformanceProbe.count(net.vulkanmod.dev.PerformanceProbe.Count.VISIBLE_SECTIONS);
         }
     }
 
@@ -209,6 +208,7 @@ public class SectionGraph {
         if (!renderSection.setRebuildFrame(this.lastFrame)) {
             this.rebuildQueue.ensureCapacity(1);
             this.rebuildQueue.add(renderSection);
+            net.vulkanmod.dev.PerformanceProbe.count(net.vulkanmod.dev.PerformanceProbe.Count.SECTION_REBUILDS);
         }
     }
 
@@ -221,6 +221,7 @@ public class SectionGraph {
             boolean scheduled = section.rebuildChunkAsync(this.taskDispatcher, this.renderRegionCache);
             if (scheduled) {
                 section.setNotDirty();
+                net.vulkanmod.dev.PerformanceProbe.count(net.vulkanmod.dev.PerformanceProbe.Count.SECTION_REBUILDS_SCHEDULED);
             } else {
                 deferredRebuild = true;
             }
@@ -245,6 +246,7 @@ public class SectionGraph {
 
     private void visitAdjacentNodes(RenderSection renderSection, byte dirs) {
         dirs &= renderSection.adjDirs;
+        if (dirs == 0) return;
 
         this.sectionQueue.ensureCapacity(6);
 
@@ -278,6 +280,8 @@ public class SectionGraph {
     private void updateRenderChunksSpectator() {
         while (this.sectionQueue.hasNext()) {
             RenderSection renderSection = this.sectionQueue.poll();
+            net.vulkanmod.dev.PerformanceProbe.count(net.vulkanmod.dev.PerformanceProbe.Count.SECTION_VISITS);
+            renderSection.queuedForTraversal = false;
 
             if (notInFrustum(renderSection))
                 continue;
@@ -295,6 +299,8 @@ public class SectionGraph {
     }
 
     private void addNode(RenderSection renderSection, RenderSection relativeSection, byte direction, byte opposite) {
+        long nodeStart = net.vulkanmod.dev.PerformanceProbe.start(net.vulkanmod.dev.PerformanceProbe.Cpu.SECTION_GRAPH_NODE);
+        net.vulkanmod.dev.PerformanceProbe.count(net.vulkanmod.dev.PerformanceProbe.Count.SECTION_EDGES);
         boolean firstVisit = relativeSection.getLastFrame() != this.lastFrame;
         boolean newSource = firstVisit || (relativeSection.sourceDirs & 1 << direction) == 0;
         if (firstVisit) {
@@ -316,14 +322,18 @@ public class SectionGraph {
         if (newSource) {
             relativeSection.addDir(direction);
         }
-        if (newPath) {
-            this.sectionQueue.add(relativeSection);
-        }
-
         boolean increase = (renderSection.sourceDirs & 1 << direction) == 0 && !renderSection.isCompletelyEmpty();
         byte dc = increase ? (byte) (renderSection.directionChanges + 1) : renderSection.directionChanges;
 
-        relativeSection.directionChanges = dc < relativeSection.directionChanges ? dc : relativeSection.directionChanges;
+        boolean shorter = dc < relativeSection.directionChanges;
+        if (shorter) relativeSection.directionChanges = dc;
+        // A pending node will consume all merged paths when polled. A later source or
+        // a lower direction cost must still propagate after that visit has completed.
+        if (firstVisit || (!relativeSection.queuedForTraversal && (newPath || shorter))) {
+            relativeSection.queuedForTraversal = true;
+            this.sectionQueue.add(relativeSection);
+        }
+        net.vulkanmod.dev.PerformanceProbe.stop(net.vulkanmod.dev.PerformanceProbe.Cpu.SECTION_GRAPH_NODE, nodeStart);
     }
 
     public AreaSetQueue getChunkAreaQueue() {

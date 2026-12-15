@@ -29,11 +29,44 @@ public class PipelineState {
     public static PipelineState currentState = DEFAULT;
 
     public static PipelineState getCurrentPipelineState(RenderPass renderPass) {
-        PipelineState candidate = new PipelineState(getAssemblyRasterState(), getBlendState(), getDepthState(),
-                getLogicOpState(), VRenderSystem.getColorMask(), renderPass, perAttachmentBlendStates,
-                DepthStencilAttachmentState.from(VRenderSystem.getCompatState()));
-        if (candidate.equals(currentState)) return currentState;
-        return currentState = candidate;
+        int raster = getAssemblyRasterState();
+        int blend = getBlendState();
+        int depth = getDepthState();
+        int logic = getLogicOpState();
+        int mask = VRenderSystem.getColorMask();
+        var compat = VRenderSystem.getCompatState();
+        PipelineState previous = currentState;
+        if (previous != null && previous.renderPass == renderPass && previous.assemblyRasterState == raster
+                && previous.blendState_i == blend && previous.depthState_i == depth && previous.logicOp_i == logic
+                && previous.colorMask_i == mask && previous.depthStencilState.stencilTestEnable() == compat.stencilTestEnabled()
+                && previous.frontStencil.equals(compat.frontStencil()) && previous.backStencil.equals(compat.backStencil())
+                && previous.matchesAttachments(perAttachmentBlendStates)) {
+            return previous;
+        }
+        return currentState = new PipelineState(raster, blend, depth, logic, mask, renderPass,
+                perAttachmentBlendStates, DepthStencilAttachmentState.from(compat));
+    }
+
+    private boolean matchesAttachments(int[] overrides) {
+        var framebuffer = renderPass == null ? null : renderPass.getFramebuffer();
+        int count = framebuffer == null ? 0 : framebuffer.getColorOutputCount();
+        if (count != colorFormats.length || samples != (framebuffer == null ? VK_SAMPLE_COUNT_1_BIT : framebuffer.getSamples()))
+            return false;
+        var compat = VRenderSystem.getCompatState();
+        if (!smallSampleState.equals(compat.smallState().sampleState(samples))) return false;
+        for (int i = 0; i < count; i++) {
+            if (colorFormats[i] != framebuffer.getColorOutputFormat(i)
+                    || attachmentColorMasks[i] != (i < 8 ? compat.indexedColorMask(i) : colorMask_i)
+                    || attachmentBlendStates[i] != attachmentBlend(i, overrides)) return false;
+        }
+        return true;
+    }
+
+    private int attachmentBlend(int i, int[] overrides) {
+        if (overrides != null && i < overrides.length) return overrides[i];
+        var compat = VRenderSystem.getCompatState();
+        boolean enabled = i < 8 ? compat.indexedBlendEnabled(i) : compat.blendEnabled();
+        return (blendState_i & ~BlendState.ENABLE_BIT) | (enabled ? BlendState.ENABLE_BIT : 0);
     }
 
     public static int getBlendState() {
@@ -79,11 +112,14 @@ public class PipelineState {
 
     final RenderPass renderPass;
 
-    int assemblyRasterState;
-    int blendState_i;
-    int depthState_i;
-    int colorMask_i;
-    int logicOp_i;
+    final int assemblyRasterState;
+    final int blendState_i;
+    final int depthState_i;
+    final int colorMask_i;
+    final int logicOp_i;
+    private final net.vulkanmod.integration.opengl.GlCompatState.StencilFaceState frontStencil;
+    private final net.vulkanmod.integration.opengl.GlCompatState.StencilFaceState backStencil;
+    private final int hash;
     final int[] attachmentBlendStates;
     final int[] attachmentColorMasks;
     final int[] colorFormats;
@@ -121,13 +157,14 @@ public class PipelineState {
         var compat = VRenderSystem.getCompatState();
         for (int i = 0; i < count; i++) {
             // Existing shader-pack overrides retain their established priority.
-            this.attachmentBlendStates[i] = attachmentBlendStates != null && i < attachmentBlendStates.length
-                    ? attachmentBlendStates[i]
-                    : (blendState & ~BlendState.ENABLE_BIT) | ((i < 8 ? compat.indexedBlendEnabled(i) : compat.blendEnabled()) ? BlendState.ENABLE_BIT : 0);
+            this.attachmentBlendStates[i] = attachmentBlend(i, attachmentBlendStates);
             this.attachmentColorMasks[i] = i < 8 ? compat.indexedColorMask(i) : colorMask;
             this.colorFormats[i] = renderPass.getFramebuffer().getColorOutputFormat(i);
         }
         this.depthStencilState = Objects.requireNonNull(depthStencilState);
+        this.frontStencil = compat.frontStencil();
+        this.backStencil = compat.backStencil();
+        this.hash = computeHash();
     }
 
     @Override
@@ -152,7 +189,16 @@ public class PipelineState {
 
     @Override
     public int hashCode() {
-        int result = Objects.hash(blendState_i, depthState_i, logicOp_i, assemblyRasterState, colorMask_i, renderPass);
+        return hash;
+    }
+
+    private int computeHash() {
+        int result = 31 + blendState_i;
+        result = 31 * result + depthState_i;
+        result = 31 * result + logicOp_i;
+        result = 31 * result + assemblyRasterState;
+        result = 31 * result + colorMask_i;
+        result = 31 * result + System.identityHashCode(renderPass);
         result = 31 * result + Arrays.hashCode(attachmentBlendStates);
         result = 31 * result + Arrays.hashCode(attachmentColorMasks);
         result = 31 * result + Arrays.hashCode(colorFormats);

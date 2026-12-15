@@ -1,7 +1,6 @@
 package net.vulkanmod.config;
 
 import net.vulkanmod.Initializer;
-import net.vulkanmod.integration.embeddium.EmbeddiumCompat;
 
 /**
  * Renderer settings VulkanMod shares with Embeddium. With Embeddium installed its settings file is the one source
@@ -13,7 +12,34 @@ public final class SharedRenderSettings {
     public static final int MIN_FRAME_QUEUE = 2;
     public static final int MAX_FRAME_QUEUE = 5;
 
+    public interface Provider {
+        boolean active();
+
+        int builderThreads(int fallback);
+
+        boolean backFaceCulling(boolean fallback);
+
+        boolean entityCulling(boolean fallback);
+
+        int frameQueue(int fallback);
+    }
+
+    private static volatile Provider provider;
+
     private SharedRenderSettings() {
+    }
+
+    public static void registerProvider(Provider value) {
+        if (value == null) throw new IllegalArgumentException("Null shared-settings provider");
+        provider = value;
+    }
+
+    public static boolean hasProvider() {
+        return provider != null;
+    }
+
+    private static Provider provider() {
+        return provider;
     }
 
     private static Config config() {
@@ -25,30 +51,31 @@ public final class SharedRenderSettings {
      * the renderer started). Until then VulkanMod's own values apply: they are what the import writes, so nothing
      * changes mid-session, such as the number of frames in flight.
      */
-    private static boolean fromEmbeddium() {
-        return EmbeddiumCompat.isLoaded() && config().embeddiumSettingsImported;
+    private static boolean fromProvider() {
+        Provider value = provider();
+        return value != null && value.active() && config().embeddiumSettingsImported;
     }
 
     /** Chunk builder threads; 0 picks a count automatically. */
     public static int builderThreads() {
-        return fromEmbeddium() ? EmbeddiumCompat.sharedBuilderThreads(config().builderThreads)
-                : config().builderThreads;
+        Provider value = provider();
+        return fromProvider() ? value.builderThreads(config().builderThreads) : config().builderThreads;
     }
 
     public static boolean backFaceCulling() {
-        return fromEmbeddium() ? EmbeddiumCompat.sharedBackFaceCulling(config().backFaceCulling)
-                : config().backFaceCulling;
+        Provider value = provider();
+        return fromProvider() ? value.backFaceCulling(config().backFaceCulling) : config().backFaceCulling;
     }
 
     public static boolean entityCulling() {
-        return fromEmbeddium() ? EmbeddiumCompat.sharedEntityCulling(config().entityCulling)
-                : config().entityCulling;
+        Provider value = provider();
+        return fromProvider() ? value.entityCulling(config().entityCulling) : config().entityCulling;
     }
 
     /** Frames in flight. */
     public static int frameQueueSize() {
-        int value = fromEmbeddium() ? EmbeddiumCompat.sharedFrameQueue(config().frameQueueSize)
-                : config().frameQueueSize;
-        return Math.max(MIN_FRAME_QUEUE, Math.min(MAX_FRAME_QUEUE, value));
+        Provider value = provider();
+        int configured = fromProvider() ? value.frameQueue(config().frameQueueSize) : config().frameQueueSize;
+        return Math.max(MIN_FRAME_QUEUE, Math.min(MAX_FRAME_QUEUE, configured));
     }
 }

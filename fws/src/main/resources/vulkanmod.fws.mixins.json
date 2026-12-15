@@ -1,0 +1,39 @@
+{
+  "required": true,
+  "minVersion": "0.8",
+  "package": "net.vulkanmod.mixin",
+  "refmap": "vulkanmod.fws.refmap.json",
+  "compatibilityLevel": "JAVA_17",
+  "plugin": "net.vulkanmod.fws.mixin.FwsMixinPlugin",
+  "mixins": [],
+  "client": [
+    "compatibility.EmbeddiumVideoOptionsMixin",
+    "compatibility.EmbeddiumAddonOptionsMixin",
+    "compatibility.EmbeddiumWindowMixin",
+    "compatibility.ImmediatelyFastForgeMixin",
+    "compatibility.oculus.OculusMixin",
+    "compatibility.oculus.OculusConfigMixin",
+    "compatibility.oculus.OculusFlywheelMixin",
+    "compatibility.ChlorideEventsMixin",
+    "compatibility.LittleTilesRubidiumManagerMixin",
+    "compatibility.acceleratedrendering.AcceleratedRenderingAvailabilityMixin",
+    "compatibility.acceleratedrendering.AcceleratedRenderingLoginNoticeMixin",
+    "compatibility.asyncparticles.AsyncParticlesGpuAccelerationMixin",
+    "compatibility.sdmcore.SdmImGuiHandlerMixin",
+    "compatibility.sdmcore.SdmLegacyGlGuardMixin",
+    "compatibility.FlywheelBufferMixin",
+    "compatibility.FlywheelLevelUniformsMixin",
+    "compatibility.modernui.Arc3dCapsMixin",
+    "compatibility.modernui.ModernUiManagerMixin",
+    "compatibility.modernui.ModernUiViewRootAccessor",
+    "compatibility.modernui.ModernUiCoreMixin",
+    "compatibility.modernui.ModernUiGlyphManagerMixin",
+    "compatibility.modernui.ModernUiFontAtlasMixin",
+    "compatibility.modernui.ModernUiBitmapFontMixin",
+    "compatibility.modernui.ModernUiTextRenderMixin",
+    "compatibility.modernui.ModernUiTextEffectMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}

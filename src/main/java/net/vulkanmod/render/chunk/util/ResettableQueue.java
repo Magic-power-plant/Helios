@@ -38,6 +38,10 @@ public class ResettableQueue<T> implements Iterable<T> {
     }
 
     public void ensureCapacity(int n) {
+        if (limit + n <= capacity) {
+            net.vulkanmod.dev.PerformanceProbe.count(net.vulkanmod.dev.PerformanceProbe.Count.QUEUE_CAPACITY_REUSE);
+            return;
+        }
         while (limit + n > capacity) {
             int newSize = Math.max(limit + n, capacity * 2);
             resize(newSize);
@@ -46,6 +50,9 @@ public class ResettableQueue<T> implements Iterable<T> {
 
     @SuppressWarnings("unchecked")
     private void resize(int capacity) {
+        net.vulkanmod.dev.PerformanceProbe.count(net.vulkanmod.dev.PerformanceProbe.Count.BUFFER_GROWTHS);
+        net.vulkanmod.dev.PerformanceProbe.count(net.vulkanmod.dev.PerformanceProbe.Count.QUEUE_CAPACITY_GROWTH,
+                capacity - this.capacity);
         this.capacity = capacity;
 
         T[] oldQueue = this.queue;

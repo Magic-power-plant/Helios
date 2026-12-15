@@ -7,6 +7,17 @@ public final class GlCompatState {
     // in tests/indexed-scope. This fixture remains plain storage for GUI lifecycle tests.
     public record IndexedColorState(java.util.List<Boolean> blends,java.util.List<Integer> masks){
         public IndexedColorState {blends=java.util.List.copyOf(blends);masks=java.util.List.copyOf(masks);}
+        public boolean blend(int index) { return blends.get(index); }
+        public int mask(int index) { return masks.get(index); }
+        public static IndexedColorState packed(int blendBits, int maskBits) {
+            var blends = new java.util.ArrayList<Boolean>(8);
+            var masks = new java.util.ArrayList<Integer>(8);
+            for (int i = 0; i < 8; i++) {
+                blends.add((blendBits & (1 << i)) != 0);
+                masks.add((maskBits >>> (4 * i)) & 15);
+            }
+            return new IndexedColorState(blends, masks);
+        }
     }
     public IndexedColorState indexedColorState(){return value.indexedColorState();}
     public boolean blendEnabled(){return value.blendEnabled();}

@@ -23,6 +23,7 @@ public class Synchronization {
 
     private final LongBuffer fences;
     private int idx = 0;
+    private int deferredImageFences;
 
     private final ObjectArrayList<CommandPool.CommandBuffer> fenceCbs = new ObjectArrayList<>();
     private final ObjectArrayList<Runnable> fenceCallbacks = new ObjectArrayList<>();
@@ -56,16 +57,33 @@ public class Synchronization {
         }
     }
 
-    /** Registers a completion callback for a semaphore-backed upload command without resetting its command buffer here. */
+    /** All image uploads are submitted in order on the graphics queue, with a semaphore for the frame. */
     public synchronized void addFenceCompletion(CommandPool.CommandBuffer commandBuffer, Runnable callback) {
         this.addFence(commandBuffer.getFence());
         if (callback != null) {
             this.fenceCallbacks.add(callback);
+        } else {
+            deferredImageFences++;
         }
     }
 
+    /** Only callback-free image batches may defer a CPU wait to staging reuse. */
+    public synchronized void finishFrameUploads(net.vulkanmod.vulkan.memory.buffer.StagingBuffer staging) {
+        if (idx == 0 || idx != deferredImageFences) {
+            waitFences();
+            staging.reset();
+            return;
+        }
+        // The last graphics queue fence covers all earlier image batches. The frame
+        // waits their semaphores and owns their command buffers until retirement.
+        long fence = fences.get(idx - 1);
+        staging.deferReset(fence);
+        MemoryManager.getInstance().addGpuRetirementOp(() -> staging.retireUpload(fence));
+        idx = deferredImageFences = 0;
+    }
+
     public synchronized void addFence(long fence) {
-        if (idx == ALLOCATION_SIZE)
+        if (idx == fences.capacity())
             waitFences();
 
         fences.put(idx, fence);
@@ -85,14 +103,16 @@ public class Synchronization {
             net.vulkanmod.internal.gpu.RayTracingManager.recordDeviceLost("synchronization-fence-wait");
             throw new RuntimeException("Synchronization fence wait failed: VK_ERROR_DEVICE_LOST");
         }
+        if (waitResult != VK_SUCCESS) throw new IllegalStateException("Upload fence wait failed: " + waitResult);
 
         this.fenceCbs.forEach(CommandPool.CommandBuffer::reset);
         this.fenceCbs.clear();
         this.fenceCallbacks.forEach(Runnable::run);
         this.fenceCallbacks.clear();
 
-        fences.limit(ALLOCATION_SIZE);
+        fences.limit(fences.capacity());
         idx = 0;
+        deferredImageFences = 0;
     }
 
     public synchronized void addWaitSemaphore(long semaphore) {
@@ -109,6 +129,7 @@ public class Synchronization {
     }
 
     public void scheduleCbReset() {
+        if (this.semaphoreCbs.isEmpty()) return;
         final var frameSemaphoreCbs = this.semaphoreCbs.clone();
         MemoryManager.getInstance().addGpuRetirementOp(
                 () -> {
@@ -127,6 +148,7 @@ public class Synchronization {
             net.vulkanmod.internal.gpu.RayTracingManager.recordDeviceLost("single-fence-wait");
             throw new RuntimeException("Fence wait failed: VK_ERROR_DEVICE_LOST");
         }
+        if (waitResult != VK_SUCCESS) throw new IllegalStateException("Fence wait failed: " + waitResult);
     }
 
     public static boolean checkFenceStatus(long fence) {

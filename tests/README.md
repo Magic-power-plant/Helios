@@ -20,6 +20,9 @@
 
 # 三层一起验证
 ./gradlew.bat --offline verifyTestSuite
+
+# 校验主 JAR / fws 副 JAR 的拆分与包装
+./gradlew.bat --offline releaseAll
 ```
 
 `./gradlew.bat test` 也会运行全部 JUnit 套件。缺少本地模组样本时，相关 JUnit 用例通过假设跳过；客户端探针编译任务需要 `libs/` 下的样本 JAR。
@@ -45,7 +48,9 @@
 以下目录保留为真实客户端探针，并由独立 source set 编译：
 
 - `tests/gl-entry`
+- `tests/helios-baseline`
 - `tests/render-baseline`
+- `tests/embeddium-baseline`
 - `tests/render-integrations`
 - `tests/fancymenu-diagnostic`
 - `tests/guideme-runtime`
@@ -55,3 +60,7 @@
 现有 `probe.init.gradle` 继续负责具体运行参数、后端和游戏目录；source set 已在 [gradle/client-probes.gradle](../gradle/client-probes.gradle) 中统一注册。
 
 `tests/render-baseline/scanner/BaselineScanner.java` 和 `tests/render-baseline/CompareLifecycle.java` 是客户端探针证据的离线扫描/图像对比工具，保留 CLI 入口，不作为 JUnit 用例重复执行。
+
+`tests/helios-baseline` 是隔离的原版 + Helios 性能基线，可切换 Vulkan/OpenGL 后端；`tests/embeddium-baseline` 是独立的原版 + Embeddium 性能基线，不加载 Helios。两者使用相同场景和指标，执行方式分别见 [tests/helios-baseline/README.md](helios-baseline/README.md) 与 [tests/embeddium-baseline/README.md](embeddium-baseline/README.md)。
+
+两套基线均支持 `-Jfr`，共用 [tests/jfr](jfr/README.md) 中的采样配置与离线分析器。2026-12-15 的同场景 JFR 对照报告见 [COMPARISON-2026-12-15.md](jfr/COMPARISON-2026-12-15.md)。

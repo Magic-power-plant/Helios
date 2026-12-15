@@ -310,6 +310,17 @@ public class VkGlTexture {
         }
     }
 
+    public static void setUploadParameters(boolean blur, boolean clamp, boolean mipmap) {
+        if (boundTexture == null) return;
+        int filter = blur ? GL11.GL_LINEAR : GL11.GL_NEAREST;
+        int mipFilter = blur ? GL11.GL_LINEAR_MIPMAP_LINEAR : GL11.GL_NEAREST_MIPMAP_LINEAR;
+        // NativeImage always sets both wrap axes together. Resolve the final sampler only once.
+        boundTexture.magFilter = filter;
+        boundTexture.minFilter = mipmap ? mipFilter : filter;
+        boundTexture.clamp = clamp;
+        boundTexture.updateSampler();
+    }
+
     public static void texParameteri(int target, int pName, int param) {
         if (target != GL11.GL_TEXTURE_2D) { compatError(0x500); return; }
 
@@ -942,7 +953,11 @@ public class VkGlTexture {
         row=(row+s.unpackAlignment()-1)/s.unpackAlignment()*s.unpackAlignment();
         long image=row*(s.unpackImageHeight()==0?h:s.unpackImageHeight());
         long start=pixels+(long)s.unpackSkipImages()*image+(long)s.unpackSkipRows()*row+(long)s.unpackSkipPixels()*bytes;
-        for(int z=0;z<d;z++)for(int y=0;y<h;y++)MemoryUtil.memCopy(start+z*image+y*row,MemoryUtil.memAddress(out)+((long)z*h+y)*w*bytes,(long)w*bytes);
+        if (row == (long) w * bytes && (d == 1 || image == h * row)) {
+            MemoryUtil.memCopy(start, MemoryUtil.memAddress(out), size);
+        } else {
+            for(int z=0;z<d;z++)for(int y=0;y<h;y++)MemoryUtil.memCopy(start+z*image+y*row,MemoryUtil.memAddress(out)+((long)z*h+y)*w*bytes,(long)w*bytes);
+        }
         return out;
     }
     private boolean allocateGeneric(int target,int level,int w,int h,int d,int format) {
@@ -999,7 +1014,7 @@ public class VkGlTexture {
         SpriteUpdateUtil.addTransitionedLayout(vulkanImage);
         drawResourceChanged();
     }
-    private static void texSubImageAfterCompletion(int target,int level,int x,int y,int z,int w,int h,int d,int format,int type,long pixels,int dims) {
+    private static void uploadSubImage(int target,int level,int x,int y,int z,int w,int h,int d,int format,int type,long pixels,int dims, boolean client2D) {
         VkGlTexture t=editable(target);if(t==null)return;
         if(!GlTextureObjectState.imageTarget(target,dims)){compatError(0x500);return;}
         if(!t.objectState.subImage(target,level,x,y,z,w,h,d))return;
@@ -1009,7 +1024,16 @@ public class VkGlTexture {
         ByteBuffer packed=packPixels(w,h,d,format,type,pixels,false);if(packed==null)return;
         try {
             prepareUpload(packed, t.vulkanImage.format, format, type);
-            t.uploadGeneric(target,level,x,y,z,w,h,d,packed);
+            if (!client2D) {
+                t.uploadGeneric(target,level,x,y,z,w,h,d,packed);
+            } else if (t.vulkanImage.tryUploadInFrame(level, x, y, w, h, packed)) {
+                drawResourceChanged();
+            } else {
+                completeTransfer(() -> {
+                    t.uploadGeneric(target, level, x, y, z, w, h, d, packed);
+                    return null;
+                }, null);
+            }
         } finally {
             MemoryUtil.memFree(packed);
         }
@@ -1018,6 +1042,10 @@ public class VkGlTexture {
         if(VkGlBuffer.getPixelUnpackBufferBound()!=null){compatError(0x502);return;}
         long required=requiredUnpack(w,h,d,format,type);if(required<0)return;
         if(pixels==null||pixels.remaining()<required){compatError(0x502);return;}
+        if (pixels.isDirect()) {
+            texSubImage(target,level,x,y,z,w,h,d,format,type,MemoryUtil.memAddress(pixels),dims);
+            return;
+        }
         ByteBuffer nativeInput=MemoryUtil.memAlloc(pixels.remaining());
         try{nativeInput.put(pixels.duplicate()).flip();texSubImage(target,level,x,y,z,w,h,d,format,type,MemoryUtil.memAddress(nativeInput),dims);}finally{MemoryUtil.memFree(nativeInput);}
     }
@@ -1465,7 +1493,24 @@ public class VkGlTexture {
         catch(OutOfMemoryError failure){compatError(0x505);return failureValue;}
     }
     public static void texImage(int target,int level,int internal,int w,int h,int d,int border,int format,int type,long pixels,int dims) { completeTransfer(() -> { texImageAfterCompletion(target,level,internal,w,h,d,border,format,type,pixels,dims);return null; },null); }
-    public static void texSubImage(int target,int level,int x,int y,int z,int w,int h,int d,int format,int type,long pixels,int dims) { completeTransfer(() -> { texSubImageAfterCompletion(target,level,x,y,z,w,h,d,format,type,pixels,dims);return null; },null); }
+    public static void texSubImage(int target,int level,int x,int y,int z,int w,int h,int d,int format,int type,long pixels,int dims) {
+        // VkGlBuffer unpack stores are CPU-owned. packPixels checks mapping and offset
+        // bounds and snapshots the bytes before the caller can recycle a PBO.
+        if (target == GL11.GL_TEXTURE_2D && dims == 2 && z == 0 && d == 1) {
+            try {
+                uploadSubImage(target,level,x,y,z,w,h,d,format,type,pixels,dims,true);
+            } catch (IllegalArgumentException | IllegalStateException failure) {
+                compatError(0x502);
+            } catch (OutOfMemoryError failure) {
+                compatError(0x505);
+            }
+            return;
+        }
+        completeTransfer(() -> {
+            uploadSubImage(target,level,x,y,z,w,h,d,format,type,pixels,dims,false);
+            return null;
+        }, null);
+    }
     public static void copyTexSubImage(int target,int level,int xOffset,int yOffset,int zOffset,int x,int y,int w,int h,int dims) { completeTransfer(() -> { copyTexSubImageAfterCompletion(target,level,xOffset,yOffset,zOffset,x,y,w,h,dims);return null; },null); }
     public static void compressedTexImage(int target,int level,int internal,int w,int h,int d,int border,int imageSize,long data,int dims) { completeTransfer(() -> { compressedTexImageAfterCompletion(target,level,internal,w,h,d,border,imageSize,data,dims);return null; },null); }
     public static void compressedTexSubImage(int target,int level,int x,int y,int z,int w,int h,int d,int format,int imageSize,long data,int dims) { completeTransfer(() -> { compressedTexSubImageAfterCompletion(target,level,x,y,z,w,h,d,format,imageSize,data,dims);return null; },null); }

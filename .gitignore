@@ -1,7 +1,7 @@
 # Gradle and build outputs
 .gradle/
 /build/
-/GLRedirectService/build/
+/fws/build/
 /out/
 /classes/
 *.class

@@ -8,8 +8,6 @@ import net.vulkanmod.vulkan.texture.ImageUtil;
 import net.vulkanmod.vulkan.texture.VTextureSelector;
 import net.vulkanmod.vulkan.texture.VulkanImage;
 import net.vulkanmod.vulkan.util.ColorUtil;
-import org.lwjgl.opengl.GL11;
-import org.lwjgl.opengl.GL30;
 import org.lwjgl.system.MemoryUtil;
 import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
@@ -55,7 +53,7 @@ public abstract class MNativeImage {
     @Overwrite
     private void _upload(int level, int xOffset, int yOffset, int unpackSkipPixels, int unpackSkipRows, int widthIn, int heightIn, boolean blur, boolean clamp, boolean mipmap, boolean autoClose) {
         RenderSystem.assertOnRenderThreadOrInit();
-        vulkanmod$setTextureParameters(blur, clamp, mipmap);
+        VkGlTexture.setUploadParameters(blur, clamp, mipmap);
 
         VulkanImage texture = VTextureSelector.getBoundTexture();
         int sourceComponents = this.format.components();
@@ -85,21 +83,6 @@ public abstract class MNativeImage {
         if (autoClose) {
             this.close();
         }
-    }
-
-    private static void vulkanmod$setTextureParameters(boolean blur, boolean clamp, boolean mipmap) {
-        VkGlTexture.texParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MAG_FILTER, blur ? GL11.GL_LINEAR : GL11.GL_NEAREST);
-        VkGlTexture.texParameteri(
-                GL11.GL_TEXTURE_2D,
-                GL11.GL_TEXTURE_MIN_FILTER,
-                blur
-                        ? (mipmap ? GL11.GL_LINEAR_MIPMAP_LINEAR : GL11.GL_LINEAR)
-                        : (mipmap ? GL11.GL_NEAREST_MIPMAP_LINEAR : GL11.GL_NEAREST)
-        );
-
-        int wrapMode = clamp ? GL30.GL_CLAMP_TO_EDGE : GL11.GL_REPEAT;
-        VkGlTexture.texParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_WRAP_S, wrapMode);
-        VkGlTexture.texParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_WRAP_T, wrapMode);
     }
 
     private ByteBuffer vulkanmod$convertToRgba(int unpackSkipPixels, int unpackSkipRows, int widthIn, int heightIn) {

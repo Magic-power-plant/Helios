@@ -1,6 +1,9 @@
 package net.vulkanmod.integration.opengl;
 
 import net.vulkanmod.gl.GlSamplerObjects;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
 import java.util.function.IntConsumer;
 import static org.lwjgl.vulkan.VK10.*;
 
@@ -10,20 +13,57 @@ import static org.lwjgl.vulkan.VK10.*;
  */
 public final class GlSamplerBindings {
     private GlSamplerBindings() { }
-    public record UnitBinding(int name, GlSamplerParameters parameters) { }
-    /** Store identity distinguishes context resets, even if names/values repeat. */
-    public record Snapshot(GlSamplerObjects store, java.util.List<UnitBinding> units,boolean cubeMapSeamless) {
-        public Snapshot { units = java.util.List.copyOf(units); }
-        public Snapshot(GlSamplerObjects store,java.util.List<UnitBinding> units){this(store,units,false);}
+    /** Store identity and mutation version distinguish context resets and live state changes. */
+    public static final class Snapshot {
+        private final GlSamplerObjects store;
+        private final long version;
+        private final boolean cubeMapSeamless;
+        private final int[] unitNames;
+        private final GlSamplerParameters[] unitParameters;
+        private List<UnitBinding> units;
+        public Snapshot(GlSamplerObjects store,long version,boolean cubeMapSeamless) {
+            this.store=store;this.version=version;this.cubeMapSeamless=cubeMapSeamless;
+            this.unitNames=new int[store.unitCount()];
+            this.unitParameters=new GlSamplerParameters[unitNames.length];
+            for(int unit=0;unit<unitNames.length;unit++) {
+                int name=store.binding(unit);
+                unitNames[unit]=name;
+                unitParameters[unit]=name==0?null:store.parameters(name);
+            }
+        }
+        public Snapshot(GlSamplerObjects store,List<UnitBinding> units,boolean cubeMapSeamless) {
+            this.store=store;this.version=store.stateVersion();this.cubeMapSeamless=cubeMapSeamless;
+            this.unitNames=new int[units.size()];this.unitParameters=new GlSamplerParameters[units.size()];
+            for(int i=0;i<units.size();i++){UnitBinding unit=units.get(i);unitNames[i]=unit.name();unitParameters[i]=unit.parameters();}
+        }
+        public Snapshot(GlSamplerObjects store,List<UnitBinding> units){this(store,units,false);}
+        public List<UnitBinding> units() {
+            if(units==null) {
+                var copy=new ArrayList<UnitBinding>(unitNames.length);
+                for(int i=0;i<unitNames.length;i++)copy.add(new UnitBinding(unitNames[i],unitParameters[i]));
+                units=List.copyOf(copy);
+            }
+            return units;
+        }
+        public GlSamplerObjects store(){return store;}
+        public long version(){return version;}
+        public boolean cubeMapSeamless(){return cubeMapSeamless;}
+        @Override public boolean equals(Object value) {
+            return value instanceof Snapshot other && store==other.store
+                    && cubeMapSeamless==other.cubeMapSeamless
+                    && Arrays.equals(unitNames,other.unitNames)
+                    && Arrays.equals(unitParameters,other.unitParameters);
+        }
+        @Override public int hashCode(){
+            int result=31*System.identityHashCode(store)+Boolean.hashCode(cubeMapSeamless);
+            result=31*result+Arrays.hashCode(unitNames);
+            return 31*result+Arrays.hashCode(unitParameters);
+        }
     }
+    public record UnitBinding(int name, GlSamplerParameters parameters) { }
     public static Snapshot snapshot(GlSamplerObjects store) {return snapshot(store,false);}
     public static Snapshot snapshot(GlSamplerObjects store,boolean cubeMapSeamless) {
-        var units = new java.util.ArrayList<UnitBinding>(store.unitCount());
-        for (int unit=0; unit<store.unitCount(); unit++) {
-            int name=store.binding(unit);
-            units.add(new UnitBinding(name,name==0?null:store.parameters(name)));
-        }
-        return new Snapshot(store,units,cubeMapSeamless);
+        return store.snapshot(cubeMapSeamless);
     }
 
     public record ImageInfo(int format, int viewType, int mipLevels,

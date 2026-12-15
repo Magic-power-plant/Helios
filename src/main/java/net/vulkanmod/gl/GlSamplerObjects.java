@@ -2,6 +2,7 @@ package net.vulkanmod.gl;
 
 import net.vulkanmod.integration.opengl.GlSamplerParameters;
 import net.vulkanmod.integration.opengl.GlSamplerParameters.BorderKind;
+import net.vulkanmod.integration.opengl.GlSamplerBindings;
 import net.vulkanmod.vulkan.VRenderSystem;
 import java.nio.FloatBuffer;
 import java.nio.IntBuffer;
@@ -19,6 +20,8 @@ public final class GlSamplerObjects {
     private final IntConsumer errors;
     private final Runnable onChange;
     private long nextName=1;
+    private long stateVersion;
+    private final GlSamplerBindings.Snapshot[] snapshots=new GlSamplerBindings.Snapshot[2];
     public GlSamplerObjects(int unitCount) { this(unitCount,e->VRenderSystem.getCompatState().errors().record(e)); }
     public GlSamplerObjects(int unitCount, IntConsumer errors) { this(unitCount,errors,()->{}); }
     public GlSamplerObjects(int unitCount, IntConsumer errors,Runnable onChange) {
@@ -27,7 +30,19 @@ public final class GlSamplerObjects {
     }
     private void replaceParameters(int name,GlSamplerParameters replacement) {
         GlSamplerParameters previous=objects.put(name,replacement);
-        if(!replacement.equals(previous))onChange.run();
+        if(!replacement.equals(previous))stateChanged();
+    }
+    private void stateChanged() {
+        stateVersion++;
+        snapshots[0]=snapshots[1]=null;
+        onChange.run();
+    }
+    public long stateVersion(){return stateVersion;}
+    public GlSamplerBindings.Snapshot snapshot(boolean cubeMapSeamless) {
+        int index=cubeMapSeamless?1:0;
+        GlSamplerBindings.Snapshot snapshot=snapshots[index];
+        if(snapshot==null) snapshots[index]=snapshot=new GlSamplerBindings.Snapshot(this,stateVersion,cubeMapSeamless);
+        return snapshot;
     }
     public int unitCount(){return units.length;}
     public int gen() {
@@ -49,7 +64,7 @@ public final class GlSamplerObjects {
     public void delete(int name) {
         if(objects.remove(name)==null)return;
         for(int i=0;i<units.length;i++)if(units[i]==name)units[i]=0;
-        onChange.run();
+        stateChanged();
     }
     public void delete(int[] names) {
         if(names==null){errors.accept(INVALID_VALUE);return;}
@@ -62,7 +77,7 @@ public final class GlSamplerObjects {
     public void bind(int unit,int name) {
         if(!validUnit(unit))return;
         if(name!=0&&!isSampler(name)){errors.accept(INVALID_OPERATION);return;}
-        if(units[unit]!=name){units[unit]=name;onChange.run();}
+        if(units[unit]!=name){units[unit]=name;stateChanged();}
     }
     public int binding(int unit){return validUnit(unit)?units[unit]:0;}
     public GlSamplerParameters parameters(int name) {

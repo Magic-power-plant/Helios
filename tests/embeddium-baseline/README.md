@@ -1,0 +1,67 @@
+# 原版 + Embeddium 性能基线
+
+该探针只加载 Minecraft 1.20.1、Forge 47.4.10、Embeddium `0.3.31+mc1.20.1` 和 `embeddium_baseline` 测试模组，不加载 Helios、GL Redirect Service、LDLib 或 MixinSquared。Embeddium 自带的 MixinExtras `0.3.5` 保留，Helios 的 `0.4.1` 被排除。探针复用 Helios 渲染基准的确定性场景，但独立采集整帧间隔和 Render thread 分配量。
+
+## 输入
+
+- `libs/embeddium-0.3.31+mc1.20.1.jar`
+- SHA-256：`eed3d1325f2acc2fd4e69bb495e5ccb91d962126ac5330f0582ebc2a3daf47fb`
+- 默认场景存档：`run/render-baseline/part1/prepare/saves/Baseline`
+
+默认存档与现有 Helios OpenGL/Vulkan 基准相同。若本地没有该存档，可让探针创建新的演示世界：
+
+```powershell
+./tests/embeddium-baseline/run.ps1 -SnapshotRun ''
+```
+
+新世界的种子、时间、天气、实体和相机仍会被固定，但区块内容可能与其他运行不同，不应跨场景直接比较。
+
+## 执行
+
+```powershell
+# 默认重复 3 次
+./tests/embeddium-baseline/run.ps1
+
+# 自定义运行名、重复次数和不限帧设置
+./tests/embeddium-baseline/run.ps1 -Run embeddium-base -Repeats 3 -FrameLimit 260
+
+# JFR 对照，默认 240 帧预热 + 20,000 帧正式采样
+./tests/embeddium-baseline/run.ps1 -Run embeddium-jfr-20261215 -Repeats 3 -FrameLimit 260 -Jfr
+```
+
+`-Jfr` 开启 JFR；不指定 `-Frames` 时自动使用 `20000`，普通基线仍默认 `720`。JFR 配置与离线分析见 [tests/jfr/README.md](../jfr/README.md)。
+
+`-FrameLimit` 默认 `240`；`260` 是 Minecraft 的不限帧设置。与 Helios 对照时应显式使用相同值。
+
+脚本会为每次运行复制独立存档，并依次检查：
+
+- 模组集合包含 Embeddium，且不包含 `vulkanmod`、`ldlib`、`mixinsquared`；MixinExtras 仅允许 Embeddium 自带的 `0.3.5`；
+- Embeddium renderer mixins 未禁用；
+- 分辨率 `960x540`、渲染距离 `6`、模拟距离 `5`、FOV `70`、帧上限与 `-FrameLimit` 一致、垂直同步关闭；
+- 世界时间 `6000`、无雨；
+- 240 帧预热后采集有效样本；普通基线默认 720 帧，`-Jfr` 默认 20,000 帧。
+
+## 产物
+
+```text
+run/embeddium-baseline/<Run>/
+  baseline.json
+  embeddium-1/
+    capture.json
+    verified.json
+    benchmark.jfr（使用 -Jfr 时）
+    world.png
+    gradle.log
+  embeddium-2/
+  embeddium-3/
+```
+
+`capture.json` 保留逐帧原始样本；`baseline.json` 汇总多次运行的中位数。主要指标：
+
+- `medianFrameMs` / `medianFps`：整帧间隔中位数与对应 FPS；
+- `p95FrameMs`：帧间隔 P95；
+- `meanAllocatedBytes`：每帧 Render thread 平均分配量。
+
+原始样本保留 `renderThreadCpuNs`，但当前 Windows JVM 的 ThreadMXBean CPU 时间分辨率为 `15.625ms`，不适合作为每帧 CPU 指标，因此不进入汇总。基线不包含 GPU timer query，不能把整帧时间当作纯 GPU 渲染时间。这些指标适合比较同一硬件、驱动、存档、分辨率和设置下的相对变化。
+
+首次正式采样报告见 [BASELINE-2026-12-15.md](BASELINE-2026-12-15.md)。

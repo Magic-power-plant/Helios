@@ -42,6 +42,8 @@ public class DescriptorSets {
 
     private final long[] boundUBs;
     private final long[] boundStorageBuffers;
+    private final long[] boundStorageOffsets;
+    private final long[] boundStorageRanges;
     private final long[] boundTexelViews;
     private final ImageDescriptor.State[] boundTextures;
     private final IntBuffer dynamicOffsets;
@@ -52,6 +54,8 @@ public class DescriptorSets {
         this.dynamicOffsets = MemoryUtil.memAllocInt(pipeline.buffers.size());
         this.boundUBs = new long[pipeline.buffers.size()];
         this.boundStorageBuffers = new long[pipeline.getStorageBuffers().size()];
+        this.boundStorageOffsets = new long[pipeline.getStorageBuffers().size()];
+        this.boundStorageRanges = new long[pipeline.getStorageBuffers().size()];
         this.boundTexelViews = new long[pipeline.getTexelBuffers().size()];
 
         Arrays.setAll(boundTextures, i -> new ImageDescriptor.State(0, 0));
@@ -192,7 +196,9 @@ public class DescriptorSets {
         for (int j = 0; j < pipeline.getStorageBuffers().size(); ++j) {
             StorageBufferDescriptor storageBuffer = pipeline.getStorageBuffers().get(j);
             long currentBufferId = storageBuffer.getBuffer().getId();
-            if (this.boundStorageBuffers[j] != currentBufferId) {
+            if (this.boundStorageBuffers[j] != currentBufferId
+                    || this.boundStorageOffsets[j] != storageBuffer.getOffset()
+                    || this.boundStorageRanges[j] != storageBuffer.getRange()) {
                 Initializer.LOGGER.debug("VULKANMOD_STORAGE_DESCRIPTOR_REFRESH pipeline={} binding={} oldBuffer={} newBuffer={} range={}",
                         pipeline.name, storageBuffer.getBinding(), this.boundStorageBuffers[j], currentBufferId,
                         storageBuffer.getBuffer().getBufferSize());
@@ -324,6 +330,8 @@ public class DescriptorSets {
             StorageBufferDescriptor storageBuffer = pipeline.getStorageBuffers().get(j);
             long previousBufferId = boundStorageBuffers[j];
             boundStorageBuffers[j] = storageBuffer.getBuffer().getId();
+            boundStorageOffsets[j] = storageBuffer.getOffset();
+            boundStorageRanges[j] = storageBuffer.getRange();
 
             if (previousBufferId != boundStorageBuffers[j]) {
                 Initializer.LOGGER.debug("VULKANMOD_STORAGE_DESCRIPTOR_REFRESH pipeline={} binding={} oldBuffer={} newBuffer={} range={}",
@@ -333,7 +341,8 @@ public class DescriptorSets {
 
             bufferInfos[storageInfoIndex + j] = VkDescriptorBufferInfo.calloc(1, stack);
             bufferInfos[storageInfoIndex + j].buffer(boundStorageBuffers[j]);
-            bufferInfos[storageInfoIndex + j].range(storageBuffer.getBuffer().getBufferSize());
+            bufferInfos[storageInfoIndex + j].offset(storageBuffer.getOffset());
+            bufferInfos[storageInfoIndex + j].range(storageBuffer.getRange());
 
             VkWriteDescriptorSet descriptorWrite = descriptorWrites.get(i);
             descriptorWrite.sType$Default();

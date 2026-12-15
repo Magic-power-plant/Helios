@@ -22,6 +22,7 @@ public class RenderPass {
     long id;
     private boolean active;
     private boolean cleanupScheduled;
+    private int performanceTimestamp = -1;
 
     final int attachmentCount;
     AttachmentInfo colorAttachmentInfo;
@@ -233,6 +234,8 @@ public class RenderPass {
         renderPassInfo.pClearValues(clearValues);
 
         net.vulkanmod.dev.PerformanceProbe.count(net.vulkanmod.dev.PerformanceProbe.Count.PASS_BEGIN);
+        performanceTimestamp = net.vulkanmod.dev.PerformanceProbe.active() && net.vulkanmod.dev.PerformanceProbe.DETAIL
+                ? net.vulkanmod.dev.PerformanceProbe.gpuStart("pass_" + (framebuffer.name == null ? "unnamed" : framebuffer.name)) : -1;
         vkCmdBeginRenderPass(commandBuffer, renderPassInfo, VK_SUBPASS_CONTENTS_INLINE);
         this.active = true;
         net.vulkanmod.integration.opengl.GlQueryObjects.onPassBegin(commandBuffer);
@@ -242,6 +245,8 @@ public class RenderPass {
         if (!this.active) {
             return;
         }
+        net.vulkanmod.dev.PerformanceProbe.gpuStop(performanceTimestamp);
+        performanceTimestamp = -1;
         // GL query segments must end inside the render pass instance they began in.
         net.vulkanmod.integration.opengl.GlQueryObjects.onPassEnd(commandBuffer);
 
@@ -376,6 +381,8 @@ public class RenderPass {
         }
 
         net.vulkanmod.dev.PerformanceProbe.count(net.vulkanmod.dev.PerformanceProbe.Count.PASS_BEGIN);
+        performanceTimestamp = net.vulkanmod.dev.PerformanceProbe.active() && net.vulkanmod.dev.PerformanceProbe.DETAIL
+                ? net.vulkanmod.dev.PerformanceProbe.gpuStart("pass_" + (framebuffer.name == null ? "unnamed" : framebuffer.name)) : -1;
         KHRDynamicRendering.vkCmdBeginRenderingKHR(commandBuffer, renderingInfo);
         this.active = true;
         net.vulkanmod.integration.opengl.GlQueryObjects.onPassBegin(commandBuffer);

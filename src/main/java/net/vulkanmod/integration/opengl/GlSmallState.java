@@ -11,6 +11,8 @@ public final class GlSmallState {
     public static final int SAMPLE_MASK_WORDS=2;
     private final IntConsumer errors;
     private final Runnable onChange;
+    private Snapshot cachedSnapshot;
+    private SampleState cachedSamples;
     private final float[] blendColor=new float[4];
     private final int[] sampleMask={-1,-1};
     private double depthNear=0,depthFar=1;
@@ -20,7 +22,15 @@ public final class GlSmallState {
     private boolean primitiveRestartEnabled;
     private int primitiveRestartIndex;
     public GlSmallState(IntConsumer errors){this(errors,()->{});}
-    public GlSmallState(IntConsumer errors,Runnable onChange){this.errors=Objects.requireNonNull(errors);this.onChange=Objects.requireNonNull(onChange);}
+    public GlSmallState(IntConsumer errors, Runnable onChange) {
+        this.errors = Objects.requireNonNull(errors);
+        Objects.requireNonNull(onChange);
+        this.onChange = () -> {
+            cachedSnapshot = null;
+            cachedSamples = null;
+            onChange.run();
+        };
+    }
     private boolean error(int code){errors.accept(code);return false;}
     private static float clamp(float value){return Math.max(0,Math.min(1,value));}
     private static double clamp(double value){return Math.max(0,Math.min(1,value));}
@@ -88,12 +98,21 @@ public final class GlSmallState {
     public int clampReadColor(){return FIXED_ONLY;}
     /** Captures only semantic context values; the error queue and device capabilities are never part of a draw scope. */
     public Snapshot capture(){
-        return new Snapshot(blendColor,depthNear,depthFar,sampleCoverage,coverageInvert,coverageEnabled,maskEnabled,
-            sampleMask,provokingVertex,primitiveRestartEnabled,primitiveRestartIndex);
+        if (cachedSnapshot == null) {
+            cachedSnapshot = new Snapshot(blendColor,depthNear,depthFar,sampleCoverage,coverageInvert,coverageEnabled,maskEnabled,
+                    sampleMask,provokingVertex,primitiveRestartEnabled,primitiveRestartIndex);
+        }
+        return cachedSnapshot;
     }
     /** Restore through VRenderSystem.restoreSmallState when a renderer can be recording, so dynamic state is replayed. */
     public void restore(Snapshot saved){
         Objects.requireNonNull(saved,"snapshot");
+        // Even a same-value scope restore must invalidate the prepared draw version.
+        if (saved == cachedSnapshot) {
+            onChange.run();
+            cachedSnapshot = saved;
+            return;
+        }
         System.arraycopy(saved.blendColor,0,blendColor,0,4);
         depthNear=saved.depthNear;depthFar=saved.depthFar;sampleCoverage=saved.sampleCoverage;
         coverageInvert=saved.coverageInvert;coverageEnabled=saved.coverageEnabled;maskEnabled=saved.maskEnabled;
@@ -101,6 +120,7 @@ public final class GlSmallState {
         provokingVertex=saved.provokingVertex;primitiveRestartEnabled=saved.primitiveRestartEnabled;
         primitiveRestartIndex=saved.primitiveRestartIndex;
         onChange.run();
+        cachedSnapshot = saved;
     }
     /** Opaque immutable capture; construction is restricted to a real context state. */
     public static final class Snapshot {
@@ -143,6 +163,7 @@ public final class GlSmallState {
     }
     /** Implementation-chosen fixed low-bit coverage pattern, intersected with actual framebuffer sample count. */
     public SampleState sampleState(int samples){
+        if (cachedSamples != null && cachedSamples.samples == samples) return cachedSamples;
         if(samples<=0||samples>64||Integer.bitCount(samples)!=1)throw new IllegalArgumentException("Invalid sample count");
         int covered=coverageEnabled?(int)Math.floor(sampleCoverage*samples+0.5):samples;
         long full=samples==64?-1L:(1L<<samples)-1;
@@ -150,7 +171,7 @@ public final class GlSmallState {
         if(coverageEnabled&&coverageInvert)coverage=~coverage;
         if(maskEnabled)coverage&=Integer.toUnsignedLong(sampleMask[0])|((long)sampleMask[1]<<32);
         coverage&=full;
-        return new SampleState(samples,new int[]{(int)coverage,(int)(coverage>>>32)});
+        return cachedSamples = new SampleState(samples,new int[]{(int)coverage,(int)(coverage>>>32)});
     }
     public record SampleState(int samples,int[] words){
         public SampleState{words=words.clone();}

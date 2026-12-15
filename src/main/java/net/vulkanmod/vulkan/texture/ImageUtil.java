@@ -420,26 +420,47 @@ public abstract class ImageUtil {
                                  int dstX, int dstY, int srcX, int srcY, int width, int height) {
         if (srcImage.samples != VK_SAMPLE_COUNT_1_BIT || dstImage.samples != VK_SAMPLE_COUNT_1_BIT)
             throw new IllegalArgumentException("Legacy copy interface requires single-sample images; use explicit MSAA transfer plan");
+        CommandPool.CommandBuffer commandBuffer = DeviceManager.getGraphicsQueue().beginCommands();
+        recordCopy(commandBuffer.getHandle(), srcImage, dstImage, srcMipLevel, dstMipLevel,
+                dstX, dstY, srcX, srcY, width, height, srcImage.aspect, dstImage.aspect);
+        long fence = DeviceManager.getGraphicsQueue().submitCommands(commandBuffer);
+        net.vulkanmod.vulkan.Synchronization.waitFence(fence);
+        recycle(commandBuffer);
+    }
+
+    public static boolean tryCopyDepthInFrame(VulkanImage source, VulkanImage destination, int width, int height) {
+        Renderer renderer = Renderer.getInstance();
+        if (renderer == null || source == destination || width <= 0 || height <= 0
+                || width > Math.min(source.width, destination.width) || height > Math.min(source.height, destination.height)
+                || source.format != destination.format || source.samples != VK_SAMPLE_COUNT_1_BIT
+                || destination.samples != VK_SAMPLE_COUNT_1_BIT || (source.aspect & VK_IMAGE_ASPECT_DEPTH_BIT) == 0
+                || (source.usage & VK_IMAGE_USAGE_TRANSFER_SRC_BIT) == 0
+                || (destination.usage & VK_IMAGE_USAGE_TRANSFER_DST_BIT) == 0) return false;
+        // A combined depth/stencil image transitions as a unit, but copyDepthFrom only writes depth.
+        return renderer.tryRecordTransfer(commands -> recordCopy(commands, source, destination,
+                0, 0, 0, 0, 0, 0, width, height, VK_IMAGE_ASPECT_DEPTH_BIT, VK_IMAGE_ASPECT_DEPTH_BIT));
+    }
+
+    private static void recordCopy(VkCommandBuffer vkCommandBuffer, VulkanImage srcImage, VulkanImage dstImage,
+                                   int srcMipLevel, int dstMipLevel, int dstX, int dstY, int srcX, int srcY,
+                                   int width, int height, int srcAspect, int dstAspect) {
         try (MemoryStack stack = stackPush()) {
             int srcPrevLayout = srcImage.getCurrentLayout(srcMipLevel);
             int dstPrevLayout = dstImage.getCurrentLayout(dstMipLevel);
-
-            CommandPool.CommandBuffer commandBuffer = DeviceManager.getGraphicsQueue().beginCommands();
-            VkCommandBuffer vkCommandBuffer = commandBuffer.getHandle();
 
             srcImage.transitionImageLayout(stack, vkCommandBuffer, srcMipLevel, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
             dstImage.transitionImageLayout(stack, vkCommandBuffer, dstMipLevel, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
 
             VkImageCopy.Buffer region = VkImageCopy.calloc(1, stack);
             region.srcSubresource()
-                  .aspectMask(srcImage.aspect)
+                  .aspectMask(srcAspect)
                   .mipLevel(srcMipLevel)
                   .baseArrayLayer(0)
                   .layerCount(1);
             region.srcOffset().set(srcX, srcY, 0);
 
             region.dstSubresource()
-                  .aspectMask(dstImage.aspect)
+                  .aspectMask(dstAspect)
                   .mipLevel(dstMipLevel)
                   .baseArrayLayer(0)
                   .layerCount(1);
@@ -453,12 +474,9 @@ public abstract class ImageUtil {
                            region);
 
             srcImage.transitionImageLayout(stack, vkCommandBuffer, srcMipLevel,
-                    srcPrevLayout == VK_IMAGE_LAYOUT_UNDEFINED ? VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL : srcPrevLayout);
+                    srcPrevLayout == VK_IMAGE_LAYOUT_UNDEFINED ? sampledLayout(srcImage) : srcPrevLayout);
             dstImage.transitionImageLayout(stack, vkCommandBuffer, dstMipLevel,
-                    dstPrevLayout == VK_IMAGE_LAYOUT_UNDEFINED ? VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL : dstPrevLayout);
-
-            long fence = DeviceManager.getGraphicsQueue().submitCommands(commandBuffer);
-            vkWaitForFences(DeviceManager.vkDevice, fence, true, VUtil.UINT64_MAX);
+                    dstPrevLayout == VK_IMAGE_LAYOUT_UNDEFINED ? sampledLayout(dstImage) : dstPrevLayout);
         }
     }
 

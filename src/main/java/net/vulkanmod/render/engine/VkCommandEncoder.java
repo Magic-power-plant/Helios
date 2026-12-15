@@ -329,11 +329,11 @@ public class VkCommandEncoder implements CommandEncoder {
                 } else {
                     int dstOffset = gpuBufferSlice.offset();
 
-                    var commandBuffer = Renderer.getInstance().getTransferCb();
-
                     StagingBuffer stagingBuffer = Vulkan.getStagingBuffer();
                     stagingBuffer.copyBuffer(size, byteBuffer);
 
+                    // A staging rollover can submit and replace the previous transfer buffer.
+                    var commandBuffer = Renderer.getInstance().getTransferCb();
                     long srcOffset = stagingBuffer.getOffset();
 
                     try (MemoryStack stack = MemoryStack.stackPush()) {

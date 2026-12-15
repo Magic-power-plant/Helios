@@ -39,6 +39,7 @@ public class Drawer {
     private final AutoIndexBuffer triangleStripIndexBuffer;
 
     private UniformBuffer[] uniformBuffers;
+    private Buffer[] textureTransfers;
 
     private int currentFrame;
 
@@ -82,12 +83,36 @@ public class Drawer {
         }
         this.uniformBuffers = new UniformBuffer[framesNum];
         Arrays.setAll(this.uniformBuffers, i -> new UniformBuffer(INITIAL_UB_SIZE, MemoryTypes.HOST_MEM));
+        if (textureTransfers != null) {
+            for (Buffer buffer : textureTransfers) {
+                if (buffer != null) buffer.scheduleFree();
+            }
+        }
+        textureTransfers = new Buffer[framesNum];
+    }
+
+    /** Main-command-buffer copies outlive upload-queue flushes. Reuse only after this slot's frame fence. */
+    public Buffer stageTexture(ByteBuffer source, int alignment) {
+        Buffer buffer = textureTransfers[currentFrame];
+        int size = source.remaining();
+        long offset = buffer == null ? 0 : (buffer.getUsedBytes() + alignment - 1) / alignment * alignment;
+        if (buffer == null || offset + size > buffer.getBufferSize()) {
+            Buffer next = new Buffer(VK_BUFFER_USAGE_TRANSFER_SRC_BIT, MemoryTypes.HOST_MEM);
+            long capacity = buffer == null ? 1L << 20 : Math.min(16L << 20, buffer.getBufferSize() * 2);
+            next.createBuffer(Math.max(capacity, size));
+            if (buffer != null) buffer.scheduleFree();
+            textureTransfers[currentFrame] = buffer = next;
+            offset = 0;
+        }
+        buffer.copyBuffer(source, size, Math.toIntExact(offset));
+        return buffer;
     }
 
     public void resetBuffers(int currentFrame) {
         this.vertexBuffers[currentFrame].reset();
         this.indexBuffers[currentFrame].reset();
         this.uniformBuffers[currentFrame].reset();
+        if (textureTransfers[currentFrame] != null) textureTransfers[currentFrame].reset();
     }
 
     public void draw(ByteBuffer vertexData, VertexFormat.Mode mode, VertexFormat vertexFormat, int vertexCount) {
@@ -298,6 +323,8 @@ public class Drawer {
 
             buffer = this.uniformBuffers[i];
             MemoryManager.freeBuffer(buffer.getId(), buffer.getAllocation());
+            buffer = this.textureTransfers[i];
+            if (buffer != null) MemoryManager.freeBuffer(buffer.getId(), buffer.getAllocation());
         }
 
         this.quadsIndexBuffer.freeBuffer();

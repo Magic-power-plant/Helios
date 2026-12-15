@@ -31,6 +31,6 @@ The main runner invokes `run-small-pipeline-state.ps1`, `run-state-queries.ps1`,
 
 ## Inputs and limits
 
-The suite reads the production mapping and exclusion tables from `GLRedirectService/src/service/resources/glredirect/` and compiles the corresponding production Java sources. Test stubs live only under `tests/` and are never included in the mod artifact.
+The suite reads the production mapping and exclusion tables from `src/service/resources/glredirect/` and compiles the corresponding production Java sources. Test stubs live only under `tests/` and are never included in the mod artifact.
 
 A passing run proves the exercised JVM-level semantics and transformer boundaries only. Reachability in real mods, native function addresses, renderer/device behavior, pixel output, performance and in-game lifecycle still require separate validation.

@@ -1,5 +1,6 @@
 package net.vulkanmod.integration.opengl;
 
+import net.vulkanmod.fws.compat.CompatibilityRules;
 import net.vulkanmod.integration.launch.*;
 import net.vulkanmod.integration.runtime.AbstractRenderIntegration;
 import org.objectweb.asm.*;
@@ -29,7 +30,8 @@ public final class RenderPlanTest {
 
     public static void main(String[] args) throws Exception {
         var configured = new TreeSet<>(Arrays.asList(args).subList(1, args.length));
-        check(configured.equals(optionalMixins()), "Mixin configuration " + configured + " vs " + optionalMixins());
+        check(configured.equals(CompatibilityRules.optionalMixins()),
+                "Mixin configuration " + configured + " vs " + CompatibilityRules.optionalMixins());
         var unknown = mod("modernui", null);
         check(EMPTY.status("modernui") == ModSnapshot.Status.ABSENT, "absent");
         check(unknown.status("modernui") == ModSnapshot.Status.UNKNOWN_VERSION, "unknown");
@@ -39,16 +41,19 @@ public final class RenderPlanTest {
         check(!plan(unknown, "false").nativeBridge(), "force semantic");
         var modern = mod("modernui", "3.12.0.1");
         var semantic = plan(modern, null);
-        check(semantic.mixins.contains("compatibility.modernui.Arc3dCapsMixin")
-                && semantic.protectedTargets.containsKey(ARC_TARGET) && semantic.excludedPrefixes.isEmpty(), "semantic");
+        check(semantic.protectedTargets.containsKey(ARC_TARGET) && semantic.excludedPrefixes.isEmpty(), "semantic");
         var bridge = plan(modern, "true");
-        check(bridge.nativeBridge() && bridge.excludedPrefixes.size() == 2
-                && !bridge.mixins.contains("compatibility.modernui.Arc3dCapsMixin"), "force native");
-        check(plan(mod("immediatelyfast", "1"), null).enabled(Rule.IMMEDIATE)
-                && !plan(EMPTY, null).enabled(Rule.IMMEDIATE), "optional batching");
+        check(bridge.nativeBridge() && bridge.excludedPrefixes.size() == 2 && bridge.protectedTargets.isEmpty(), "force native");
+        check(plan(mod("immediatelyfast", "1"), null).decisions.size() == 2, "optional policy excluded from core plan");
+        check(compat(mod("immediatelyfast", "1"), plan(mod("immediatelyfast", "1"), null), SKIP, SKIP)
+                .mixins().contains("compatibility.ImmediatelyFastForgeMixin"), "optional batching");
+        check(compat(EMPTY, plan(EMPTY, null), SKIP, SKIP).mixins().isEmpty(), "empty compatibility plan");
+        check(compat(modern, semantic, SKIP, SKIP).mixins().contains("compatibility.modernui.Arc3dCapsMixin"),
+                "semantic Modern UI mixin");
+        check(compat(modern, bridge, SKIP, SKIP).mixins().contains("compatibility.modernui.ModernUiCoreMixin"),
+                "native Modern UI mixin");
         var disabled = new RenderPlan(Map.of());
-        check(disabled.mixins.isEmpty() && disabled.owners.isEmpty()
-                && disabled.cancellations.source("net.irisshaders.iris.mixin.Test") == null, "OpenGL/server");
+        check(disabled.decisions.isEmpty() && disabled.owners.isEmpty(), "OpenGL/server");
         roundTrip(new GlRedirectLaunchState(false, false, false, false, false, false, EMPTY, disabled));
         roundTrip(new GlRedirectLaunchState(true, false, false, true, false, true, mod("embeddium", "1"), disabled));
         roundTrip(new GlRedirectLaunchState(true, false, false, false, true, false, EMPTY, disabled));
@@ -67,11 +72,11 @@ public final class RenderPlanTest {
             Object state = service.getMethod("current").invoke(null);
             check((boolean) service.getMethod("nativeBridge").invoke(state), "SERVICE decode");
             check(service.getMethod("current").invoke(null) == state, "single publication");
-            check(GlRedirectLaunchState.current().plan().mixins.equals(bridge.mixins), "GAME decode");
+            check(GlRedirectLaunchState.current().plan().decisions.equals(bridge.decisions), "GAME decode");
         }
         lifecycle();
         fixtures();
-        System.out.println("PASS render plan, loader isolation, mixin coverage and integration rollback");
+        System.out.println("PASS core render plan, fws compatibility policy, loader isolation and integration rollback");
     }
 
     private static ModSnapshot mod(String id, String version) {
@@ -79,7 +84,12 @@ public final class RenderPlanTest {
     }
 
     private static RenderPlan plan(ModSnapshot mods, String override) {
-        return RenderRules.resolve(mods, override, SKIP, SKIP);
+        return RenderRules.resolve(mods, override);
+    }
+
+    private static CompatibilityRules.Plan compat(ModSnapshot mods, RenderPlan core,
+                                                   FlywheelRules.Match layout, FlywheelRules.Match creation) {
+        return CompatibilityRules.resolve(mods, core, layout, creation);
     }
 
     private static void roundTrip(GlRedirectLaunchState state) {

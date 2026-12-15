@@ -3,13 +3,8 @@ package net.vulkanmod.integration.runtime;
 import com.mojang.blaze3d.systems.RenderSystem;
 import net.vulkanmod.Initializer;
 import net.vulkanmod.integration.CompatModDetection;
-import net.vulkanmod.integration.flywheel.FlywheelCompatAdapter;
-import net.vulkanmod.integration.flywheel.FlywheelIntegration;
-import net.vulkanmod.integration.launch.RenderPlan;
-import net.vulkanmod.integration.modernui.ModernUiIntegration;
 import net.vulkanmod.integration.opengl.GlCompatRuntime;
 import net.vulkanmod.integration.opengl.GlRedirectLaunchState;
-import net.vulkanmod.integration.sdmcore.SdmIntegration;
 import net.vulkanmod.render.chunk.WorldRenderer;
 
 import java.util.ArrayDeque;
@@ -17,14 +12,14 @@ import java.util.ArrayList;
 import java.util.Deque;
 import java.util.List;
 
-import static net.vulkanmod.integration.launch.RenderPlan.Stage;
-
 /** GAME owns these adapters for the lifetime of the device. Only registration crosses to builders. */
 public final class RenderIntegrations {
+    private record Active(AbstractRenderIntegration integration, String id) {}
+
     private static final Deque<AbstractRenderIntegration> prepared = new ArrayDeque<>();
+    private static final List<Active> active = new ArrayList<>();
     private static final List<WorldRenderObserver> observers = new ArrayList<>();
     private static volatile BlockEntityRegistration registration = BlockEntityRegistration.NONE;
-    private static ModernUiIntegration ui;
     private static boolean pendingFrame;
     private static boolean initialized;
 
@@ -34,7 +29,7 @@ public final class RenderIntegrations {
         if (initialized) return;
         RenderSystem.assertOnRenderThread();
         var launch = GlRedirectLaunchState.current();
-        if (!launch.vulkanBackend()) return;
+        if (launch == null || !launch.vulkanBackend()) return;
         var plan = launch.plan();
         var env = CompatModDetection.snapshot();
         Initializer.LOGGER.info("VULKANMOD_COMPAT_ENV createLoaded={} createVersion={} flywheelLoaded={} flywheelVersion={} flywheelPolicy={} flywheelSource={}",
@@ -44,24 +39,31 @@ public final class RenderIntegrations {
             GlCompatRuntime.prepareCapabilities();
             GlCompatRuntime.setDiagnostics(RenderIntegrations::diagnostics);
             boolean nativeReady = true;
-            if (plan.owners.containsKey(Stage.UI_CONTEXT)) {
+            for (OptionalIntegrations.Factory factory : OptionalIntegrations.factories()) {
+                if (!factory.isAvailable()) continue;
+                String id = factory.id();
                 try {
-                    ui = prepare(new ModernUiIntegration());
+                    AbstractRenderIntegration integration = factory.create();
+                    if (integration == null) throw new IllegalStateException("Null integration for " + id);
+                    prepare(integration);
+                    active.add(new Active(integration, id));
                 } catch (RuntimeException | LinkageError failure) {
-                    if (!plan.nativeBridge()) throw failure;
+                    if (!factory.nativeBridgeFallback() || !plan.nativeBridge()) throw failure;
                     nativeReady = false;
                     GlCompatRuntime.retainNativeProvider();
-                    Initializer.LOGGER.error("Modern UI context failed, retaining native provider. Affected stages: {}",
-                            plan.owners, failure);
+                    Initializer.LOGGER.error("{} context failed, retaining native provider. Affected stages: {}",
+                            id, plan.owners, failure);
                 }
             }
-            if (plan.owners.containsKey(Stage.IMGUI)) prepare(new SdmIntegration());
-            FlywheelIntegration flywheel = plan.owners.containsKey(Stage.BLOCK_ENTITY) ? prepare(new FlywheelIntegration()) : null;
             if (nativeReady) GlCompatRuntime.installAccordingToPolicy();
-            for (var integration : prepared) integration.activate();
-            if (flywheel != null) {
-                registration = flywheel.registration();
-                if (plan.worldObservers.contains(RenderPlan.Rule.FLYWHEEL)) observers.add(flywheel);
+            for (AbstractRenderIntegration integration : prepared) integration.activate();
+            for (Active entry : active) {
+                if (entry.integration() instanceof BlockEntityRegistrationProvider provider) {
+                    registration = provider.registration();
+                }
+                if (entry.integration() instanceof WorldRenderObserver observer) {
+                    observers.add(observer);
+                }
             }
             initialized = true;
             Initializer.LOGGER.info("VULKANMOD_GL_PROVIDER_ACTIVATION mode={} installed={} nativeOpenGl={} flywheelLoaded={} flywheelVersion={}",
@@ -107,12 +109,22 @@ public final class RenderIntegrations {
     }
 
     private static String diagnostics() {
-        return "flywheelBackend=" + (CompatModDetection.isModLoaded("flywheel")
-                ? FlywheelCompatAdapter.lastBackendId() : "[flywheel-absent]");
-    }
-
-    public static void closeUi() {
-        if (ui != null) ui.close();
+        var launch = GlRedirectLaunchState.current();
+        if (launch == null) return "";
+        var report = new StringBuilder();
+        for (OptionalIntegrations.Factory factory : OptionalIntegrations.factories()) {
+            if (!factory.isAvailable()) continue;
+            try {
+                String value = factory.diagnostics();
+                if (value != null && !value.isBlank()) {
+                    if (!report.isEmpty()) report.append(' ');
+                    report.append(value);
+                }
+            } catch (RuntimeException | LinkageError failure) {
+                Initializer.LOGGER.debug("Integration diagnostics failed for {}", factory.id(), failure);
+            }
+        }
+        return report.toString();
     }
 
     public static void shutdown() {
@@ -121,6 +133,7 @@ public final class RenderIntegrations {
         if (world != null) world.getTaskDispatcher().endGeneration();
         registration = BlockEntityRegistration.NONE;
         observers.clear();
+        active.clear();
         pendingFrame = false;
         while (!prepared.isEmpty()) {
             try {
@@ -129,7 +142,6 @@ public final class RenderIntegrations {
                 Initializer.LOGGER.error("Render integration cleanup failed", failure);
             }
         }
-        ui = null;
         initialized = false;
         GlCompatRuntime.shutdown();
         GlCompatRuntime.setDiagnostics(() -> "");

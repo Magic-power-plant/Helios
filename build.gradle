@@ -33,6 +33,22 @@ project.ext.linuxNatives = "natives-linux"
 project.ext.macosNatives = "natives-macos"
 project.ext.macosArmNatives = "natives-macos-arm64"
 
+configurations {
+    fwsOptionalApis {
+        canBeConsumed = false
+        canBeResolved = true
+    }
+    fwsBundled {
+        canBeConsumed = false
+        canBeResolved = true
+        transitive = false
+    }
+}
+
+sourceSets {
+    fws {}
+}
+
 minecraft {
     mappings channel: 'official', version: project.minecraft_version
     copyIdeResources = true
@@ -50,13 +66,22 @@ minecraft {
                 property key, value
             }
 
-            if (run.name != 'gameTestServer') {
+            if (!(run.name in ['gameTestServer', 'embeddiumBaseline'])) {
                 mods {
                     vulkanmod {
                         source sourceSets.main
                     }
+                    vulkanmod_fws {
+                        source sourceSets.fws
+                    }
                 }
             }
+        }
+
+        // Populated by tests/embeddium-baseline/probe.init.gradle. This run deliberately excludes Helios.
+        embeddiumBaseline {
+            client true
+            main 'net.minecraft.client.main.Main'
         }
 
         client {
@@ -79,10 +104,36 @@ sourceSets.main.resources {
     srcDir 'src/generated/resources'
 }
 
-sourceSets.main.java {
-    // The Java dispatch uses the main mod's compatibility layer and is compiled with it.
-    srcDir 'GLRedirectService/src/main/java'
+sourceSets {
+    fws {
+        java.srcDir 'fws/src/main/java'
+        resources.srcDir 'fws/src/main/resources'
+        compileClasspath += sourceSets.main.output + configurations.compileClasspath + configurations.fwsOptionalApis
+        runtimeClasspath += sourceSets.main.output + sourceSets.fws.output + configurations.runtimeClasspath + configurations.fwsBundled
+        annotationProcessorPath = configurations.annotationProcessor
+    }
+    glRedirectService {
+        java.srcDir 'src/service/java'
+        resources.srcDir 'src/service/resources'
+        resources.exclude 'glredirect/vulkanmod_gl_redirect_mappings.json'
+    }
 }
+
+// Keep bootstrap logic identical without a split package between ModLauncher's SERVICE and GAME layers.
+def prepareGlRedirectLaunchSources = tasks.register('prepareGlRedirectLaunchSources', Sync) {
+    from(rootProject.file('src/main/java')) {
+        include 'net/vulkanmod/backend/BackendSelection.java', 'net/vulkanmod/backend/RenderBackend.java',
+                'net/vulkanmod/integration/embeddium/EmbeddiumRendererToggle.java'
+    }
+    from('src/main/java') {
+        include '**/GlRedirectLaunchState.java', '**/integration/launch/*.java'
+    }
+    filteringCharset = 'UTF-8'
+    filter { line -> line.replace('net.vulkanmod.', 'net.vulkanmod.glredirect.bootstrap.') }
+    into layout.buildDirectory.dir('generated/glRedirectLaunch')
+}
+sourceSets.glRedirectService.java.srcDir(prepareGlRedirectLaunchSources)
+
 
 tasks.register('validateMixinConfig') {
     group = 'verification'
@@ -145,12 +196,42 @@ tasks.register('validateMixinConfig') {
     }
 }
 
+tasks.register('validateFwsMixinConfig') {
+    group = 'verification'
+    description = 'Checks that compiled fws mixins are registered in the compatibility side-jar config.'
+
+    doLast {
+        def mixinConfig = new groovy.json.JsonSlurper().parse(file('fws/src/main/resources/vulkanmod.fws.mixins.json'))
+        def registeredMixins = ((mixinConfig.mixins ?: []) + (mixinConfig.client ?: []) + (mixinConfig.server ?: [])) as Set
+        def mixinRoot = file('fws/src/main/java/net/vulkanmod/mixin')
+        def helperOnlyFiles = ['fws/src/main/java/net/vulkanmod/fws/mixin/FwsMixinPlugin.java'].toSet()
+        def discoveredMixins = [] as Set
+        fileTree(mixinRoot).matching { include '**/*.java' }.files.each { mixinFile ->
+            def relativePath = project.relativePath(mixinFile).replace('\\', '/')
+            if (helperOnlyFiles.contains(relativePath)) return
+            def text = mixinFile.getText('UTF-8')
+            if (!text.contains('@Mixin(')) return
+            def className = mixinFile.name.substring(0, mixinFile.name.length() - '.java'.length())
+            if (className.contains('$')) return
+            def relativeMixinName = relativePath.substring('fws/src/main/java/net/vulkanmod/mixin/'.length(),
+                    relativePath.length() - '.java'.length()).replace('/', '.')
+            discoveredMixins.add(relativeMixinName)
+        }
+        def missing = (discoveredMixins - registeredMixins).sort()
+        if (!missing.isEmpty()) {
+            throw new GradleException("fws mixins not registered: ${missing.join(', ')}")
+        }
+    }
+}
+
 mixin {
     add sourceSets.main, 'vulkanmod.refmap.json'
     // Renderer mixins: applied only with the Vulkan backend (gated by MixinPlugin).
     config 'vulkanmod.mixins.json'
     // Backend-neutral mixins (Helios settings screen entry): applied with either backend.
     config 'vulkanmod.common.mixins.json'
+    add sourceSets.fws, 'vulkanmod.fws.refmap.json'
+    config 'vulkanmod.fws.mixins.json'
 }
 
 repositories {
@@ -189,27 +270,39 @@ dependencies {
     testRuntimeOnly 'org.junit.jupiter:junit-jupiter-engine:5.10.2'
     testRuntimeOnly fg.deobf('maven.modrinth:5ZwdcRci:rvsLEEZU')
 
-    // Compile against optional mod APIs from their Maven repositories; never bundle them.
-    compileOnly fg.deobf('curse.maven:sdm-engine-core-964997:6342935')
-    compileOnly('io.github.spair:imgui-java-binding:1.88.0') { transitive = false }
-    compileOnly('io.github.spair:imgui-java-lwjgl3:1.88.0') { transitive = false }
-    compileOnly fg.deobf('maven.modrinth:sk9rgfiA:UTbfe5d1')
-    compileOnly fg.deobf('maven.modrinth:3sjzyvGR:6ksT8CWg')
+    // Optional mod APIs are compiled only into the fws compatibility side jar.
+    fwsOptionalApis fg.deobf('curse.maven:sdm-engine-core-964997:6342935')
+    fwsOptionalApis('io.github.spair:imgui-java-binding:1.88.0') { transitive = false }
+    fwsOptionalApis('io.github.spair:imgui-java-lwjgl3:1.88.0') { transitive = false }
+    fwsOptionalApis fg.deobf('maven.modrinth:sk9rgfiA:UTbfe5d1')
+    fwsOptionalApis fg.deobf('maven.modrinth:3sjzyvGR:6ksT8CWg')
     // Compile-time reference only; do not load ImmediatelyFast in the dev client or bundle it.
-    compileOnly fg.deobf('maven.modrinth:5ZwdcRci:rvsLEEZU')
+    fwsOptionalApis fg.deobf('maven.modrinth:5ZwdcRci:rvsLEEZU')
+    fwsOptionalApis 'com.github.bawnorton.mixinsquared:mixinsquared-common:0.3.7'
+    fwsOptionalApis 'com.github.bawnorton.mixinsquared:mixinsquared-forge:0.3.7'
+    fwsBundled 'com.github.bawnorton.mixinsquared:mixinsquared-common:0.3.7'
+    fwsBundled 'com.github.bawnorton.mixinsquared:mixinsquared-forge:0.3.7'
 
-    if (glRedirectServiceInDev) runtimeOnly project(':GLRedirectService')
+    if (glRedirectServiceInDev) {
+        runtimeOnly files(layout.buildDirectory.file("glredirect/service/Helios-GLRedirectService-${project.mod_version}.jar"))
+    }
     minecraft "net.minecraftforge:forge:${project.minecraft_version}-${project.forge_version}"
+
+    glRedirectServiceCompileOnly('org.apache.maven:maven-artifact:3.8.5') { transitive = false }
+    glRedirectServiceCompileOnly('cpw.mods:modlauncher:10.0.9') { transitive = false }
+    glRedirectServiceCompileOnly('cpw.mods:securejarhandler:2.1.10') { transitive = false }
+    glRedirectServiceCompileOnly('net.minecraftforge:mergetool:1.1.7:api') { transitive = false }
+    glRedirectServiceCompileOnly('net.minecraftforge:fmlloader:1.20.1-47.4.10') { transitive = false }
+    glRedirectServiceCompileOnly('net.minecraftforge:forgespi:7.0.1') { transitive = false }
+    glRedirectServiceCompileOnly('org.ow2.asm:asm:9.8') { transitive = false }
+    glRedirectServiceCompileOnly('org.ow2.asm:asm-tree:9.8') { transitive = false }
+    glRedirectServiceCompileOnly('org.apache.logging.log4j:log4j-api:2.19.0') { transitive = false }
 
     annotationProcessor 'org.spongepowered:mixin:0.8.5:processor'
     // MixinExtras injectors (@WrapMethod, @WrapOperation) only get refmap entries from its own processor;
     // without it they target dev names and fail in production (SRG) with 'could not find any targets'.
     annotationProcessor 'io.github.llamalad7:mixinextras-common:0.4.1'
 
-    compileOnly 'com.github.bawnorton.mixinsquared:mixinsquared-common:0.3.7'
-    implementation(jarJar('com.github.bawnorton.mixinsquared:mixinsquared-forge:0.3.7')) {
-        jarJar.ranged(it, '[0.3.7,)')
-    }
     compileOnly 'io.github.llamalad7:mixinextras-common:0.4.1'
     implementation(jarJar('io.github.llamalad7:mixinextras-forge:0.4.1')) {
         jarJar.ranged(it, '[0.4.1,)')
@@ -286,6 +379,26 @@ tasks.named('processResources', ProcessResources).configure {
     }
 }
 
+tasks.named('processFwsResources', ProcessResources).configure {
+    var replaceProperties = [
+            minecraft_version: project.minecraft_version,
+            forge_version    : project.forge_version,
+            forge_min_version: project.forge_min_version,
+            mod_id           : project.mod_id,
+            mod_name         : project.mod_name,
+            mod_version      : project.mod_version,
+            mod_license      : project.mod_license,
+            mod_authors      : project.mod_authors,
+            mod_description  : project.mod_description,
+            fws_mod_id       : 'vulkanmod_fws',
+            fws_mod_name     : 'Helios Compatibility'
+    ]
+    inputs.properties replaceProperties
+    filesMatching(['META-INF/mods.toml', 'pack.mcmeta']) {
+        expand replaceProperties
+    }
+}
+
 tasks.withType(JavaCompile).configureEach {
     options.encoding = 'UTF-8'
     options.release = 17
@@ -297,8 +410,12 @@ tasks.withType(JavaCompile).configureEach {
 tasks.named('compileJava').configure {
     dependsOn(tasks.named('validateMixinConfig'))
 }
+tasks.named('compileFwsJava').configure {
+    dependsOn(tasks.named('validateFwsMixinConfig'))
+}
 
 jar {
+    exclude 'vulkanmod.fws.refmap.json'
     manifest {
         attributes([
                 'Specification-Title'     : project.mod_name,
@@ -318,8 +435,108 @@ jar {
     }
 }
 
+tasks.named('sourcesJar', Jar).configure {
+    from('src/service/java')
+}
+
+def glRedirectServiceJarTask = tasks.register('glRedirectServiceJar', Jar) {
+    group = 'build'
+    description = 'Builds the ModLauncher GL redirect service layer from the merged main project.'
+    archiveBaseName = 'Helios-GLRedirectService'
+    archiveVersion = project.mod_version
+    destinationDirectory = layout.buildDirectory.dir('glredirect/service')
+    duplicatesStrategy = DuplicatesStrategy.EXCLUDE
+    from(sourceSets.glRedirectService.output)
+    manifest {
+        attributes(
+                'Automatic-Module-Name': 'vulkanmod.glredirect',
+                'Implementation-Title': 'Helios GL redirect service',
+                'Implementation-Version': project.mod_version
+        )
+    }
+}
+
+tasks.matching { it.name.startsWith('run') }.configureEach {
+    if (glRedirectServiceInDev) dependsOn(glRedirectServiceJarTask)
+}
+tasks.withType(Test).configureEach {
+    if (glRedirectServiceInDev) dependsOn(glRedirectServiceJarTask)
+}
+
+def fwsJarTask = tasks.register('fwsJar', Jar) {
+    group = 'build'
+    description = 'Builds the optional third-party compatibility side jar.'
+    archiveBaseName = 'Helios-FWS-1.20.1'
+    archiveVersion = project.mod_version
+    destinationDirectory = layout.buildDirectory.dir('fws/raw')
+    duplicatesStrategy = DuplicatesStrategy.EXCLUDE
+    from(sourceSets.fws.output)
+    from({ configurations.fwsBundled.collect { zipTree(it) } }) {
+        include 'com/bawnorton/mixinsquared/**'
+        include 'mixinsquared.forge.init.mixins.json'
+        include 'LICENSE_MixinSquared'
+    }
+    from('LICENSE') {
+        rename { "${it}_${project.base.archivesName.get()}-FWS" }
+    }
+    from('Additional Attribution.txt') {
+        rename { "ADDITIONAL_ATTRIBUTION_${project.base.archivesName.get()}-FWS.txt" }
+    }
+    manifest {
+        attributes([
+                'Specification-Title'     : 'Helios Compatibility',
+                'Specification-Vendor'    : project.mod_authors,
+                'Specification-Version'   : '1',
+                'Implementation-Title'    : 'Helios-FWS',
+                'Implementation-Version'  : project.version,
+                'Implementation-Vendor'   : project.mod_authors,
+                'MixinConfigs'            : 'mixinsquared.forge.init.mixins.json,vulkanmod.fws.mixins.json'
+        ])
+    }
+}
+
+reobf.create('fwsJar')
+tasks.named('reobfFwsJar').configure {
+    libraries.from(sourceSets.fws.compileClasspath)
+}
+
+tasks.register('publishFwsArtifact', Copy) {
+    group = 'build'
+    description = 'Publishes the reobfuscated fws compatibility jar under fws/build/libs.'
+    dependsOn(tasks.named('reobfFwsJar'))
+    from(fwsJarTask.flatMap { it.archiveFile })
+    into(rootProject.layout.projectDirectory.dir('fws/build/libs'))
+    rename { "Helios-FWS-1.20.1-${project.mod_version}.jar" }
+}
+
+tasks.register('verifyFwsJar') {
+    group = 'verification'
+    description = 'Verifies the fws side jar contains compatibility mixins and no Helios core entry point.'
+    dependsOn(tasks.named('publishFwsArtifact'))
+    doLast {
+        def jar = rootProject.file("fws/build/libs/Helios-FWS-1.20.1-${project.mod_version}.jar")
+        new java.util.zip.ZipFile(jar).withCloseable { zip ->
+            for (def name : ['META-INF/mods.toml', 'vulkanmod.fws.mixins.json', 'vulkanmod.fws.refmap.json',
+                             'mixinsquared.forge.init.mixins.json',
+                             'net/vulkanmod/fws/VulkanModFws.class',
+                             'net/vulkanmod/fws/compat/CompatibilityRules.class',
+                             'net/vulkanmod/integration/launch/FlywheelRules.class',
+                             'net/vulkanmod/integration/launch/MixinCancellations.class',
+                             'com/bawnorton/mixinsquared/canceller/MixinCancellerRegistrar.class']) {
+                if (!zip.getEntry(name)) throw new GradleException("${jar.name}: missing ${name}")
+            }
+            for (def name : ['net/vulkanmod/VulkanModForge.class', 'vulkanmod.mixins.json',
+                             'net/vulkanmod/integration/opengl/GlCompatRuntime.class']) {
+                if (zip.getEntry(name)) throw new GradleException("${jar.name}: core class leaked into fws: ${name}")
+            }
+        }
+        println "VERIFIED fws jar ${jar.name}"
+    }
+}
+
 tasks.named('jarJar', net.minecraftforge.gradle.userdev.tasks.JarJar).configure {
     duplicatesStrategy = DuplicatesStrategy.EXCLUDE
+    exclude 'vulkanmod.fws.refmap.json'
     // JarJar's reobfuscated input contains only classes with remapping work. Merge the complete main
     // artifact's contents (mixin refmap, unmapped classes, LICENSE) as the fallback. Unpack it: passing
     // the jar task itself also dropped the jar file into the root as a nested, never-read copy (~2.7 MB).
@@ -355,13 +572,12 @@ tasks.matching { it.name == 'reobfJar' }.configureEach {
 // The single jar users install. FML discovers transformation services only as top-level mods/ jars and then
 // excludes them from mod loading, so the release jar IS the GL redirect service, carrying the mod jar inside.
 // Its EmbeddedModLocator hands the embedded mod to FML; Vulkan is enabled together with automatic GL redirection.
-evaluationDependsOn(':GLRedirectService')
-apply from: 'GLRedirectService/gl-contracts.gradle'
+apply from: 'glredirect/gl-contracts.gradle'
 def releaseJar = tasks.register('releaseJar', Jar) {
     group = 'build'
     description = 'Builds the single installable jar: GL redirect service with the Helios mod embedded.'
     dependsOn(tasks.named('publishReobfuscatedForgeArtifact'))
-    def serviceJar = project(':GLRedirectService').tasks.named('jar')
+    def serviceJar = glRedirectServiceJarTask
     dependsOn(serviceJar)
     from({ zipTree(serviceJar.get().archiveFile) }) {
         exclude 'META-INF/MANIFEST.MF'
@@ -405,6 +621,10 @@ tasks.register('verifyReleaseJar') {
                 throw new GradleException("${jar.name}: embedded mod locator not declared")
             if (!zip.getEntry('glredirect/vulkanmod_gl_redirect_mappings.json'))
                 throw new GradleException('GL redirect mappings missing from service')
+            for (def name : ['net/vulkanmod/glredirect/bootstrap/integration/launch/FlywheelRules.class',
+                             'net/vulkanmod/glredirect/bootstrap/integration/launch/MixinCancellations.class']) {
+                if (zip.getEntry(name)) throw new GradleException("${jar.name}: optional policy leaked into service: ${name}")
+            }
             def embedded = zip.getEntry('META-INF/vulkanmod/vulkanmod-mod.jar')
             if (embedded == null) throw new GradleException("${jar.name}: embedded mod jar missing")
             def inner = File.createTempFile('vulkanmod-embedded', '.jar')
@@ -418,6 +638,14 @@ tasks.register('verifyReleaseJar') {
                     if (mod.getEntry('META-INF/mods.toml') == null) throw new GradleException('embedded jar has no mods.toml')
                     if (mod.getEntry('META-INF/services/cpw.mods.modlauncher.api.ITransformationService') != null)
                         throw new GradleException('embedded mod must not declare a transformation service (FML would skip it)')
+                    for (def name : ['vulkanmod.fws.mixins.json', 'vulkanmod.fws.refmap.json',
+                                     'net/vulkanmod/fws/VulkanModFws.class',
+                                     'net/vulkanmod/fws/compat/CompatibilityRules.class',
+                                     'net/vulkanmod/integration/launch/FlywheelRules.class',
+                                     'net/vulkanmod/integration/launch/MixinCancellations.class',
+                                     'net/vulkanmod/integration/flywheel/FlywheelCompatAdapter.class']) {
+                        if (mod.getEntry(name)) throw new GradleException("embedded main jar contains fws content: ${name}")
+                    }
                 }
             } finally {
                 inner.delete()
@@ -430,6 +658,13 @@ tasks.register('verifyReleaseJar') {
 tasks.named('assemble').configure {
     dependsOn(tasks.named('publishReobfuscatedForgeArtifact'))
     dependsOn(releaseJar)
+    dependsOn(tasks.named('publishFwsArtifact'))
+}
+
+tasks.register('releaseAll') {
+    group = 'build'
+    description = 'Builds the main Helios release jar and the optional fws compatibility jar.'
+    dependsOn(releaseJar, tasks.named('verifyReleaseJar'), tasks.named('verifyFwsJar'))
 }
 
 tasks.register('verifyExternalArtifactPackaging') {
@@ -465,6 +700,16 @@ tasks.register('verifyExternalArtifactPackaging') {
             def coremodLeftovers = entries.findAll { it == 'META-INF/coremods.json' || it.startsWith('coremods/') }
             if (!coremodLeftovers.isEmpty()) {
                 throw new GradleException("External Forge artifact must not contain JS coremod files: ${coremodLeftovers.join(', ')}")
+            }
+            def fwsLeftovers = entries.findAll { it == 'vulkanmod.fws.mixins.json'
+                    || it == 'vulkanmod.fws.refmap.json' || it.startsWith('net/vulkanmod/fws/')
+                    || it == 'net/vulkanmod/integration/launch/FlywheelRules.class'
+                    || it == 'net/vulkanmod/integration/launch/MixinCancellations.class'
+                    || it.startsWith('net/vulkanmod/integration/flywheel/')
+                    || it.startsWith('net/vulkanmod/integration/modernui/')
+                    || it.startsWith('net/vulkanmod/integration/sdmcore/') }
+            if (!fwsLeftovers.isEmpty()) {
+                throw new GradleException("External Forge artifact must not contain fws compatibility content: ${fwsLeftovers.join(', ')}")
             }
 
             def readText = { String path ->

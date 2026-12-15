@@ -130,12 +130,27 @@ public final class GpuDevice {
         return new GpuTextureView(texture, baseMipLevel, mipLevelCount);
     }
 
+    /** Creates an independently bindable sampler description. Native objects are cached by the backend. */
+    public GpuSampler createSampler(SamplerDescription description) {
+        Objects.requireNonNull(description, "description");
+        return new GpuSampler(description);
+    }
+
     /**
      * Whether pipelines may declare storage buffers ({@code layout(std430) buffer} blocks). Always true on Vulkan;
      * OpenGL needs 4.3. Callers using them should keep a path for devices without.
      */
     public boolean supportsStorageBuffers() {
         return this.backend.supportsStorageBuffers();
+    }
+
+    public boolean supportsIndependentSamplers() {
+        return this.backend.supportsIndependentSamplers();
+    }
+
+    /** Minimum offset alignment for storage-buffer ranges, or one when storage buffers are unavailable. */
+    public long storageBufferOffsetAlignment() {
+        return this.backend.storageBufferOffsetAlignment();
     }
 
     public boolean supportsDebugGroups() {

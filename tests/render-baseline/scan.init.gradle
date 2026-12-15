@@ -1,6 +1,6 @@
 gradle.projectsEvaluated {
     def project = gradle.rootProject
-    def service = project.project(':GLRedirectService').sourceSets.main
+    def service = project.sourceSets.glRedirectService
     def main = project.sourceSets.main
     def scanner = project.sourceSets.create('baselineScanner') {
         java.setSrcDirs([project.file('tests/render-baseline/scanner')])

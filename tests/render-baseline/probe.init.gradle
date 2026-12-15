@@ -20,7 +20,7 @@ allprojects {
         project.configurations.developmentMods.extendsFrom(libraries)
         def probe = project.sourceSets.getByName('renderBaselineProbe')
         project.tasks.named(probe.compileJavaTaskName).configure {
-            dependsOn(project.tasks.named(main.classesTaskName))
+            dependsOn(project.tasks.named(project.sourceSets.main.classesTaskName))
             options.release = 17
             options.encoding = 'UTF-8'
         }

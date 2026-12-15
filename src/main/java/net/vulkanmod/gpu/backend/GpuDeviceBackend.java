@@ -32,6 +32,10 @@ public interface GpuDeviceBackend {
 
     boolean supportsStorageBuffers();
 
+    boolean supportsIndependentSamplers();
+
+    long storageBufferOffsetAlignment();
+
     /** Starts a native debug label and returns its matching end action. */
     Runnable beginDebugGroup(String label);
 

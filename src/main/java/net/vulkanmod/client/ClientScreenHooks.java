@@ -7,7 +7,7 @@ import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
 import net.vulkanmod.VulkanModForge;
 import net.vulkanmod.backend.BackendSelection;
-import net.vulkanmod.integration.oculus.OculusDisabledScreen;
+import net.vulkanmod.integration.runtime.CompatibilityScreens;
 
 @Mod.EventBusSubscriber(modid = VulkanModForge.MOD_ID, bus = Mod.EventBusSubscriber.Bus.FORGE, value = Dist.CLIENT)
 public final class ClientScreenHooks {
@@ -18,8 +18,8 @@ public final class ClientScreenHooks {
     public static void onScreenOpening(ScreenEvent.Opening event) {
         Screen screen = event.getNewScreen();
         if (screen != null && screen.getClass().getName().equals("net.irisshaders.iris.gui.screen.ShaderPackScreen")
-                && BackendSelection.isVulkan()) {
-            event.setNewScreen(new OculusDisabledScreen(event.getCurrentScreen()));
+                && BackendSelection.isVulkan() && CompatibilityScreens.isAvailable("oculus")) {
+            event.setNewScreen(CompatibilityScreens.create("oculus", event.getCurrentScreen()));
         }
     }
 }

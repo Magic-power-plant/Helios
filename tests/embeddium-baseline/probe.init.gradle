@@ -1,0 +1,122 @@
+allprojects {
+    afterEvaluate { project ->
+        if (project != project.rootProject || project.extensions.findByName('minecraft') == null) return
+        def run = project.findProperty('embeddiumBaselineRun')
+        def repeat = project.findProperty('embeddiumBaselineRepeat')
+        def frameLimit = project.findProperty('embeddiumBaselineFrameLimit') ?: '240'
+        def frames = project.findProperty('embeddiumBaselineFrames') ?: '720'
+        def jfr = (project.findProperty('embeddiumBaselineJfr') ?: 'false').toString().toLowerCase()
+        if (!(run ==~ /[A-Za-z0-9_-]+/) || !(repeat ==~ /[0-9]+/) || !(frameLimit ==~ /[0-9]+/) ||
+                !(frames ==~ /[0-9]+/) || !(jfr in ['true', 'false'])) {
+            throw new GradleException('Specify embeddiumBaselineRun, embeddiumBaselineRepeat, frameLimit, frames and jfr')
+        }
+
+        def directory = project.file("run/embeddium-baseline/$run/embeddium-$repeat").canonicalFile
+        def source = project.file('libs/embeddium-0.3.31+mc1.20.1.jar')
+        if (!source.isFile()) throw new GradleException("Missing $source")
+        project.repositories.flatDir {
+            dirs source.parentFile
+            content { includeGroup 'baseline.embeddium' }
+        }
+        def libraries = project.configurations.create('embeddiumBaselineLibraries')
+        project.dependencies.add(libraries.name,
+                project.fg.deobf('baseline.embeddium:embeddium-0.3.31+mc1.20.1:0.3.31+mc1.20.1') {
+                    transitive = false
+                })
+        project.configurations.developmentMods.extendsFrom(libraries)
+
+        def probe = project.sourceSets.getByName('embeddiumBaselineProbe')
+        def client = project.minecraft.runs.embeddiumBaseline
+        client.workingDirectory = directory
+        client.main = 'cpw.mods.bootstraplauncher.BootstrapLauncher'
+        client.jvmArgs '-Djava.net.preferIPv6Addresses=system', '-p', '{modules}',
+                '--add-modules', 'ALL-MODULE-PATH',
+                '--add-opens', 'java.base/java.util.jar=cpw.mods.securejarhandler',
+                '--add-opens', 'java.base/java.lang.invoke=cpw.mods.securejarhandler',
+                '--add-exports', 'java.base/sun.security.util=cpw.mods.securejarhandler',
+                '--add-exports', 'jdk.naming.dns/com.sun.jndi.dns=java.naming',
+                '--add-modules', 'jdk.jfr'
+        client.environment 'MOD_CLASSES', '{source_roots}'
+        client.environment 'MCP_MAPPINGS', '{mcp_mappings}'
+        client.property 'legacyClassPath.file', '{minecraft_classpath_file}'
+        client.property 'ignoreList', 'bootstraplauncher,securejarhandler,asm-commons,asm-util,asm-analysis,asm-tree,asm,' +
+                'JarJarFileSystems,client-extra,fmlcore,javafmllanguage,lowcodelanguage,mclanguage,forge-'
+        client.property 'mergeModules', 'jna-5.10.0.jar,jna-platform-5.10.0.jar'
+        client.args.clear()
+        client.args '--launchTarget', 'forgeclientuserdev', '--version', 'MOD_DEV',
+                '--assetIndex', '{asset_index}', '--assetsDir', '{assets_root}', '--gameDir', '.',
+                '--fml.forgeVersion', project.forge_version, '--fml.mcVersion', project.minecraft_version,
+                '--fml.forgeGroup', 'net.minecraftforge', '--fml.mcpVersion', '20230612.114412',
+                '--width', '960', '--height', '540', '--username', 'Baseline'
+        def baselineMod = client.mods.create('embeddium_baseline')
+        baselineMod.source(probe)
+        [
+                'embeddium.baseline.directory': directory.absolutePath,
+                'embeddium.baseline.warmup': 240,
+                'embeddium.baseline.frames': frames,
+                'embeddium.baseline.frameLimit': frameLimit,
+                'embeddium.baseline.jfr': jfr
+        ].each { key, value -> client.property(key, value.toString()) }
+
+        project.tasks.matching { it.name == 'runEmbeddiumBaseline' }.configureEach {
+            dependsOn(probe.classesTaskName)
+            doFirst {
+                // The root Mixin extension appends Helios configs to every run; this baseline must stay isolated.
+                for (int index = client.args.size() - 2; index >= 0; index--) {
+                    if (client.args[index] == '--mixin.config') {
+                        client.args.remove(index + 1)
+                        client.args.remove(index)
+                    }
+                }
+                directory.mkdirs()
+                new File(directory, 'capture.json').delete()
+                new File(directory, 'benchmark.jfr').delete()
+                new File(directory, 'config').mkdirs()
+                new File(directory, 'options.txt').setText("""version:3465
+onboardAccessibility:false
+pauseOnLostFocus:false
+tutorialStep:none
+renderDistance:6
+simulationDistance:5
+guiScale:2
+enableVsync:false
+maxFps:${frameLimit}
+lang:en_us
+""", 'UTF-8')
+                new File(directory, 'config/embeddium-mixins.properties').setText('''# Embeddium renderer mixins use their enabled defaults for the performance baseline.
+''', 'UTF-8')
+                new File(directory, 'config/embeddium-options.json').setText('''{
+  "quality": {
+    "weather_quality": "DEFAULT",
+    "leaves_quality": "DEFAULT",
+    "enable_vignette": true,
+    "use_quad_normals_for_shading": false
+  },
+  "advanced": {
+    "enable_memory_tracing": false,
+    "use_advanced_staging_buffers": true,
+    "disable_incompatible_mod_warnings": false,
+    "cpu_render_ahead_limit": 2
+  },
+  "performance": {
+    "chunk_builder_threads": 0,
+    "always_defer_chunk_updates_v2": true,
+    "animate_only_visible_textures": true,
+    "use_entity_culling": true,
+    "use_fog_occlusion": true,
+    "use_block_face_culling": true,
+    "use_compact_vertex_format": true,
+    "use_translucent_face_sorting_v2": true,
+    "use_no_error_g_l_context": true
+  },
+  "notifications": {
+    "force_disable_donation_prompts": true,
+    "has_cleared_donation_button": true,
+    "has_seen_donation_prompt": true
+  }
+}
+''', 'UTF-8')
+            }
+        }
+    }
+}

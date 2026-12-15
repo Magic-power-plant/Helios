@@ -206,12 +206,12 @@ public abstract class RenderTargetMixin implements net.vulkanmod.interfaces.Rend
             return;
         }
 
-        ImageUtil.copyImage(source, destination,
-                            0,
-                            0, 0,
-                            0, 0,
-                            Math.min(renderTarget.width, this.width),
-                            Math.min(renderTarget.height, this.height));
+        int width = Math.min(Math.min(renderTarget.width, this.width), Math.min(source.width, destination.width));
+        int height = Math.min(Math.min(renderTarget.height, this.height), Math.min(source.height, destination.height));
+        if (source == destination || width <= 0 || height <= 0) return;
+        if (!ImageUtil.tryCopyDepthInFrame(source, destination, width, height)) {
+            ImageUtil.copyImage(source, destination, 0, 0, 0, 0, 0, width, height);
+        }
     }
 
     /**

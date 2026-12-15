@@ -141,6 +141,7 @@ public class Renderer {
 
     /** The detail is only built when the throttled line is actually written. */
     private void logDrawRejection(DrawRejection reason, java.util.function.Supplier<String> detail) {
+        net.vulkanmod.dev.PerformanceProbe.compatibilityFallback(reason.name());
         RejectionLog log = rejectionLogs.computeIfAbsent(reason, ignored -> new RejectionLog());
         long now = System.nanoTime();
         if (!log.emitted || now - log.lastNanos >= REJECTION_LOG_INTERVAL_NANOS) {
@@ -600,7 +601,7 @@ public class Renderer {
         VkGlFramebuffer.resetBoundFramebuffer();
 
         submitUploads();
-        waitFences();
+        Synchronization.INSTANCE.finishFrameUploads(Vulkan.getStagingBuffer());
 
         submitFrame();
         recordingCmds = false;
@@ -974,20 +975,69 @@ public class Renderer {
             return;
         }
 
-        var transferCb = transferCbs.get(currentFrame);
+        var transferCb = transferCbs == null ? null : transferCbs.get(currentFrame);
 
-        if (transferCb.isRecording()) {
+        if (transferCb != null && transferCb.isRecording()) {
             final var transferQueue = DeviceManager.getTransferQueue();
             try (MemoryStack stack = MemoryStack.stackPush()) {
                 transferCb.submitCommands(stack, transferQueue.vkQueue(), true);
             }
 
             Synchronization.INSTANCE.addCommandBuffer(transferCb, true);
+            // This queue also reads the shared staging range. An image fence on the
+            // graphics queue alone cannot establish completion of those reads.
+            Synchronization.INSTANCE.addFence(transferCb.getFence());
 
             transferCbs.set(currentFrame, transferQueue.getCommandPool().getCommandBuffer());
         }
 
         ImageUploadHelper.INSTANCE.submitCommands();
+    }
+
+    /** Record between draws without changing GL bindings, dynamic state or command buffers. */
+    public boolean tryRecordTransfer(java.util.function.Consumer<VkCommandBuffer> transfer) {
+        if (!recordingCmds || skipRendering || recreatingSwapChain || !RenderSystem.isOnRenderThread()) {
+            return false;
+        }
+        RenderPass resume = null;
+        if (boundRenderPass != null) {
+            if (!boundRenderPass.isActive() || boundFramebuffer == null) return false;
+            if (boundFramebuffer == swapChain) {
+                resume = mainPass.loadPass();
+            } else {
+                VkGlFramebuffer target = VkGlFramebuffer.getBoundFramebuffer();
+                if (target == null || target.getFramebuffer() != boundFramebuffer) return false;
+                resume = target.getRenderPass();
+            }
+            if (resume == null) return false;
+        }
+
+        ImageUploadHelper.INSTANCE.submitCommands();
+        if (resume == null) {
+            transfer.accept(currentCmdBuffer);
+            return true;
+        }
+        // Keep the same compatible framebuffer and pipeline. Calling beginRenderPass here
+        // would overwrite the physical viewport and scissor and clear the draw binding.
+        boundRenderPass.endRenderPass(currentCmdBuffer);
+        try {
+            transfer.accept(currentCmdBuffer);
+        } finally {
+            try (MemoryStack stack = stackPush()) {
+                // STORE -> LOAD also covers attachments untouched by the transfer itself.
+                int stages = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT
+                        | VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT;
+                VkMemoryBarrier.Buffer barrier = VkMemoryBarrier.calloc(1, stack);
+                barrier.sType$Default()
+                        .srcAccessMask(VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT)
+                        .dstAccessMask(VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT
+                                | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT);
+                vkCmdPipelineBarrier(currentCmdBuffer, stages, stages, VK_DEPENDENCY_BY_REGION_BIT, barrier, null, null);
+                boundFramebuffer.beginRenderPass(currentCmdBuffer, resume, stack);
+                boundRenderPass = resume;
+            }
+        }
+        return true;
     }
 
     public void endRenderPass() {

@@ -8,6 +8,10 @@ import net.vulkanmod.gpu.BlendFunction;
 import net.vulkanmod.gpu.DepthTestFunction;
 import net.vulkanmod.gpu.DynamicTransforms;
 import net.vulkanmod.gpu.GpuBuffer;
+import net.vulkanmod.gpu.GpuSampler;
+import net.vulkanmod.gpu.SamplerDescription;
+import net.vulkanmod.gpu.AddressMode;
+import net.vulkanmod.gpu.FilterMode;
 import net.vulkanmod.gpu.GpuTextureView;
 import net.vulkanmod.gpu.RenderPipeline;
 import net.vulkanmod.gpu.VanillaShaders;
@@ -50,6 +54,7 @@ final class VkRenderPassBackend implements RenderPassBackend {
     /** False when no frame is being recorded (e.g. minimised): draws are dropped, as VulkanMod does. */
     private final boolean active;
     private final GpuTextureView[] textures = new GpuTextureView[12];
+    private final GpuSampler[] samplers = new GpuSampler[12];
     @Nullable private Renderer.Scissor previousScissor;
     private RenderPipeline pipeline;
     private VkGpuBuffer vertexBuffer;
@@ -133,8 +138,9 @@ final class VkRenderPassBackend implements RenderPassBackend {
     }
 
     @Override
-    public void bindTexture(int samplerIndex, GpuTextureView view) {
+    public void bindTexture(int samplerIndex, GpuTextureView view, GpuSampler sampler) {
         this.textures[samplerIndex] = view;
+        this.samplers[samplerIndex] = sampler;
     }
 
     @Override
@@ -422,7 +428,22 @@ final class VkRenderPassBackend implements RenderPassBackend {
                 if (view != null) {
                     previousBindings.computeIfAbsent(slot, VTextureSelector::captureBinding);
                     VkTexture texture = (VkTexture) view.texture();
-                    VTextureSelector.bindSampledView(slot, texture.image, texture.samplingView(view));
+                    GpuSampler sampler = this.samplers[slot];
+                    VTextureSelector.SampledView sampled = texture.samplingView(view,
+                            sampler != null && sampler.description().mipmapped());
+                    if (sampler != null) {
+                        long handle = samplerHandle(sampler.description(), view.mipLevelCount());
+                        long imageView = sampled != null ? sampled.handle() : texture.image.getImageView();
+                        int baseMip = sampled != null ? sampled.baseMipLevel() : view.baseMipLevel();
+                        int mipCount = sampled != null ? sampled.mipLevelCount() : view.mipLevelCount();
+                        VTextureSelector.bindSampledView(slot, texture.image,
+                                new VTextureSelector.SampledView(imageView, handle, baseMip, mipCount,
+                                        sampled == null || sampled.identitySwizzle()));
+                    } else if (sampled != null) {
+                        VTextureSelector.bindSampledView(slot, texture.image, sampled);
+                    } else {
+                        VTextureSelector.bindTexture(slot, texture.image);
+                    }
                 }
             }
             DrawRecorder.prepare(graphicsPipeline, mode, Textures.PREPARED);
@@ -463,6 +484,16 @@ final class VkRenderPassBackend implements RenderPassBackend {
                 }
             }
         }
+    }
+
+    private static long samplerHandle(SamplerDescription description, int mipLevels) {
+        int addressU = description.addressU() == AddressMode.REPEAT ? VK_SAMPLER_ADDRESS_MODE_REPEAT : VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+        int addressV = description.addressV() == AddressMode.REPEAT ? VK_SAMPLER_ADDRESS_MODE_REPEAT : VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+        int min = description.minFilter() == FilterMode.LINEAR ? VK_FILTER_LINEAR : VK_FILTER_NEAREST;
+        int mag = description.magFilter() == FilterMode.LINEAR ? VK_FILTER_LINEAR : VK_FILTER_NEAREST;
+        int mip = description.minFilter() == FilterMode.LINEAR ? VK_SAMPLER_MIPMAP_MODE_LINEAR : VK_SAMPLER_MIPMAP_MODE_NEAREST;
+        int maxLod = description.mipmapped() ? Math.max(0, mipLevels - 1) : 0;
+        return net.vulkanmod.vulkan.texture.SamplerManager.getGpuSampler(addressU, addressV, min, mag, mip, maxLod);
     }
 
     private static void applyState(RenderPipeline pipeline) {

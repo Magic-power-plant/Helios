@@ -13,6 +13,15 @@ public final class VulkanImage {
  public long getSampler(){return 321L;}
  public void setSampler(long v){}public void free(){freed=true;}
  public int getCurrentLayout(int mip){return layouts[mip];}
+ public boolean recording;
+ public boolean tryUploadInFrame(int mip,int x,int y,int w,int h,ByteBuffer bytes){
+  if(!recording)return false;
+  GlFrameSync.EVENTS.add("frame-copy");
+  uploadRegion=new int[]{mip,0,1,x,y,0,w,h,1};
+  lastUpload=new byte[bytes.remaining()];
+  bytes.duplicate().get(lastUpload);
+  return true;
+ }
  public void uploadSubresourceTightlyPacked(int mip,int layer,int count,int x,int y,int z,int w,int h,int d,ByteBuffer bytes){
   GlFrameSync.check("upload");uploadRegion=new int[]{mip,layer,count,x,y,z,w,h,d};lastUpload=new byte[bytes.remaining()];bytes.duplicate().get(lastUpload);layouts[mip]=VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
  }

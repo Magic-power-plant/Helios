@@ -134,6 +134,33 @@ public final class TextureRuntimeSemanticRegressionTest {
         int orders=texture(TWO);byte[] rgba={1,2,3,4};
         VkGlTexture.texImage(TWO,0,0x8058,1,1,1,0,0x80E1,0x8035,ByteBuffer.wrap(new byte[]{4,1,2,3}),false);error(0);
         var ordered=VkGlTexture.getTexture(orders).getVulkanImage();check(Arrays.equals(ordered.lastUpload,rgba));
+        ordered.recording = true;
+        ByteBuffer client = ByteBuffer.allocateDirect(6).put(new byte[]{9,3,2,1,4,9}).position(1).limit(5);
+        int before = GlFrameSync.EVENTS.size();
+        VkGlTexture.texSubImage(TWO,0,0,0,0,1,1,1,0x80E1,UBYTE,client,false);
+        error(0);
+        check(GlFrameSync.EVENTS.subList(before, GlFrameSync.EVENTS.size()).equals(java.util.List.of("frame-copy")));
+        check(client.position()==1 && client.limit()==5 && client.get(1)==3);
+        client.put(1,(byte)99);
+        check(Arrays.equals(ordered.lastUpload,rgba));
+        pbo.mapped = false;
+        pbo.data = MemoryUtil.memAlloc(8);
+        VkGlBuffer.unpack = pbo;
+        try {
+            pbo.data.put(4,rgba);
+            before = GlFrameSync.EVENTS.size();
+            VkGlTexture.texSubImage(TWO,0,0,0,0,1,1,1,RGBA,UBYTE,4L,false);
+            error(0);
+            pbo.data.put(4,(byte)99);
+            check(Arrays.equals(ordered.lastUpload,rgba));
+            VkGlTexture.texSubImage(TWO,0,0,0,0,1,1,1,RGBA,UBYTE,5L,false);
+            error(0x502);
+            check(GlFrameSync.EVENTS.subList(before, GlFrameSync.EVENTS.size()).equals(java.util.List.of("frame-copy")));
+        } finally {
+            VkGlBuffer.unpack = null;
+            MemoryUtil.memFree(pbo.data);
+        }
+        ordered.recording = false;
         VkGlTexture.texSubImage(TWO,0,0,0,0,1,1,1,0x80E1,UBYTE,ByteBuffer.wrap(new byte[]{3,2,1,4}),false);error(0);check(Arrays.equals(ordered.lastUpload,rgba));
         VkGlTexture.texSubImage(TWO,0,0,0,0,1,1,1,0x80E1,0x8367,ByteBuffer.wrap(new byte[]{3,2,1,4}),false);error(0);check(Arrays.equals(ordered.lastUpload,rgba));
         VkGlTexture.texSubImage(TWO,0,0,0,0,1,1,1,RGBA,0x8035,ByteBuffer.wrap(new byte[]{4,3,2,1}),false);error(0);check(Arrays.equals(ordered.lastUpload,rgba));

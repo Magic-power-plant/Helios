@@ -4,6 +4,7 @@ import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.gui.screens.OptionsScreen;
 import net.minecraft.network.chat.Component;
+import net.vulkanmod.config.SharedRenderSettings;
 import net.vulkanmod.config.gui.VOptionScreen;
 import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
@@ -25,8 +26,8 @@ public class OptionsScreenM extends Screen {
 
     @Inject(method = "openScreenButton", at = @At("HEAD"), cancellable = true)
     private void injectVideoOptionScreen(Component message, Supplier<Screen> supplier, CallbackInfoReturnable<Button> cir) {
-        // With Embeddium installed its own video settings screen is used; VulkanMod's settings are pages of it.
-        if (VIDEO.equals(message) && !net.vulkanmod.integration.embeddium.EmbeddiumCompat.isLoaded()) {
+        // The fws jar replaces this entry only after its Embeddium option pages have been registered.
+        if (VIDEO.equals(message) && !SharedRenderSettings.hasProvider()) {
             cir.setReturnValue(Button.builder(message, button -> this.minecraft.setScreen(new VOptionScreen(VIDEO, this)))
                     .width(150)
                     .build());

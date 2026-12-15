@@ -15,12 +15,13 @@ import static org.lwjgl.vulkan.VK10.*;
 /** Opt-in instrumentation. Query results are read only after the existing slot fence. */
 public final class PerformanceProbe {
     public static final boolean ENABLED = Boolean.getBoolean("vulkanmod.devMode") && Boolean.getBoolean("vulkanmod.performance");
-    public enum Cpu { PROGRAM, PIPELINE, DESCRIPTORS, DESCRIPTOR_CHECK, UNIFORMS, TEXTURES, SAMPLERS,
+    public enum Cpu { PROGRAM, PIPELINE, DESCRIPTORS, DESCRIPTOR_CHECK, UNIFORMS, TEXTURES, SAMPLERS, SECTION_GRAPH, SECTION_GRAPH_NODE,
         TARGETS, FLIPS, ORCHESTRATION, TRANSITIONS, ENTITY_SETUP, TERRAIN_SETUP, COPY_SETUP, MATRICES, MATERIALS,
         UNIFORM_EVALUATION, DESCRIPTOR_PREPARE, DESCRIPTOR_UPDATE, DESCRIPTOR_BIND, CUSTOM_EVALUATION, SKY_COLOR, BIOME, UNIFORM_COPY, COMMAND_PIPELINE, COMMAND_PUSH, COMMAND_VIEWPORT, COMMAND_SCISSOR, COMMAND_DRAW, COMMAND_BARRIER, DIMENSION_STATE, ENTITY_ROUTE, ENTITY_MATRIX, ENTITY_OVERLAY, ENTITY_MATERIAL, DESCRIPTOR_WRITES_ALLOC, DESCRIPTOR_BUFFER_INFO, DESCRIPTOR_IMAGE_INFO, ENTITY_PROGRAM, ENTITY_PIPELINE, ENTITY_DRAW, POST_DEBUG_METADATA }
     public enum Count { DRAWS, PIPELINE_BINDS, DESCRIPTOR_BINDS, DESCRIPTOR_WRITES, UNIFORM_UPLOADS,
         UNIFORM_BYTES, PUSH_CONSTANTS, BARRIERS, TRANSITION_REQUESTS, COPIES, BLITS, TARGET_SWITCHES,
-        PASS_BEGIN, PASS_END, SAMPLER_CREATE, IMAGE_VIEW_CREATE, FULLSCREEN_DRAWS, FLUSHES, PIPELINE_CREATE, RENDERPASS_CREATE, FRAMEBUFFER_CREATE, DESCRIPTOR_BATCHES, UNIFORM_UPLOADS_SKIPPED, UNIFORM_BYTES_SKIPPED, SKY_QUERIES, POST_METADATA_BUILDS }
+        PASS_BEGIN, PASS_END, SAMPLER_CREATE, IMAGE_VIEW_CREATE, FULLSCREEN_DRAWS, FLUSHES, PIPELINE_CREATE, RENDERPASS_CREATE, FRAMEBUFFER_CREATE, DESCRIPTOR_BATCHES, UNIFORM_UPLOADS_SKIPPED, UNIFORM_BYTES_SKIPPED, SKY_QUERIES, POST_METADATA_BUILDS,
+        DIRECT_DRAW_CALLS, INDIRECT_DRAW_CALLS, INDIRECT_DRAW_ITEMS, VISIBLE_SECTIONS, SECTION_VISITS, SECTION_EDGES, SECTION_REBUILDS, SECTION_REBUILDS_SCHEDULED, BUFFER_GROWTHS, BUFFER_GROWTH_BYTES, QUEUE_CAPACITY_GROWTH, QUEUE_CAPACITY_REUSE, STAGING_RESERVATIONS, STAGING_RESERVED_BYTES, STAGING_SUBMITS }
     private static final int WARMUP = Integer.getInteger("vulkanmod.performance.warmup", 240);
     private static final int SAMPLES = Integer.getInteger("vulkanmod.performance.frames", 720);
     private static final int QUERIES = 256;
@@ -33,6 +34,8 @@ public final class PerformanceProbe {
     private static double period;
     private static String name = "";
     private static final List<Object> timeline=new ArrayList<>(),passInfo=new ArrayList<>();
+    private static String timestampCapability="not_initialized";
+    private static final Map<String,Long> compatibilityFallbacks=new LinkedHashMap<>();
     private static String stage="world";
     private static final String[] previousStages=new String[QUERIES];
     public static boolean tracing(){return DETAIL && active() && current.index==WARMUP-1;}
@@ -136,6 +139,10 @@ public final class PerformanceProbe {
         current.counts[metric.ordinal()]+=value;
         if (settled() && bindingProgram != null) programCosts.get(bindingProgram).counts[metric.ordinal()] += value;
     } }
+    public static void compatibilityFallback(String reason) {
+        if (!DETAIL || !active()) return;
+        compatibilityFallbacks.merge(reason, 1L, Long::sum);
+    }
     public static final class Frame {
         public int index, used=2;
         public long start, intervalNs, cpuWallNs, threadCpuNs, allocatedBytes;
@@ -153,12 +160,12 @@ public final class PerformanceProbe {
     public static void arm(String step) {
         if(!ENABLED || name.equals(step))return;
         PerformanceScene.settle();
-        timeline.clear();passInfo.clear();stage="world";DescriptorCensus.clear(); Phase4Commands.clear(); Phase4Uniforms.clear(); programCosts.clear(); bindingProgram = null;
+        timeline.clear();passInfo.clear();compatibilityFallbacks.clear();stage="world";DescriptorCensus.clear(); Phase4Commands.clear(); Phase4Uniforms.clear(); programCosts.clear(); bindingProgram = null;
         name=step;serial=0;previousStart=0;written=false;current=null;
         frames=new Frame[WARMUP+SAMPLES];
         for(int i=0;i<frames.length;i++){frames[i]=new Frame();frames[i].index=i;frames[i].labels[0]="full_frame";}
         if(pool==0)initialize();
-        Arrays.fill(slots,null);
+        if(slots!=null)Arrays.fill(slots,null);
         gcCount=gc(false);gcTime=gc(true);armed=true;
         Initializer.LOGGER.info("PERFORMANCE_ARM scene={} warmup={} frames={} device={} periodNs={}",name,WARMUP,SAMPLES,DeviceManager.deviceProperties.deviceNameString(),period);
     }
@@ -168,10 +175,15 @@ public final class PerformanceProbe {
             var count=stack.ints(0);vkGetPhysicalDeviceQueueFamilyProperties(DeviceManager.physicalDevice,count,null);
             var families=VkQueueFamilyProperties.calloc(count.get(0),stack);vkGetPhysicalDeviceQueueFamilyProperties(DeviceManager.physicalDevice,count,families);
             bits=families.get(net.vulkanmod.vulkan.queue.Queue.findQueueFamilies(DeviceManager.physicalDevice).graphicsFamily).timestampValidBits();
-            if(bits==0)throw new IllegalStateException("GPU timestamps unavailable");
+            if(bits==0){timestampCapability="unsupported_graphics_queue";return;}
             period=DeviceManager.deviceProperties.limits().timestampPeriod();slots=new Frame[Renderer.getFramesNum()];
             var info=VkQueryPoolCreateInfo.calloc(stack).sType$Default().queryType(VK_QUERY_TYPE_TIMESTAMP).queryCount(slots.length*QUERIES);
-            var out=stack.mallocLong(1);if(vkCreateQueryPool(DeviceManager.vkDevice,info,null,out)!=VK_SUCCESS)throw new IllegalStateException("Query pool creation failed");pool=out.get(0);
+            var out=stack.mallocLong(1);int result=vkCreateQueryPool(DeviceManager.vkDevice,info,null,out);
+            if(result!=VK_SUCCESS){timestampCapability="query_pool_creation_failed_"+result;slots=null;return;}
+            pool=out.get(0);timestampCapability="available";
+        } catch (RuntimeException | LinkageError failure) {
+            pool=0;slots=null;timestampCapability="initialization_failed_"+failure.getClass().getSimpleName();
+            Initializer.LOGGER.warn("GPU timestamp queries unavailable for performance probe: {}",failure.toString());
         }
     }
     public static void cpuBegin() {
@@ -195,17 +207,17 @@ public final class PerformanceProbe {
         if (current.event != null) { current.event.end(); current.event.commit(); }
     }
     public static void gpuBegin(VkCommandBuffer cb,int slot) {
-        if(!active())return;
+        if(!active() || pool==0)return;
         if(slots[slot]==current){current.segmented=true;count(Count.FLUSHES);return;}
         slots[slot]=current;vkCmdResetQueryPool(cb,pool,slot*QUERIES,QUERIES);
         vkCmdWriteTimestamp(cb,VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,pool,slot*QUERIES);
     }
     public static void gpuEnd(VkCommandBuffer cb,int slot) {
-        if(!active() || slots[slot]!=current)return;
+        if(!active() || pool==0 || slots[slot]!=current)return;
         vkCmdWriteTimestamp(cb,VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,pool,slot*QUERIES+1);
     }
     public static int gpuStart(String label) {
-        if(!DETAIL || !active() || current.used+2>QUERIES || slots[Renderer.getCurrentFrame()]!=current)return -1;
+        if(!DETAIL || !active() || pool==0 || current.used+2>QUERIES || slots[Renderer.getCurrentFrame()]!=current)return -1;
         int q=current.used;current.used+=2;current.labels[q/2]=label;previousStages[q]=stage;stage=label;
         vkCmdWriteTimestamp(Renderer.getCommandBuffer(),VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,pool,Renderer.getCurrentFrame()*QUERIES+q);return q;
     }
@@ -215,7 +227,7 @@ public final class PerformanceProbe {
         vkCmdWriteTimestamp(Renderer.getCommandBuffer(),VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,pool,Renderer.getCurrentFrame()*QUERIES+q+1);
     }
     public static void retire(int slot) {
-        if(!ENABLED || pool==0 || slots[slot]==null)return;
+        if(!ENABLED || pool==0 || slots==null || slots[slot]==null)return;
         Frame f=slots[slot];slots[slot]=null;
         try(var stack=MemoryStack.stackPush()) {
             var data=stack.callocLong(f.used*2);
@@ -230,11 +242,11 @@ public final class PerformanceProbe {
         if(written)return true;
         if(!armed || serial<WARMUP+SAMPLES+6)return false;
         if(!written) {
-            for(int i=WARMUP;i<WARMUP+SAMPLES;i++)if(!frames[i].gpuComplete)throw new IllegalStateException("Incomplete benchmark GPU sample "+i);
+            if(pool!=0)for(int i=WARMUP;i<WARMUP+SAMPLES;i++)if(!frames[i].gpuComplete)throw new IllegalStateException("Incomplete benchmark GPU sample "+i);
             var mc=Minecraft.getInstance();var result=new LinkedHashMap<String,Object>();
             result.put("uniformNames", uniformIds); if (Phase4Uniforms.ENABLED) result.put("uniformCensus", Phase4Uniforms.snapshot()); if (Phase4Chunks.ENABLED) { result.put("chunkScopes", Phase4Chunks.Scope.values()); result.put("chunkDetail", Phase4Chunks.snapshot()); } result.put("bindingProgramCosts", programCosts); if (Phase4Commands.ENABLED) result.put("commandCensus", Phase4Commands.snapshot());
             if (DescriptorCensus.ENABLED) result.put("descriptorCensus", DescriptorCensus.snapshot());
-            result.put("name",name);result.put("gpu",DeviceManager.deviceProperties.deviceNameString());result.put("warmupFrames",WARMUP);
+            result.put("name",name);result.put("gpu",DeviceManager.deviceProperties.deviceNameString());result.put("warmupFrames",WARMUP);result.put("timestampCapability",timestampCapability);result.put("compatibilityFallbacks",new LinkedHashMap<>(compatibilityFallbacks));
             result.put("resolution",List.of(mc.getWindow().getWidth(),mc.getWindow().getHeight()));result.put("renderDistance",mc.options.renderDistance().get());result.put("simulationDistance",mc.options.simulationDistance().get());result.put("fov",mc.options.fov().get());result.put("frameLimit",mc.options.framerateLimit().get());
             result.put("shader",false);result.put("pack","");result.put("dimension",mc.level.dimension().location().toString());
             result.put("camera",mc.gameRenderer.getMainCamera().getPosition().toString());result.put("entities",mc.level.getEntityCount());result.put("worldTime",mc.level.getDayTime());result.put("rain",mc.level.getRainLevel(1));

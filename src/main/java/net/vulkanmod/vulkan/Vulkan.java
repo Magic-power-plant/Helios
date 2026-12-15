@@ -215,8 +215,13 @@ public class Vulkan {
     }
 
     static void setupDepthFormat() {
-        // Vanilla transparency copies the main depth into GL depth targets backed by D32.
-        DEFAULT_DEPTH_FORMAT = DeviceManager.findDepthFormat(use24BitsDepthFormat && !net.vulkanmod.render.PostGpuRouting.ENABLED);
+        // RenderTarget allocates GL_DEPTH_COMPONENT. Vulkan depth copies require exactly
+        // matching formats even when the optional GPU facade is disabled.
+        var depth = net.vulkanmod.integration.opengl.FormatCapabilitySelector.selectForDevice(
+                net.vulkanmod.integration.opengl.GlFormatTranslator.translate(org.lwjgl.opengl.GL11.GL_DEPTH_COMPONENT),
+                net.vulkanmod.integration.opengl.FormatCapabilitySelector.COMPATIBILITY_DEPTH_STENCIL_FEATURES);
+        DEFAULT_DEPTH_FORMAT = depth.supported() ? depth.format()
+                : DeviceManager.findDepthFormat(use24BitsDepthFormat && !net.vulkanmod.render.PostGpuRouting.ENABLED);
     }
 
     public static void waitIdle() {
