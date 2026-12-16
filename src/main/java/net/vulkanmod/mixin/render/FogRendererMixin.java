@@ -28,9 +28,9 @@ public class FogRendererMixin {
                                                 @Local(ordinal = 6) float brightness) {
         DimensionSpecialEffects effects = level.effects();
         // Custom effects can depend on state beyond the packed color and daylight.
-        if (effects.getClass() != DimensionSpecialEffects.OverworldEffects.class
+        if (!RenderSystem.isOnRenderThread() || (effects.getClass() != DimensionSpecialEffects.OverworldEffects.class
                 && effects.getClass() != DimensionSpecialEffects.NetherEffects.class
-                && effects.getClass() != DimensionSpecialEffects.EndEffects.class) {
+                && effects.getClass() != DimensionSpecialEffects.EndEffects.class)) {
             return original.call(position, fetcher);
         }
         return ((BiomeColorAccess) level).vulkanmod$biomeColors().fog(position,

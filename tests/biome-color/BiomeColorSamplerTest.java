@@ -1,23 +1,34 @@
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Holder;
 import net.minecraft.util.CubicSampler;
+import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.biome.Biome;
+import net.minecraft.world.level.biome.BiomeManager;
 import net.minecraft.world.phys.Vec3;
-import net.vulkanmod.render.sky.BiomeColorSampler;
 import net.vulkanmod.render.sky.BiomeColorCache;
+import net.vulkanmod.render.sky.BiomeColorSampler;
+import net.vulkanmod.render.sky.BiomeQueryCache;
 import org.junit.jupiter.api.Test;
 
+import java.util.HashMap;
+import java.util.Map;
 import java.util.Random;
 import java.util.function.IntFunction;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 class BiomeColorSamplerTest {
     private static final class WorldColors extends BiomeColorCache {
+        final Map<Long, Integer> chunkTints = new HashMap<>();
         int reads;
         int tint;
         int failAt = -1;
 
         int sky(int x, int y, int z) {
-            return tint ^ x * 73856093 ^ y * 19349663 ^ z * 83492791;
+            int localTint = chunkTints.getOrDefault(ChunkPos.asLong(x >> 2, z >> 2), 0);
+            return tint ^ localTint ^ x * 73856093 ^ y * 19349663 ^ z * 83492791;
         }
 
         @Override
@@ -46,7 +57,7 @@ class BiomeColorSamplerTest {
         cache.sky(Vec3.ZERO);
         cache.sky(new Vec3(0, 1, 0));
         cache.sky(new Vec3(0, 1, -0.01));
-        assertEquals(4 * 216, cache.reads);
+        assertEquals(216 + 3 * 36, cache.reads);
     }
 
     @Test
@@ -60,23 +71,119 @@ class BiomeColorSamplerTest {
         assertEquals(216, cache.reads);
         for (int x = -2; x <= 0; x++) {
             for (int z = -1; z <= 1; z++) {
-                cache.tint += 12345;
+                cache.chunkTints.put(ChunkPos.asLong(x, z), 12345);
+                cache.invalidateChunk(x, z);
                 cache.invalidateChunk(x, z);
                 assertEquals(CubicSampler.gaussianSampleVec3(pos,
                         (a, b, c) -> Vec3.fromRGB24(cache.sky(a, b, c))), cache.sky(pos));
             }
         }
-        assertEquals(10 * 216, cache.reads);
+        // Nine chunks partition the cube. Each point should be read exactly once more.
+        assertEquals(2 * 216, cache.reads);
+        var updated = cache.sky(pos);
         cache.failAt = cache.reads + 50;
         assertThrows(IllegalStateException.class, () -> cache.sky(Vec3.ZERO));
-        cache.tint = 0;
-        assertEquals(first, cache.sky(pos));
-        assertEquals(cache.failAt + 216, cache.reads);
+        assertSame(updated, cache.sky(pos));
+        assertEquals(cache.failAt, cache.reads);
+        cache.chunkTints.clear();
         cache.tint = 0xabcdef;
         cache.invalidate();
         assertEquals(CubicSampler.gaussianSampleVec3(pos,
                 (x, y, z) -> Vec3.fromRGB24(cache.sky(x, y, z))), cache.sky(pos));
         assertEquals(first, new WorldColors().sky(pos));
+    }
+
+    @Test
+    void slidesBothColorChannelsAcrossDirtyColumnsAndTeleports() {
+        var cache = new WorldColors();
+        var random = new Random(7291);
+        Vec3 pos = Vec3.ZERO;
+        for (int i = 0; i < 120; i++) {
+            int chunkX = ((int) Math.floor(pos.x) + random.nextInt(-2, 4)) >> 2;
+            int chunkZ = ((int) Math.floor(pos.z) + random.nextInt(-2, 4)) >> 2;
+            cache.chunkTints.put(ChunkPos.asLong(chunkX, chunkZ), random.nextInt());
+            cache.invalidateChunk(chunkX, chunkZ);
+            pos = i % 15 == 0 ? new Vec3(random.nextInt(-500, 500), 30, random.nextInt(-500, 500))
+                    : pos.add(random.nextDouble(-2, 2), random.nextDouble(-2, 2), random.nextDouble(-2, 2));
+            assertEquals(CubicSampler.gaussianSampleVec3(pos,
+                    (x, y, z) -> Vec3.fromRGB24(~cache.sky(x, y, z))), cache.fog(pos, Vec3::fromRGB24));
+            assertEquals(CubicSampler.gaussianSampleVec3(pos,
+                    (x, y, z) -> Vec3.fromRGB24(cache.sky(x, y, z))), cache.sky(pos));
+        }
+    }
+
+    @Test
+    void ambientSamplingMatchesVanillaAcrossMixedCellsAndSlotCollisions() {
+        // Only holder identity is observed. No Forge biome registry is needed.
+        Holder<Biome> a = Holder.direct(null);
+        Holder<Biome> b = Holder.direct(null);
+        var pos = new BlockPos.MutableBlockPos();
+        var random = new Random(93461);
+        for (long seed : new long[]{0, -343522682L, Long.MAX_VALUE}) {
+            var vanilla = new BiomeManager((x, y, z) -> Math.floorMod(x * 3 + y * 11 + z * 5, 19) < 8 ? a : b, seed);
+            var cache = new BiomeQueryCache(vanilla);
+            for (int i = 0; i < 10000; i++) {
+                pos.set(random.nextInt(-40, 40), random.nextInt(-40, 40), random.nextInt(-40, 40));
+                assertSame(vanilla.getBiome(pos), cache.getBiome(pos));
+            }
+        }
+    }
+
+    @Test
+    void stationaryAnimationRangeKeepsAllCandidateCornersResident() {
+        Holder<Biome> biome = Holder.direct(null);
+        int[] reads = {0};
+        var cache = new BiomeQueryCache(new BiomeManager((x, y, z) -> {
+            reads[0]++;
+            return biome;
+        }, 0));
+        var pos = new BlockPos.MutableBlockPos();
+        // With a player at zero, offsets -31..31 span cells -9..7 and corners -9..8.
+        for (int pass = 0; pass < 2; pass++) {
+            for (int x = -9; x <= 7; x++) {
+                for (int y = -9; y <= 7; y++) {
+                    for (int z = -9; z <= 7; z++) {
+                        pos.set(Math.max(-31, 4 * x + 2), Math.max(-31, 4 * y + 2), Math.max(-31, 4 * z + 2));
+                        assertSame(biome, cache.getBiome(pos));
+                    }
+                }
+            }
+            assertEquals(18 * 18 * 18, reads[0]);
+        }
+    }
+
+    @Test
+    void invalidatesRawQuartsAndDependentCellsAcrossChunkCorners() {
+        Holder<Biome> a = Holder.direct(null);
+        Holder<Biome> b = Holder.direct(null);
+        int[] reads = {0};
+        boolean[] changed = {false};
+        BiomeManager.NoiseBiomeSource world = (x, y, z) -> changed[0] && (x >> 2) == 0 && (z >> 2) == 0 ? b : a;
+        var vanilla = new BiomeManager(world, 9821L);
+        var cache = new BiomeQueryCache(new BiomeManager((x, y, z) -> {
+            reads[0]++;
+            return world.getNoiseBiome(x, y, z);
+        }, 9821L));
+        var pos = new BlockPos.MutableBlockPos();
+        for (int pass = 0; pass < 3; pass++) {
+            changed[0] = pass == 1;
+            if (pass > 0) cache.invalidateChunk(0, 0);
+            for (int x = -2; x < 2; x++) {
+                for (int z = -2; z < 2; z++) {
+                    for (int y = 2; y < 6; y++) {
+                        pos.set(x, y, z);
+                        assertSame(vanilla.getBiome(pos), cache.getBiome(pos));
+                    }
+                }
+            }
+            assertEquals(8 + pass * 2, reads[0]);
+        }
+        cache.invalidateChunk(9, 9);
+        cache.getBiome(pos);
+        assertEquals(12, reads[0]);
+        cache.invalidate();
+        cache.getBiome(pos);
+        assertEquals(20, reads[0]);
     }
 
     @Test

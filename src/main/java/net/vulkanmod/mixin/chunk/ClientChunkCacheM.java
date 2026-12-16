@@ -25,13 +25,13 @@ public class ClientChunkCacheM {
 
     @Inject(method = "replaceBiomes", at = @At("RETURN"))
     private void vulkanmod$replaceBiomeColors(int x, int z, FriendlyByteBuf buffer, CallbackInfo ci) {
-        ((BiomeColorAccess) level).vulkanmod$biomeColors().invalidateChunk(x, z);
+        ((BiomeColorAccess) level).vulkanmod$invalidateBiomeChunk(x, z);
     }
 
     // Changing the storage window can hide a chunk without a corresponding unload callback.
     @Inject(method = {"updateViewCenter", "updateViewRadius"}, at = @At("RETURN"))
     private void vulkanmod$invalidateBiomeWindow(CallbackInfo ci) {
-        ((BiomeColorAccess) level).vulkanmod$biomeColors().invalidate();
+        ((BiomeColorAccess) level).vulkanmod$invalidateBiomeWindow();
     }
 
     @Inject(method = "replaceWithPacketData", at = @At(value = "INVOKE",
