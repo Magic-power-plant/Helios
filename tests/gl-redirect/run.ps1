@@ -203,6 +203,9 @@ New-Item -ItemType Directory -Path $fboClasses -Force | Out-Null
 $fboSources = @(Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot 'fbo-stubs') -Recurse -File -Filter '*.java' | ForEach-Object FullName)
 $fboSources += @(Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot 'framebuffer-helper-stubs') -Recurse -File -Filter '*.java' | ForEach-Object FullName)
 $fboSources += @('src/main/java/net/vulkanmod/gl/VkGlFramebuffer.java',
+    'src/main/java/net/vulkanmod/integration/opengl/GlSamplerBindings.java',
+    'src/main/java/net/vulkanmod/integration/opengl/shader/GlSamplerType.java',
+    'src/main/java/net/vulkanmod/integration/opengl/shader/GlSamplerReflection.java',
     'src/main/java/net/vulkanmod/gl/VkGlRenderbuffer.java',
     'src/main/java/net/vulkanmod/gl/GlTextureObjectState.java',
     'src/main/java/net/vulkanmod/gl/GlSamplerObjects.java',

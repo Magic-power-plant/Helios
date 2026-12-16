@@ -2,6 +2,7 @@ package net.vulkanmod.vulkan;
 import net.vulkanmod.integration.opengl.*;import net.vulkanmod.vulkan.framebuffer.*;import net.vulkanmod.vulkan.texture.*;import net.vulkanmod.render.engine.VkGpuTexture;
 /** Only the GPU/MC command boundary, never GL routing or validation. */
 public final class Renderer {
+ public boolean isSwapchainPassActive() { return recording; }
  private static final Renderer INSTANCE=new Renderer();public static boolean recording;public Framebuffer bound;public int begins,ends,clears;public GlClearPlan clear;public boolean clearAllowed=true;
  public VulkanImage mainColor,mainDepth;public static Renderer getInstance(){return INSTANCE;}public static boolean isRecording(){return recording;}
  public void endRenderPass(){ends++;}public boolean beginRenderPass(RenderPass p,Framebuffer f){begins++;bound=f;return true;}

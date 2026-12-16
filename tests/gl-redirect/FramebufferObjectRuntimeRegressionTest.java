@@ -32,6 +32,19 @@ public final class FramebufferObjectRuntimeRegressionTest {
         var state=VRenderSystem.getCompatState();state.reset();Renderer renderer=Renderer.getInstance();
         renderer.mainColor=image(32,32,1,1,1,1,VK_FORMAT_R8G8B8A8_UNORM);renderer.mainDepth=image(32,32,1,1,1,1,VK_FORMAT_D16_UNORM);
         check(VkGlFramebuffer.validateDrawFramebuffer());
+        check(VkGlFramebuffer.glCheckFramebufferStatus(FB) == GlFramebufferPlan.COMPLETE);
+        check(renderer.mainColor.lastView == null);
+        var firstColor = renderer.mainColor;
+        var firstPlan = VkGlFramebuffer.drawPlan();
+        check(firstPlan.readColor().view() != 0 && firstPlan == VkGlFramebuffer.readPlan());
+        renderer.mainColor = image(32,32,1,1,1,1,VK_FORMAT_R8G8B8A8_UNORM);
+        check(VkGlFramebuffer.drawPlan().readColor().identity() == renderer.mainColor);
+        renderer.mainColor = firstColor;
+        check(firstPlan == VkGlFramebuffer.drawPlan());
+        VkGlFramebuffer.readBuffer(0);
+        check(VkGlFramebuffer.readPlan().readColor() == null);
+        VkGlFramebuffer.readBuffer(GlFramebufferPlan.BACK);
+        check(VkGlFramebuffer.readPlan().readColor().identity() == firstColor);
         int empty=framebuffer();check(VkGlFramebuffer.glCheckFramebufferStatus(FB)==0x8CD7);check(!VkGlFramebuffer.validateDrawFramebuffer());error(0x506);
         VkGlFramebuffer.bindFramebuffer(READ,999999);error(0x502);check(state.readFramebuffer()==empty);
         VkGlFramebuffer.deleteFramebuffer(999999);error(0);
@@ -46,6 +59,19 @@ public final class FramebufferObjectRuntimeRegressionTest {
         var plan=VkGlFramebuffer.drawPlan();check(plan!=null&&plan.width()==8&&plan.height()==8);check(plan.physicalAttachments().size()==8);
         check(plan.references()[0]==7&&plan.references()[1]==VK_ATTACHMENT_UNUSED&&plan.references()[2]==0);
         check(plan.colorAtLocation(0).objectName()==107&&plan.colorAtLocation(2).objectName()==100);
+        check(plan == VkGlFramebuffer.readPlan());
+        check(plan.physicalIndex(0) == 7 && plan.physicalIndex(1) == VK_ATTACHMENT_UNUSED);
+        VkGlFramebuffer.readBuffer(C0+1);
+        check(VkGlFramebuffer.drawPlan().readColor().identity() == images[1]);
+        VkGlFramebuffer.readBuffer(C0);
+        var stored = VkGlFramebuffer.drawPlan();
+        bind(draw);
+        check(stored == VkGlFramebuffer.drawPlan());
+        var texture = VkGlTexture.getTexture(101);
+        texture.define(TWO,0,4,8,1,0x8058);
+        check(VkGlFramebuffer.drawPlan().width() == 4 && stored.width() == 8);
+        texture.define(TWO,0,8,8,1,0x8058);
+        check(VkGlFramebuffer.drawPlan().width() == 8);
         check(VkGlFramebuffer.getFramebuffer(draw).getFramebuffer().images[7]==images[7]);
         check(VkGlFramebuffer.getDrawBuffer(0)==C0+7&&VkGlFramebuffer.getDrawBuffer(1)==0);
         VkGlFramebuffer.drawBuffers(new int[]{C0,C0});error(0x502);check(VkGlFramebuffer.getDrawBuffer(0)==C0+7);
@@ -163,6 +189,61 @@ public final class FramebufferObjectRuntimeRegressionTest {
         // Callback wait failure cannot delete object state or bindings.
         bind(draw);GlFrameSync.fail=true;VkGlFramebuffer.deleteFramebuffer(draw);error(0x502);check(VkGlFramebuffer.isFramebuffer(draw));check(state.drawFramebuffer()==draw);GlFrameSync.fail=false;
         VkGlFramebuffer.deleteFramebuffer(draw);error(0);check(!VkGlFramebuffer.isFramebuffer(draw));check(state.drawFramebuffer()==0&&state.readFramebuffer()==0);
+        verifyTargetClearReuse();
         System.out.println("PASS real framebuffer/renderbuffer object runtime assertions="+assertions);
+    }
+
+    private static void verifyTargetClearReuse() {
+        var state = VRenderSystem.getCompatState();
+        state.reset();
+        Renderer.recording = true;
+        int name = VkGlFramebuffer.genInternalFramebufferId();
+        bind(name);
+        var color = image(8, 8, 1, 1, 1, 1, VK_FORMAT_R8G8B8A8_UNORM);
+        var depth = image(8, 8, 1, 1, 1, 1, VK_FORMAT_D32_SFLOAT);
+        texture(801, TWO, color);
+        texture(802, TWO, depth).define(TWO, 0, 8, 8, 1, 0x8CAC);
+        VkGlFramebuffer.framebufferTexture2D(FB, C0, TWO, 801, 0);
+        VkGlFramebuffer.framebufferTexture2D(FB, 0x8D00, TWO, 802, 0);
+        var target = VkGlFramebuffer.getFramebuffer(name);
+        float[] channels = {0, 0, 0, 0};
+        state.setClearColor(0, 0, 0, 0);
+        clearTarget(target, channels);
+        check(target.canReuseTargetClear(channels));
+        channels[0] = 1;
+        check(!target.canReuseTargetClear(channels));
+        channels[0] = 0;
+        depth.markAttachmentUse();
+        check(!target.canReuseTargetClear(channels));
+        state.enable(0x0C11);
+        state.setScissorBox(1, 1, 2, 2);
+        clearTarget(target, channels);
+        state.disable(0x0C11);
+        check(!target.canReuseTargetClear(channels));
+        state.setDepthMask(false);
+        clearTarget(target, channels);
+        state.setDepthMask(true);
+        check(!target.canReuseTargetClear(channels));
+        clearTarget(target, channels);
+        check(target.canReuseTargetClear(channels));
+        color.markAttachmentUse();
+        check(!target.canReuseTargetClear(channels));
+        clearTarget(target, channels);
+        GlFrameSync.submitAndWait(() -> {
+            VkGlFramebuffer.onImageReplaced(color, image(8, 8, 1, 1, 1, 1, VK_FORMAT_R8G8B8A8_UNORM));
+            return null;
+        });
+        check(!target.canReuseTargetClear(channels));
+        VkGlFramebuffer.deleteFramebuffer(name);
+        Renderer.recording = false;
+    }
+
+    private static void clearTarget(VkGlFramebuffer target, float[] channels) {
+        bind(target.id);
+        long previous = target.fullClearSerial();
+        VkGlFramebuffer.clear(0x4100);
+        error(0);
+        bind(0);
+        target.rememberTargetClear(previous, channels);
     }
 }

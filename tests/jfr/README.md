@@ -7,7 +7,8 @@
 - `net/vulkanmod/baseline/JfrRecorder.java`：由两套客户端探针共用，在世界加载并稳定后启动记录，在正式采样结束后停止。
 - `JfrAnalyzer.java`：使用 JDK 17 的 `jdk.jfr.consumer` API 读取记录，只分析 `SAMPLE_START` 到 `SAMPLE_STOP` 之间的窗口。
 - `COMPARISON-2026-12-15.md`：2026-12-15 的同机器、同存档、同设置对照报告。
-- `COMPARISON-2026-12-16.md`：当前提交的同场景对照报告，包含 native 调用链分解与区段图反馈循环计数器复核。
+- `COMPARISON-2026-12-16.md`：2026-12-16 早期提交的同场景对照报告，包含 native 调用链分解与区段图反馈循环计数器复核。
+- `COMPARISON-2026-12-16-adc08af.md`：当前提交 `adc08af` 的 Helios Vulkan 与 Embeddium 对照，包含 JFR 热点、CPU/GPU 分段和分配调用链复核。
 
 ## 采样配置
 

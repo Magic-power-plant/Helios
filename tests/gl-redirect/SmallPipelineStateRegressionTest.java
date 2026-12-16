@@ -30,7 +30,7 @@ public final class SmallPipelineStateRegressionTest {
         different(a,b);
         small.setSampleMask(0,1);
         PipelineState sameA=PipelineState.getCurrentPipelineState(pass);
-        check(a.equals(sameA)&&a.hashCode()==sameA.hashCode());
+        check(a == sameA);
         Map<PipelineState,String> pipelines=new HashMap<>();pipelines.put(a,"mask1");pipelines.put(b,"mask2");
         check(pipelines.size()==2&&pipelines.get(sameA).equals("mask1"));
         small.setCapability(GlSmallState.SAMPLE_MASK,false);
@@ -62,6 +62,29 @@ public final class SmallPipelineStateRegressionTest {
         small.setSampleMask(1,1);check(high1.equals(PipelineState.getCurrentPipelineState(pass64)));
         check(high1.hashCode()==PipelineState.getCurrentPipelineState(pass64).hashCode());
         check(compat.maxSampleMaskWords()==2);
+        var otherPass = new RenderPass(64);
+        different(high1, PipelineState.getCurrentPipelineState(otherPass));
+        check(high1 == PipelineState.getCurrentPipelineState(pass64));
+        compat.setStencilMaskSeparate(0x0405, 0x33);
+        different(high1, PipelineState.getCurrentPipelineState(pass64));
+        compat.setStencilMaskSeparate(0x0405, ~0);
+        check(high1 == PipelineState.getCurrentPipelineState(pass64));
+        compat.setIndexedColorMask(0, false, true, true, true);
+        different(high1, PipelineState.getCurrentPipelineState(pass64));
+        compat.setIndexedColorMask(0, true, true, true, true);
+        check(high1 == PipelineState.getCurrentPipelineState(pass64));
+        // The override array belongs to the shader pack and can be modified in place.
+        try {
+            PipelineState.perAttachmentBlendStates = new int[] { 17 };
+            var override = PipelineState.getCurrentPipelineState(pass64);
+            int hash = override.hashCode();
+            PipelineState.perAttachmentBlendStates[0] = 42;
+            different(override, PipelineState.getCurrentPipelineState(pass64));
+            PipelineState.perAttachmentBlendStates[0] = 17;
+            check(override == PipelineState.getCurrentPipelineState(pass64) && hash == override.hashCode());
+        } finally {
+            PipelineState.perAttachmentBlendStates = null;
+        }
         System.out.println("PASS real PipelineState small sample masks/coverage/cache/hash assertions="+assertions);
     }
 }

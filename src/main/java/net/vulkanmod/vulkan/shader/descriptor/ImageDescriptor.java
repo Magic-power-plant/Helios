@@ -243,8 +243,8 @@ public class ImageDescriptor implements Descriptor {
                 || samePhysicalImage(image, framebuffer.getStencilAttachment())) {
             return VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
         }
-        for (VulkanImage color : framebuffer.getColorAttachments()) {
-            if (samePhysicalImage(image, color)) {
+        for (int i = 0; i < framebuffer.getColorAttachmentCount(); i++) {
+            if (samePhysicalImage(image, framebuffer.getColorAttachment(i))) {
                 return VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
             }
         }

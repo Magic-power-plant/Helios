@@ -105,8 +105,9 @@ public class DescriptorSets {
         long perfStart = PerformanceProbe.start(PerformanceProbe.Cpu.UNIFORMS);
         try {
 
-        int i = 0;
-        for (UBO ubo : pipeline.getBuffers()) {
+        var buffers = pipeline.getBuffers();
+        for (int i = 0; i < buffers.size(); i++) {
+            UBO ubo = buffers.get(i);
             // Prevent NPE in case UBO has no bound buffer slice
             if (ubo.getBufferSlice().getBuffer() == null) {
                 ubo.setUseGlobalBuffer(true);
@@ -156,8 +157,6 @@ public class DescriptorSets {
             }
 
             this.dynamicOffsets.put(i, offset);
-
-            ++i;
         }
     
         } finally {
@@ -232,40 +231,49 @@ public class DescriptorSets {
         }
     }
 
-    private FramebufferContext boundFramebufferContext;
+    private final FramebufferContext boundFramebufferContext = new FramebufferContext();
 
-    /** Immutable attachment-role snapshot; comparison on the reuse path does not allocate. */
+    /** Private snapshot of the last successful write. The framebuffer's own image list can change. */
     private static final class FramebufferContext {
-        private final Framebuffer framebuffer;
-        private final int level;
-        private final VulkanImage[] attachments;
-        private final long[] imageIds;
+        private Framebuffer framebuffer;
+        private int level;
+        private int count;
+        private VulkanImage[] attachments = new VulkanImage[3];
+        private long[] imageIds = new long[3];
+        private boolean valid;
 
-        private FramebufferContext(Framebuffer framebuffer) {
+        private void capture(Framebuffer framebuffer) {
+            int colors = framebuffer == null ? 0 : framebuffer.getColorAttachmentCount();
+            int required = framebuffer == null ? 0 : colors + 2;
+            if (required > attachments.length) {
+                attachments = new VulkanImage[required];
+                imageIds = new long[required];
+            } else if (required < count) {
+                Arrays.fill(attachments, required, count, null);
+            }
             this.framebuffer = framebuffer;
             this.level = framebuffer != null ? framebuffer.getLevel() : 0;
-            int colorCount = framebuffer != null ? framebuffer.getColorAttachmentCount() : 0;
-            this.attachments = new VulkanImage[framebuffer != null ? colorCount + 2 : 0];
+            count = required;
             if (framebuffer != null) {
-                System.arraycopy(framebuffer.getColorAttachments(), 0, attachments, 0, colorCount);
-                attachments[colorCount] = framebuffer.getDepthAttachment();
-                attachments[colorCount + 1] = framebuffer.getStencilAttachment();
+                for (int i = 0; i < colors; i++) attachments[i] = framebuffer.getColorAttachment(i);
+                attachments[colors] = framebuffer.getDepthAttachment();
+                attachments[colors + 1] = framebuffer.getStencilAttachment();
             }
-            this.imageIds = new long[attachments.length];
-            for (int i = 0; i < attachments.length; i++) {
+            for (int i = 0; i < count; i++) {
                 imageIds[i] = attachments[i] != null ? attachments[i].getId() : VK_NULL_HANDLE;
             }
+            valid = true;
         }
 
         private boolean matches(Framebuffer framebuffer) {
-            if (this.framebuffer != framebuffer) {
+            if (!valid || this.framebuffer != framebuffer) {
                 return false;
             }
             if (framebuffer == null) {
                 return true;
             }
             int colorCount = framebuffer.getColorAttachmentCount();
-            if (level != framebuffer.getLevel() || attachments.length != colorCount + 2) {
+            if (level != framebuffer.getLevel() || count != colorCount + 2) {
                 return false;
             }
             for (int i = 0; i < colorCount; i++) {
@@ -291,6 +299,7 @@ public class DescriptorSets {
             return;
 
         long prepareStart = PerformanceProbe.start(PerformanceProbe.Cpu.DESCRIPTOR_PREPARE);
+        boundFramebufferContext.valid = false;
         this.currentIdx++;
 
         // Check pool size
@@ -304,17 +313,18 @@ public class DescriptorSets {
                         + pipeline.getTexelBuffers().size(), stack);
         PerformanceProbe.stop(PerformanceProbe.Cpu.DESCRIPTOR_WRITES_ALLOC, phase4Writes);
         long phase4Buffers = PerformanceProbe.start(PerformanceProbe.Cpu.DESCRIPTOR_BUFFER_INFO);
-        VkDescriptorBufferInfo.Buffer[] bufferInfos = new VkDescriptorBufferInfo.Buffer[pipeline.buffers.size() + pipeline.getStorageBuffers().size()];
 
         // NOTE: UBO updates here may be avoidable on every call
         int i = 0;
-        for (UBO ubo : pipeline.getBuffers()) {
+        var buffers = pipeline.getBuffers();
+        for (; i < buffers.size(); i++) {
+            UBO ubo = buffers.get(i);
             Buffer ub = ubo.getBufferSlice().getBuffer();
             boundUBs[i] = ub.getId();
 
-            bufferInfos[i] = VkDescriptorBufferInfo.calloc(1, stack);
-            bufferInfos[i].buffer(boundUBs[i]);
-            bufferInfos[i].range(ubo.getSize());
+            var bufferInfo = VkDescriptorBufferInfo.calloc(1, stack);
+            bufferInfo.buffer(boundUBs[i]);
+            bufferInfo.range(ubo.getSize());
 
             VkWriteDescriptorSet descriptorWrite = descriptorWrites.get(i);
             descriptorWrite.sType$Default();
@@ -322,13 +332,10 @@ public class DescriptorSets {
             descriptorWrite.dstArrayElement(0);
             descriptorWrite.descriptorType(ubo.getType());
             descriptorWrite.descriptorCount(1);
-            descriptorWrite.pBufferInfo(bufferInfos[i]);
+            descriptorWrite.pBufferInfo(bufferInfo);
             descriptorWrite.dstSet(currentSet);
-
-            ++i;
         }
 
-        int storageInfoIndex = pipeline.buffers.size();
         for (int j = 0; j < pipeline.getStorageBuffers().size(); j++) {
             StorageBufferDescriptor storageBuffer = pipeline.getStorageBuffers().get(j);
             long previousBufferId = boundStorageBuffers[j];
@@ -342,10 +349,10 @@ public class DescriptorSets {
                         storageBuffer.getBuffer().getBufferSize());
             }
 
-            bufferInfos[storageInfoIndex + j] = VkDescriptorBufferInfo.calloc(1, stack);
-            bufferInfos[storageInfoIndex + j].buffer(boundStorageBuffers[j]);
-            bufferInfos[storageInfoIndex + j].offset(storageBuffer.getOffset());
-            bufferInfos[storageInfoIndex + j].range(storageBuffer.getRange());
+            var bufferInfo = VkDescriptorBufferInfo.calloc(1, stack);
+            bufferInfo.buffer(boundStorageBuffers[j]);
+            bufferInfo.offset(storageBuffer.getOffset());
+            bufferInfo.range(storageBuffer.getRange());
 
             VkWriteDescriptorSet descriptorWrite = descriptorWrites.get(i);
             descriptorWrite.sType$Default();
@@ -353,7 +360,7 @@ public class DescriptorSets {
             descriptorWrite.dstArrayElement(0);
             descriptorWrite.descriptorType(storageBuffer.getType());
             descriptorWrite.descriptorCount(1);
-            descriptorWrite.pBufferInfo(bufferInfos[storageInfoIndex + j]);
+            descriptorWrite.pBufferInfo(bufferInfo);
             descriptorWrite.dstSet(currentSet);
 
             ++i;
@@ -382,7 +389,6 @@ public class DescriptorSets {
 
         PerformanceProbe.stop(PerformanceProbe.Cpu.DESCRIPTOR_BUFFER_INFO, phase4Buffers);
         long phase4Images = PerformanceProbe.start(PerformanceProbe.Cpu.DESCRIPTOR_IMAGE_INFO);
-        VkDescriptorImageInfo.Buffer[] imageInfo = new VkDescriptorImageInfo.Buffer[pipeline.imageDescriptors.size()];
 
         for (int j = 0; j < pipeline.imageDescriptors.size(); ++j) {
             ImageDescriptor imageDescriptor = pipeline.imageDescriptors.get(j);
@@ -413,12 +419,12 @@ public class DescriptorSets {
                         intendedFramebuffer == null ? "<none>" : System.identityHashCode(intendedFramebuffer));
             }
 
-            imageInfo[j] = VkDescriptorImageInfo.calloc(1, stack);
-            imageInfo[j].imageLayout(binding.layout());
-            imageInfo[j].imageView(binding.view());
+            var imageInfo = VkDescriptorImageInfo.calloc(1, stack);
+            imageInfo.imageLayout(binding.layout());
+            imageInfo.imageView(binding.view());
 
             if (imageDescriptor.useSampler) {
-                imageInfo[j].sampler(binding.sampler());
+                imageInfo.sampler(binding.sampler());
             }
 
             VkWriteDescriptorSet descriptorWrite = descriptorWrites.get(i);
@@ -427,7 +433,7 @@ public class DescriptorSets {
             descriptorWrite.dstArrayElement(0);
             descriptorWrite.descriptorType(imageDescriptor.getType());
             descriptorWrite.descriptorCount(1);
-            descriptorWrite.pImageInfo(imageInfo[j]);
+            descriptorWrite.pImageInfo(imageInfo);
             descriptorWrite.dstSet(currentSet);
 
             this.boundTextures[j].set(binding.view(), binding.sampler(), binding.layout(), true);
@@ -441,7 +447,7 @@ public class DescriptorSets {
         PerformanceProbe.stop(PerformanceProbe.Cpu.DESCRIPTOR_PREPARE, prepareStart);
         long updateStart = PerformanceProbe.start(PerformanceProbe.Cpu.DESCRIPTOR_UPDATE);
         vkUpdateDescriptorSets(DEVICE, descriptorWrites, null);
-        boundFramebufferContext = new FramebufferContext(intendedFramebuffer);
+        boundFramebufferContext.capture(intendedFramebuffer);
         PerformanceProbe.stop(PerformanceProbe.Cpu.DESCRIPTOR_UPDATE, updateStart);
     }
 

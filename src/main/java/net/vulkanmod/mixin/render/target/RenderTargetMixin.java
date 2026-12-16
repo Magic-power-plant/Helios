@@ -291,17 +291,31 @@ public abstract class RenderTargetMixin implements net.vulkanmod.interfaces.Rend
             return;
         }
 
-        this.bindWrite(true);
-        com.mojang.blaze3d.platform.GlStateManager._clearColor(this.clearChannels[0], this.clearChannels[1], this.clearChannels[2], this.clearChannels[3]);
+        // An untouched outline target is often cleared to the same value every frame. Keep the
+        // clear state and final viewport, but avoid interrupting the swapchain pass in that case.
+        VkGlFramebuffer target = this.useDepth && !TargetGpuRouting.ENABLED
+                ? VkGlFramebuffer.getFramebuffer(this.frameBufferId) : null;
+        boolean reuse = target != null && target.canReuseTargetClear(this.clearChannels);
+        if (!reuse) this.bindWrite(true);
+        GlStateManager._clearColor(this.clearChannels[0], this.clearChannels[1], this.clearChannels[2], this.clearChannels[3]);
 
         int mask = GL11.GL_COLOR_BUFFER_BIT;
         if (this.useDepth) {
-            com.mojang.blaze3d.platform.GlStateManager._clearDepth(1.0D);
+            GlStateManager._clearDepth(1.0D);
             mask |= GL11.GL_DEPTH_BUFFER_BIT;
         }
 
+        if (reuse) {
+            Renderer.resetViewport();
+            Renderer.getInstance().getMainPass().rebindMainTarget();
+            net.vulkanmod.dev.PerformanceProbe.count(net.vulkanmod.dev.PerformanceProbe.Count.TARGET_CLEARS_REUSED);
+            return;
+        }
+
+        long previousSerial = target == null ? 0 : target.fullClearSerial();
         GlStateManager._clear(mask, getError);
         this.unbindWrite();
+        if (target != null) target.rememberTargetClear(previousSerial, this.clearChannels);
     }
 
     /**

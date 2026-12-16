@@ -1,7 +1,5 @@
 package net.vulkanmod.integration.opengl;
 
-import java.util.Objects;
-
 /** Immutable Vulkan-facing depth/stencil state derived from the canonical GL state. */
 public final class DepthStencilAttachmentState {
     private final boolean depthTestEnable;
@@ -52,7 +50,12 @@ public final class DepthStencilAttachmentState {
 
     @Override
     public int hashCode() {
-        return Objects.hash(depthTestEnable, depthWriteEnable, depthCompareOp, stencilTestEnable, front, back);
+        int result = 31 + Boolean.hashCode(depthTestEnable);
+        result = 31 * result + Boolean.hashCode(depthWriteEnable);
+        result = 31 * result + depthCompareOp;
+        result = 31 * result + Boolean.hashCode(stencilTestEnable);
+        result = 31 * result + front.hashCode();
+        return 31 * result + back.hashCode();
     }
 
     public record StencilFaceState(int compareOp, int failOp, int passOp, int depthFailOp,

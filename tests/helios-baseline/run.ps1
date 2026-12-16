@@ -99,6 +99,7 @@ function Get-FrameTiming([string]$Directory, $Capture) {
         $timingData.presentMode -ne $Capture.presentMode) { throw 'Inconsistent frame timing profile' }
 
     $medians = [ordered]@{}
+    $p95 = [ordered]@{}
     foreach ($section in 'FRAME_FENCE_WAIT', 'FRAME_ACQUIRE', 'FRAME_SUBMIT', 'FRAME_PRESENT') {
         $index = [Array]::IndexOf($timingData.cpuSections, $section)
         if ($index -lt 0) { throw "Missing CPU section $section" }
@@ -109,6 +110,7 @@ function Get-FrameTiming([string]$Directory, $Capture) {
             $frame.cpuNs[$index] / 1e6
         }
         $medians[$section] = Get-Median $times
+        $p95[$section] = @($times | Sort-Object)[[Math]::Ceiling($Frames * 0.95) - 1]
     }
     if ($timingData.timestampCapability -eq 'available') {
         foreach ($label in 'full_frame', 'main_pass') {
@@ -121,9 +123,25 @@ function Get-FrameTiming([string]$Directory, $Capture) {
             }
             $medians[$label] = Get-Median $times
         }
+        $gaps = foreach ($frame in $timingData.frames) {
+            $full = [Array]::IndexOf($frame.labels, 'full_frame')
+            $main = [Array]::IndexOf($frame.labels, 'main_pass')
+            $frame.gpuMs[$full] - $frame.gpuMs[$main]
+        }
+        $medians['fullMinusMain'] = Get-Median $gaps
     }
-    $result = [ordered]@{ timestampCapability = $timingData.timestampCapability; medianMs = $medians }
+    $result = [ordered]@{ timestampCapability = $timingData.timestampCapability; medianMs = $medians; p95Ms = $p95 }
     if ($TerrainProfile) {
+        $passTotals = [ordered]@{}
+        foreach ($metric in 'PASS_BEGIN', 'PASS_END', 'MAIN_CLEAR_COMMANDS', 'OFFSCREEN_CLEAR_COMMANDS',
+                'TARGET_CLEARS_REUSED', 'IMAGE_READBACKS', 'FLUSHES') {
+            $metricIndex = [Array]::IndexOf($timingData.metrics, $metric)
+            if ($metricIndex -lt 0) { throw "Missing pass metric $metric" }
+            $total = 0L
+            foreach ($frame in $timingData.frames) { $total += $frame.counts[$metricIndex] }
+            $passTotals[$metric] = $total
+        }
+        $result.passTotals = $passTotals
         $index = [Array]::IndexOf($timingData.cpuSections, 'SECTION_GRAPH')
         $parityIndex = [Array]::IndexOf($timingData.metrics, 'GRAPH_PARITY_CHECKS')
         if ($index -lt 0 -or $parityIndex -lt 0) { throw 'Missing graph counters' }

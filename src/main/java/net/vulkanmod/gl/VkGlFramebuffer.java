@@ -177,6 +177,7 @@ public class VkGlFramebuffer {
     private Ref slot(int a){if(a==DEPTH_STENCIL)return refs[8]!=null&&same(refs[8],refs[9])?refs[8]:null;return refs[slotIndex(a)];}
     private static boolean same(Ref a,Ref b){return a!=null&&b!=null&&a.type==b.type&&a.owner==b.owner&&a.image==b.image&&a.level==b.level&&a.layer==b.layer&&a.layered==b.layered;}
     private void setSlot(int index,Ref replacement){
+        plans.invalidate();
         drawResourceChanged();
         Ref old=refs[index];if(old!=null&&replacement!=null&&old.image==replacement.image){refs[index]=replacement;syncAliases();return;}
         if(old!=null)replaceSlot(old.image,null);
@@ -215,8 +216,46 @@ public class VkGlFramebuffer {
     public static int getDrawBuffer(int index){if(index<0||index>=VRenderSystem.getCompatState().maxDrawBuffers()){error(0x501);return 0;}return boundFramebuffer==null?(index==0?defaultDrawQuery:defaultDraw[index]):boundFramebuffer.drawBuffers[index];}
     public static int getReadBuffer(){return readFramebuffer==null?defaultReadQuery:readFramebuffer.readBuffer;}
     private GlFramebufferPlan.Attachment[] descriptions(boolean views){var colors=new GlFramebufferPlan.Attachment[8];for(int i=0;i<8;i++)colors[i]=describe(refs[i],views);return colors;}
+    private final PlanCache plans = new PlanCache();
+
+    /** Routes are replaced as a unit. Metadata queries must never force a native view creation. */
+    private static final class PlanCache {
+        private long storageVersion;
+        private int[] draw;
+        private int read;
+        private boolean legacy;
+        private GlFramebufferPlan.Build metadata, withViews;
+
+        void invalidate() {
+            metadata = withViews = null;
+        }
+
+        GlFramebufferPlan.Build lookup(boolean views, boolean legacy, int[] draw, int read) {
+            long version = GlDrawStateVersion.attachmentStorageVersion();
+            if (version != storageVersion || this.draw != draw || this.read != read || this.legacy != legacy) {
+                invalidate();
+                storageVersion = version;
+                this.draw = draw;
+                this.read = read;
+                this.legacy = legacy;
+            }
+            return views ? withViews : metadata;
+        }
+
+        GlFramebufferPlan.Build store(boolean views, GlFramebufferPlan.Build build) {
+            if (views) withViews = build;
+            else metadata = build;
+            return build;
+        }
+    }
+
     private GlFramebufferPlan.Build plan(boolean views){return plan(views,false);}
-    private GlFramebufferPlan.Build plan(boolean views,boolean legacy){return GlFramebufferPlan.build(false,true,descriptions(views),describe(refs[8],views),describe(refs[9],views),drawBuffers,readBuffer,legacy);}
+    private GlFramebufferPlan.Build plan(boolean views, boolean legacy) {
+        var cached = plans.lookup(views, legacy, drawBuffers, readBuffer);
+        if (cached != null) return cached;
+        return plans.store(views, GlFramebufferPlan.build(false, true, descriptions(views),
+                describe(refs[8], views), describe(refs[9], views), drawBuffers, readBuffer, legacy));
+    }
     private static GlCompatState validatedContext;
     private static long validatedStateVersion,validatedResourceVersion;
     private static int validatedDrawName,validatedError;
@@ -306,7 +345,35 @@ public class VkGlFramebuffer {
         return new GlFramebufferPlan.Attachment(0x1702,1,image,0xDE1,0,0,false,1,image.width,image.height,image.samples==1?0:image.samples,true,image.format,category(image),image.aspect,image.getId(),view,true);
     }
     private static GlFramebufferPlan.Attachment[] defaultColors(boolean views){var a=new GlFramebufferPlan.Attachment[4];a[2]=defaultAttachment(mainColor(),views);return a;}
-    private static GlFramebufferPlan.Build defaultPlan(boolean views){VulkanImage d=mainDepth();var depth=d!=null&&VulkanImage.isDepthFormat(d.format)?defaultAttachment(d,views):null;var stencil=d!=null&&VulkanImage.isStencilFormat(d.format)?defaultAttachment(d,views):null;return GlFramebufferPlan.build(true,mainColor()!=null,defaultColors(views),depth,stencil,defaultDraw,defaultRead,!Vulkan.DYNAMIC_RENDERING);}
+    // The default target rotates through swapchain images without a GL binding change.
+    private record DefaultTarget(VulkanImage color, VulkanImage depth, PlanCache plans) {}
+    private static final DefaultTarget[] defaultTargets = new DefaultTarget[4];
+    private static int nextDefaultTarget;
+
+    private static PlanCache defaultPlans(VulkanImage color, VulkanImage depth) {
+        for (DefaultTarget target : defaultTargets) {
+            if (target != null && target.color == color && target.depth == depth) return target.plans;
+        }
+        PlanCache plans = new PlanCache();
+        defaultTargets[nextDefaultTarget] = new DefaultTarget(color, depth, plans);
+        nextDefaultTarget = (nextDefaultTarget + 1) % defaultTargets.length;
+        return plans;
+    }
+
+    private static GlFramebufferPlan.Build defaultPlan(boolean views) {
+        VulkanImage color = mainColor(), depthImage = mainDepth();
+        PlanCache plans = defaultPlans(color, depthImage);
+        boolean legacy = !Vulkan.DYNAMIC_RENDERING;
+        var cached = plans.lookup(views, legacy, defaultDraw, defaultRead);
+        if (cached != null) return cached;
+        var colors = new GlFramebufferPlan.Attachment[4];
+        colors[2] = defaultAttachment(color, views);
+        var attachment = defaultAttachment(depthImage, views);
+        var depth = depthImage != null && VulkanImage.isDepthFormat(depthImage.format) ? attachment : null;
+        var stencil = depthImage != null && VulkanImage.isStencilFormat(depthImage.format) ? attachment : null;
+        return plans.store(views, GlFramebufferPlan.build(true, color != null, colors, depth, stencil,
+                defaultDraw, defaultRead, legacy));
+    }
     public static int glCheckFramebufferStatus(int t){if(!target(t))return 0;VkGlFramebuffer f=selected(t);return (f==null?defaultPlan(false):f.plan(false)).status();}
     public static VulkanImage getReadColorAttachment(){if(readFramebuffer==null)return defaultRead==0?null:mainColor();int slot=readFramebuffer.readBuffer-COLOR0;return slot<0||slot>=8||readFramebuffer.refs[slot]==null?null:readFramebuffer.refs[slot].image;}
     public static VulkanImage getReadDepthAttachment(){return readFramebuffer==null?mainDepth():readFramebuffer.depthAttachment;}
@@ -434,7 +501,54 @@ public class VkGlFramebuffer {
             if(!result.ok()){error(result.error()!=0?result.error():0x502);return;}if(!result.plan().empty())operations.add(result.plan());
         }
         Renderer renderer=Renderer.getInstance();if(renderer==null){error(0x502);return;}
-        for(GlClearPlan operation:operations)if(!renderer.executeCompatClear(operation)){error(0x502);return;}
+        for (int i = 0; i < operations.size(); i++) {
+            if (!renderer.executeCompatClear(operations.get(i))) { error(0x502); return; }
+        }
+        if (boundFramebuffer != null && mask == (0x4000 | 0x100) && scissor == null
+                && masks[0] == 15 && state.depthWriteMask() && operations.size() == 2
+                && renderer.getBoundFramebuffer() == boundFramebuffer.framebuffer) {
+            boundFramebuffer.fullClearSerial++;
+        }
+    }
+
+    private long fullClearSerial;
+    private long clearedColorRevision, clearedDepthRevision;
+    private float[] clearedChannels;
+
+    public long fullClearSerial() {
+        return fullClearSerial;
+    }
+
+    /** Called after unbind, once the clear pass has stored both images and applied its final layouts. */
+    public void rememberTargetClear(long previousSerial, float[] channels) {
+        if (previousSerial == fullClearSerial || !simpleTarget()) return;
+        if (clearedChannels == null) clearedChannels = new float[4];
+        System.arraycopy(channels, 0, clearedChannels, 0, 4);
+        clearedColorRevision = colorAttachment.contentRevision();
+        clearedDepthRevision = depthAttachment.contentRevision();
+    }
+
+    private boolean simpleTarget() {
+        return !needsUpdate && framebuffer != null && apiTarget == null && !glRowOrder
+                && framebuffer.getColorAttachmentCount() == 1 && drawBuffers[0] == COLOR0
+                && colorAttachment != null && depthAttachment != null && stencilAttachment == null
+                && refs[0].level == 0 && refs[8].level == 0 && !refs[0].layered && !refs[8].layered
+                && colorAttachment.getCurrentLayout() == VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL
+                && depthAttachment.getCurrentLayout() == VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
+    }
+
+    public boolean canReuseTargetClear(float[] channels) {
+        if (clearedChannels == null || boundFramebuffer != null || readFramebuffer != null
+                || !simpleTarget() || clearedColorRevision != colorAttachment.contentRevision()
+                || clearedDepthRevision != depthAttachment.contentRevision()
+                || !Arrays.equals(clearedChannels, channels)) return false;
+
+        var state = VRenderSystem.getCompatState();
+        Renderer renderer = Renderer.getInstance();
+        return renderer != null && renderer.isSwapchainPassActive()
+                && state.drawFramebuffer() == 0 && state.readFramebuffer() == 0
+                && !state.scissorEnabled() && state.indexedColorMask(0) == 15 && state.depthWriteMask()
+                && !GlQueryObjects.skipRendering() && !GlCompatFunctions.isEnabled(0x8C89);
     }
 
     public final int id;
@@ -478,6 +592,7 @@ public class VkGlFramebuffer {
         clearRenderPass=null;clearOnFirstBind=false;needsUpdate=false;
     }
     void cleanUp(boolean freeAttachments){
+        clearedChannels = null;
         drawResourceChanged();
         if(framebuffer!=null&&apiTarget==null)framebuffer.cleanUp(false);
         if(loadRenderPass!=null)loadRenderPass.cleanUp();if(clearRenderPass!=null&&clearRenderPass!=loadRenderPass)clearRenderPass.cleanUp();
@@ -504,7 +619,7 @@ public class VkGlFramebuffer {
     public static void releaseWhenDetached(VulkanImage image,Runnable release){if(ATTACHMENT_LIFETIME.referenceCount(image)==0)release.run();else BORROWED_RETIREMENTS.put(image,release);}
     public static void onImageReplaced(VulkanImage oldImage,VulkanImage newImage){onImageReplaced(oldImage,newImage,true);}
     static void onImageReplaced(VulkanImage oldImage,VulkanImage newImage,boolean retire){
-        drawResourceChanged();
+        GlDrawStateVersion.attachmentStorageChanged();
         if(oldImage==null||oldImage==newImage)return;
         for(VkGlFramebuffer f:map.values()){
             boolean changed=false;for(int i=0;i<f.refs.length;i++)if(f.refs[i]!=null&&f.refs[i].image==oldImage){if(!changed)f.cleanUp(false);f.setSlot(i,f.refs[i].image(newImage));changed=true;}

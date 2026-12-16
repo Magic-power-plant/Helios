@@ -192,14 +192,8 @@ public class VBO {
                 fallback == null ? "no_immediate_pipeline" : "incompatible_immediate_pipeline");
     }
 
-    private void recordRoute(PipelineSelection selection, String shaderName) {
-        String category = "STOCK";
-        String requestedName = selection.requested == null ? "<none>" : selection.requested.name;
-        VboRouteDiagnostics.record(category, "<none>",
-                this.sourceVertexFormat == null ? "<none>" : this.sourceVertexFormat.toString(),
-                selection.requested == null ? "<none>" : selection.requested.name,
-                selection.requested == null || selection.requested.getVertexFormat() == null
-                        ? "<none>" : selection.requested.getVertexFormat().toString(),
+    private void recordRoute(PipelineSelection selection) {
+        VboRouteDiagnostics.recordStock(this.sourceVertexFormat, selection.requested,
                 selection.route, this.vertexCount, this.indexCount);
     }
 
@@ -235,17 +229,17 @@ public class VBO {
             shader.PROJECTION_MATRIX.set(projection);
         }
 
-        drawWithShader(modelView, projection, graphicsPipeline, shader.getName(),
+        drawWithShader(modelView, projection, graphicsPipeline,
                 graphicsPipeline == ShaderMixed.of(shader).getPipeline());
         shader.clear();
     }
 
     public void drawWithShader(Matrix4f modelView, Matrix4f projection, GraphicsPipeline pipeline) {
-        drawWithShader(modelView, projection, pipeline, null, false);
+        drawWithShader(modelView, projection, pipeline, false);
     }
 
     private void drawWithShader(Matrix4f modelView, Matrix4f projection, GraphicsPipeline pipeline,
-                                String shaderName, boolean shaderResourcesPrepared) {
+                                boolean shaderResourcesPrepared) {
         if (this.indexCount == 0) {
             return;
         }
@@ -253,7 +247,7 @@ public class VBO {
         RenderSystem.assertOnRenderThread();
 
         PipelineSelection selection = selectPipeline(pipeline);
-        recordRoute(selection, shaderName);
+        recordRoute(selection);
         boolean prepareTextures = !shaderResourcesPrepared || selection.pipeline != pipeline;
         pipeline = selection.pipeline;
         if (pipeline == null) return;
@@ -273,7 +267,6 @@ public class VBO {
             Pipeline pipeline;
             Pipeline rendererBoundPipeline = renderer.getBoundPipeline();
             ShaderInstance shader = RenderSystem.getShader();
-            String shaderName = shader == null ? null : shader.getName();
             if (this.lastBoundSelection != null
                     && VboPipelineBindingSemantics.isExplicitBindingCurrent(this.lastBoundSelection.pipeline,
                     rendererBoundPipeline)) {
@@ -290,7 +283,7 @@ public class VBO {
                 }
             }
             if (selection != null) {
-                recordRoute(selection, shaderName);
+                recordRoute(selection);
             }
             if (!(pipeline instanceof GraphicsPipeline graphicsPipeline)) return;
             drawPrepared(graphicsPipeline, graphicsPipeline != rendererBoundPipeline);

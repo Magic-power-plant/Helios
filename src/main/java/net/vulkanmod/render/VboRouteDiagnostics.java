@@ -1,7 +1,9 @@
 package net.vulkanmod.render;
 
+import com.mojang.blaze3d.vertex.VertexFormat;
 import net.vulkanmod.Initializer;
 import net.vulkanmod.vulkan.Renderer;
+import net.vulkanmod.vulkan.shader.GraphicsPipeline;
 
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -29,6 +31,17 @@ public final class VboRouteDiagnostics {
     private static final Map<Key, Counts> COUNTS = new LinkedHashMap<>();
 
     private VboRouteDiagnostics() {
+    }
+
+    public static void recordStock(VertexFormat source, GraphicsPipeline requested, Route route,
+                                   int vertexCount, int indexCount) {
+        if (!ENABLED) {
+            return;
+        }
+        VertexFormat requestedFormat = requested == null ? null : requested.getVertexFormat();
+        record("STOCK", "<none>", source == null ? null : source.toString(),
+                requested == null ? null : requested.name,
+                requestedFormat == null ? null : requestedFormat.toString(), route, vertexCount, indexCount);
     }
 
     public static void record(String category, String program, String sourceFormat,

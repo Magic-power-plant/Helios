@@ -334,7 +334,7 @@ public class Framebuffer {
     }
     /** Number of fragment-output locations, NOT number of populated images. */
     public int getColorOutputCount() { return compatPlan == null ? getColorAttachmentCount() : compatPlan.outputCount(); }
-    public int getColorPhysicalIndex(int location) { return compatPlan == null ? location : compatPlan.references()[location]; }
+    public int getColorPhysicalIndex(int location) { return compatPlan == null ? location : compatPlan.physicalIndex(location); }
     public VulkanImage getColorOutputAttachment(int location) {
         int physical = getColorPhysicalIndex(location);
         return physical == VK_ATTACHMENT_UNUSED ? null : getColorAttachment(physical);

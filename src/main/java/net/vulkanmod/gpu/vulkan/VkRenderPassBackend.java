@@ -349,10 +349,7 @@ final class VkRenderPassBackend implements RenderPassBackend {
             route = usable ? net.vulkanmod.render.VboRouteDiagnostics.Route.STOCK_FALLBACK
                     : net.vulkanmod.render.VboRouteDiagnostics.Route.SKIPPED;
         }
-        net.vulkanmod.render.VboRouteDiagnostics.record("STOCK", "<none>", source.toString(),
-                requested == null ? "<none>" : requested.name,
-                requested == null || requested.getVertexFormat() == null ? "<none>" : requested.getVertexFormat().toString(),
-                route, -1, -1);
+        net.vulkanmod.render.VboRouteDiagnostics.recordStock(source, requested, route, -1, -1);
         return selected;
     }
 

@@ -27,6 +27,20 @@ public class Uniforms {
     public static Object2ReferenceOpenHashMap<String, Supplier<MappedBuffer>> mat4f_uniformMap = new Object2ReferenceOpenHashMap<>();
     public static Object2ReferenceOpenHashMap<String, Supplier<MappedBuffer>> mat3f_uniformMap = new Object2ReferenceOpenHashMap<>();
 
+    @FunctionalInterface
+    public interface FloatSupplier extends Supplier<Float> {
+        float getAsFloat();
+
+        @Override
+        default Float get() {
+            return getAsFloat();
+        }
+    }
+
+    private static void registerFloat(String name, FloatSupplier source) {
+        vec1f_uniformMap.put(name, source);
+    }
+
     public static void setupDefaultUniforms() {
 
         //Mat4
@@ -40,20 +54,20 @@ public class Uniforms {
         vec1i_uniformMap.put("FogShape", () -> RenderSystem.getShaderFogShape().getIndex());
 
         //Vec1
-        vec1f_uniformMap.put("FogStart", Uniforms::getFogStart);
-        vec1f_uniformMap.put("FogEnd", Uniforms::getFogEnd);
-        vec1f_uniformMap.put("FogEnvironmentalStart", Uniforms::getFogEnvironmentalStart);
-        vec1f_uniformMap.put("FogEnvironmentalEnd", Uniforms::getFogEnvironmentalEnd);
-        vec1f_uniformMap.put("FogRenderDistanceStart", Uniforms::getFogStart);
-        vec1f_uniformMap.put("FogRenderDistanceEnd", Uniforms::getFogEnd);
-        vec1f_uniformMap.put("FogSkyEnd", Uniforms::getFogSkyEnd);
-        vec1f_uniformMap.put("FogCloudsEnd", Uniforms::getFogCloudsEnd);
-        vec1f_uniformMap.put("LineWidth", RenderSystem::getShaderLineWidth);
-        vec1f_uniformMap.put("GlintAlpha", RenderSystem::getShaderGlintAlpha);
-        vec1f_uniformMap.put("GameTime", RenderSystem::getShaderGameTime);
-        vec1f_uniformMap.put("AlphaCutout", () -> VRenderSystem.alphaCutout);
-        vec1f_uniformMap.put("SkyDarken", Uniforms::getSkyDarken);
-        vec1f_uniformMap.put("WorldDarken", Uniforms::getWorldDarken);
+        registerFloat("FogStart", Uniforms::getFogStart);
+        registerFloat("FogEnd", Uniforms::getFogEnd);
+        registerFloat("FogEnvironmentalStart", Uniforms::getFogEnvironmentalStart);
+        registerFloat("FogEnvironmentalEnd", Uniforms::getFogEnvironmentalEnd);
+        registerFloat("FogRenderDistanceStart", Uniforms::getFogStart);
+        registerFloat("FogRenderDistanceEnd", Uniforms::getFogEnd);
+        registerFloat("FogSkyEnd", Uniforms::getFogSkyEnd);
+        registerFloat("FogCloudsEnd", Uniforms::getFogCloudsEnd);
+        registerFloat("LineWidth", RenderSystem::getShaderLineWidth);
+        registerFloat("GlintAlpha", RenderSystem::getShaderGlintAlpha);
+        registerFloat("GameTime", RenderSystem::getShaderGameTime);
+        registerFloat("AlphaCutout", () -> VRenderSystem.alphaCutout);
+        registerFloat("SkyDarken", Uniforms::getSkyDarken);
+        registerFloat("WorldDarken", Uniforms::getWorldDarken);
 
         //Vec2
         vec2f_uniformMap.put("ScreenSize", VRenderSystem::getScreenSize);

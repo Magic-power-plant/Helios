@@ -56,7 +56,10 @@ public final class GlTextureObjectState {
                 ||dims==1&&(height!=1||depth!=1)){errors.accept(0x501);return false;}
         return true;
     }
-    public void define(int t,int level,Level description){levels.put(key(t,level),description);changed();}
+    public void define(int t,int level,Level description){
+        levels.put(key(t,level),description);
+        net.vulkanmod.integration.opengl.GlDrawStateVersion.attachmentStorageChanged();
+    }
     public boolean subImage(int t,int level,int x,int y,int z,int width,int height,int depth){
         if(bindingTarget(t)!=target||!supportedTarget(t)&&!cubeFace(t)){errors.accept(0x500);return false;}
         Level image=level(t,level);

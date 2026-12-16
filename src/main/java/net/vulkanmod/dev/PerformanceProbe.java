@@ -36,7 +36,8 @@ public final class PerformanceProbe {
         BYTE_BUDGET_STOPS, TIME_BUDGET_STOPS, RESULTS_APPLIED, RESULTS_DROPPED, RESULT_BYTES, BACKLOG_BYTES, BACKLOG_SIZE, OLDEST_RESULT_NS,
         FIRST_BUILD_NS, REBUILD_NS, RESORT_NS, FIRST_BUILDS, REBUILDS, RESORTS, TASK_WAIT_NS, OLDEST_TASK_NS,
         PLAYER_UPDATE_NS, PLAYER_UPDATES, QUEUE_THROTTLED, NEAR_UNCOMPILED,
-        STATIC_MESH_HITS, STATIC_MESH_MISSES, STATIC_MESH_BYTES, STATIC_MESH_FALLBACKS, STATIC_MESH_EVICTIONS }
+        STATIC_MESH_HITS, STATIC_MESH_MISSES, STATIC_MESH_BYTES, STATIC_MESH_FALLBACKS, STATIC_MESH_EVICTIONS,
+        MAIN_CLEAR_COMMANDS, OFFSCREEN_CLEAR_COMMANDS, IMAGE_READBACKS, TARGET_CLEARS_REUSED }
     private static final int WARMUP = Integer.getInteger("vulkanmod.performance.warmup", 240);
     private static final int SAMPLES = Integer.getInteger("vulkanmod.performance.frames", 720);
     private static final int QUERIES = 256;
@@ -54,6 +55,15 @@ public final class PerformanceProbe {
     private static String stage="world";
     private static final String[] previousStages=new String[QUERIES];
     public static boolean tracing(){return DETAIL && active() && current.index==WARMUP-1;}
+    public static void clearCommand(boolean main) {
+        if (!ENABLED || !DETAIL) return;
+        count(main ? Count.MAIN_CLEAR_COMMANDS : Count.OFFSCREEN_CLEAR_COMMANDS);
+        if (tracing()) {
+            List<String> callers = StackWalker.getInstance().walk(stack ->
+                    stack.skip(1).limit(10).map(StackWalker.StackFrame::toString).toList());
+            timeline.add(List.of(stage, "clear", callers));
+        }
+    }
     public static void transition(net.vulkanmod.vulkan.texture.VulkanImage image,int next){if(tracing())timeline.add(List.of(stage,"layout",image.getId(),String.valueOf(image.name),image.getCurrentLayout(),next));}
     public static void copy(net.vulkanmod.vulkan.texture.VulkanImage src,net.vulkanmod.vulkan.texture.VulkanImage dst){if(tracing())timeline.add(List.of(stage,"copy",src.getId(),String.valueOf(src.name),dst.getId(),String.valueOf(dst.name)));}
     private static boolean armed, written;

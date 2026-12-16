@@ -32,10 +32,13 @@ public final class AttachmentFeedbackSnapshots {
 
     /** Returns true if it snapshotted, which completes recorded work and restarts the render pass. */
     public static boolean prepare(Pipeline pipeline, Framebuffer framebuffer) {
-        CURRENT.clear();
-        if (framebuffer == null || pipeline.getImageDescriptors() == null) return false;
+        if (!CURRENT.isEmpty()) CURRENT.clear();
+        if (framebuffer == null || framebuffer.getColorAttachmentCount() == 0) return false;
+        var descriptors = pipeline.getImageDescriptors();
+        if (descriptors == null || descriptors.isEmpty()) return false;
         List<VulkanImage> loops = null;
-        for (ImageDescriptor descriptor : pipeline.getImageDescriptors()) {
+        for (int i = 0; i < descriptors.size(); i++) {
+            ImageDescriptor descriptor = descriptors.get(i);
             if (descriptor.isStorageImage()) continue;
             VulkanImage image = descriptor.getImage();
             if (image == null || !snapshottable(image)) continue;
@@ -46,7 +49,8 @@ public final class AttachmentFeedbackSnapshots {
         if (loops == null) return false;
         List<VulkanImage> sources = loops;
         GlFrameSync.submitAndWait(() -> {
-            for (VulkanImage source : sources) {
+            for (int i = 0; i < sources.size(); i++) {
+                VulkanImage source = sources.get(i);
                 VulkanImage snapshot = storageFor(source);
                 ImageUtil.copyImage(source, snapshot, 0, 0, 0, 0, 0, source.width, source.height);
                 snapshot.readOnlyLayout();

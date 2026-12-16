@@ -48,6 +48,7 @@ public abstract class ImageUtil {
             image.transitionImageLayout(stack,handle,mip,VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
             VkBufferImageCopy.Buffer copy = VkBufferImageCopy.calloc(1,stack);
             plan.describe(copy.get(0),image.aspect,0);
+            PerformanceProbe.count(PerformanceProbe.Count.IMAGE_READBACKS);
             vkCmdCopyImageToBuffer(handle,image.getId(),VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,buffer,copy);
             VkBufferMemoryBarrier.Buffer host = VkBufferMemoryBarrier.calloc(1,stack);
             host.sType$Default().srcAccessMask(VK_ACCESS_TRANSFER_WRITE_BIT).dstAccessMask(VK_ACCESS_HOST_READ_BIT)
@@ -331,6 +332,7 @@ public abstract class ImageUtil {
             region.imageSubresource().aspectMask(VK_IMAGE_ASPECT_DEPTH_BIT).mipLevel(0).baseArrayLayer(0).layerCount(1);
             region.imageOffset().set(x, y, 0);
             region.imageExtent().set(1, 1, 1);
+            PerformanceProbe.count(PerformanceProbe.Count.IMAGE_READBACKS);
             vkCmdCopyImageToBuffer(commandBuffer, image.getId(), VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, buffer, region);
             VkBufferMemoryBarrier.Buffer hostBarrier = VkBufferMemoryBarrier.calloc(1, stack);
             hostBarrier.sType$Default().srcAccessMask(VK_ACCESS_TRANSFER_WRITE_BIT).dstAccessMask(VK_ACCESS_HOST_READ_BIT)
@@ -408,6 +410,7 @@ public abstract class ImageUtil {
         region.imageOffset().set(xOffset, yOffset, 0);
         region.imageExtent().set(width, height, 1);
 
+        PerformanceProbe.count(PerformanceProbe.Count.IMAGE_READBACKS);
         vkCmdCopyImageToBuffer(commandBuffer, image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, buffer, region);
     }
 

@@ -1444,6 +1444,11 @@ public class Renderer {
         return boundFramebuffer;
     }
 
+    public boolean isSwapchainPassActive() {
+        return recordingCmds && !skipRendering && !recreatingSwapChain && boundFramebuffer == swapChain
+                && boundRenderPass != null && boundRenderPass.isActive();
+    }
+
     public void setBoundRenderPass(RenderPass boundRenderPass) {
         this.boundRenderPass = boundRenderPass;
     }
@@ -1464,8 +1469,8 @@ public class Renderer {
         if (boundFramebuffer.getDepthAttachment() == image || boundFramebuffer.getStencilAttachment() == image) {
             return VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
         }
-        for (VulkanImage colorAttachment : boundFramebuffer.getColorAttachments()) {
-            if (colorAttachment == image) {
+        for (int i = 0; i < boundFramebuffer.getColorAttachmentCount(); i++) {
+            if (boundFramebuffer.getColorAttachment(i) == image) {
                 return VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
             }
         }
@@ -1603,6 +1608,7 @@ public class Renderer {
             for (int i = 0; i < plan.clears().size(); i++) {
                 attachment.get(0).set(attachments.get(i));
                 rectangle.get(0).set(rectangles.get(i));
+                PerformanceProbe.clearCommand(boundFramebuffer == swapChain);
                 vkCmdClearAttachments(currentCmdBuffer, attachment, rectangle);
             }
             return true;
@@ -1713,6 +1719,7 @@ public class Renderer {
             pRect.baseArrayLayer(0);
             pRect.layerCount(1);
 
+            PerformanceProbe.clearCommand(framebuffer == INSTANCE.swapChain);
             vkCmdClearAttachments(commandBuffer, pAttachments, pRect);
         }
     }

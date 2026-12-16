@@ -261,6 +261,7 @@ public final class VkDeviceBackend implements GpuDeviceBackend {
             region.imageSubresource().aspectMask(src.image.aspect).mipLevel(mipLevel).baseArrayLayer(0).layerCount(1);
             region.imageOffset().set(x, y, 0);
             region.imageExtent().set(width, height, 1);
+            net.vulkanmod.dev.PerformanceProbe.count(net.vulkanmod.dev.PerformanceProbe.Count.IMAGE_READBACKS);
             vkCmdCopyImageToBuffer(commandBuffer, src.image.getId(), VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
                     dst.id(), region);
             VkBufferMemoryBarrier.Buffer barrier = VkBufferMemoryBarrier.calloc(1, stack)

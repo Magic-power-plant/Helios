@@ -140,8 +140,10 @@ public final class GlProgramPipelines {
                         if (attachment.image() == image.getId() && attachment.mip() >= base && attachment.mip() <= last)
                             return invalid("Limited: sampler overlaps an active framebuffer image subresource: " + sampler.name());
                 } else {
-                    for (var attachment : framebuffer.getColorAttachments()) if (attachment == image)
-                        return invalid("Limited: sampler aliases an active framebuffer color image: " + sampler.name());
+                    for (int color = 0; color < framebuffer.getColorAttachmentCount(); color++) {
+                        if (framebuffer.getColorAttachment(color) == image)
+                            return invalid("Limited: sampler aliases an active framebuffer color image: " + sampler.name());
+                    }
                     if (framebuffer.getDepthAttachment() == image || framebuffer.getStencilAttachment() == image)
                         return invalid("Limited: sampler aliases an active framebuffer depth/stencil image: " + sampler.name());
                 }

@@ -4,6 +4,7 @@ import net.vulkanmod.dev.PerformanceProbe;
 import net.vulkanmod.vulkan.VRenderSystem;
 import net.vulkanmod.vulkan.Vulkan;
 import net.vulkanmod.vulkan.memory.MemoryManager;
+import net.vulkanmod.vulkan.shader.PipelineState;
 import org.lwjgl.system.MemoryStack;
 import org.lwjgl.vulkan.*;
 
@@ -24,6 +25,12 @@ public class RenderPass {
     private boolean active;
     private boolean cleanupScheduled;
     private int performanceTimestamp = -1;
+    private PipelineState.Cache pipelineStates;
+
+    public PipelineState.Cache pipelineStates() {
+        if (pipelineStates == null) pipelineStates = new PipelineState.Cache();
+        return pipelineStates;
+    }
 
     final int attachmentCount;
     AttachmentInfo colorAttachmentInfo;
@@ -203,6 +210,7 @@ public class RenderPass {
             for (int physical = 0; physical < framebuffer.getColorAttachmentCount(); physical++) {
                 var colorAttachment = framebuffer.getColorAttachment(physical);
                 int mip = framebuffer.getColorAttachmentLevel(physical);
+                colorAttachment.markAttachmentUse();
                 if (colorAttachment.getCurrentLayout(mip) != VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL) {
                     colorAttachment.transitionImageLayout(stack, commandBuffer, mip, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
                 }
@@ -309,6 +317,7 @@ public class RenderPass {
             for (int physical = 0; physical < framebuffer.getColorAttachmentCount(); physical++) {
                 var colorAttachment = framebuffer.getColorAttachment(physical);
                 int mip = framebuffer.getColorAttachmentLevel(physical);
+                colorAttachment.markAttachmentUse();
                 if (colorAttachment.getCurrentLayout(mip) != VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL) {
                     colorAttachment.transitionImageLayout(stack, commandBuffer, mip, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
                 }
@@ -405,6 +414,8 @@ public class RenderPass {
     }
 
     private void transitionDepthStencilAttachments(VkCommandBuffer commandBuffer, MemoryStack stack, int layout) {
+        if (framebuffer.getDepthAttachment() != null) framebuffer.getDepthAttachment().markAttachmentUse();
+        if (framebuffer.getStencilAttachment() != null) framebuffer.getStencilAttachment().markAttachmentUse();
         // Attachment views contain only the selected mip; other mips keep their layouts.
         if (framebuffer.getDepthAttachment() != null
                 && framebuffer.getDepthAttachment().getCurrentLayout(framebuffer.getDepthAttachmentLevel()) != layout) {
@@ -430,6 +441,7 @@ public class RenderPass {
     }
 
     public void cleanUp() {
+        pipelineStates = null;
         if (!Vulkan.DYNAMIC_RENDERING && this.id != VK_NULL_HANDLE && !this.cleanupScheduled) {
             this.cleanupScheduled = true;
             MemoryManager.getInstance()

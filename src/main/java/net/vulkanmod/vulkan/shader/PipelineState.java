@@ -1,6 +1,7 @@
 package net.vulkanmod.vulkan.shader;
 
 import net.vulkanmod.integration.opengl.DepthStencilAttachmentState;
+import net.vulkanmod.integration.opengl.GlCompatState;
 import net.vulkanmod.integration.opengl.RasterStateTranslations;
 import net.vulkanmod.integration.opengl.StencilTranslations;
 import net.vulkanmod.vulkan.VRenderSystem;
@@ -27,6 +28,38 @@ public class PipelineState {
             DepthStencilAttachmentState.from(VRenderSystem.getCompatState()));
 
     public static PipelineState currentState = DEFAULT;
+    private static final Cache NO_PASS = new Cache();
+
+    /** Owned by the pass so old framebuffer images cannot be retained by a global table. */
+    public static final class Cache {
+        private static final int BUCKETS = 16;
+        private static final int WAYS = 4;
+        private final PipelineState[] entries = new PipelineState[BUCKETS * WAYS];
+
+        private PipelineState resolve(RenderPass pass, int raster, int blend, int depth, int logic, int mask) {
+            // Only a bucket selector. Even identical packed state can have different MRT overrides or sample masks.
+            int key = (((raster * 31 + blend) * 31 + depth) * 31 + logic) * 31 + mask;
+            int start = ((key ^ (key >>> 16)) & (BUCKETS - 1)) * WAYS;
+            int index = start;
+            PipelineState state = null;
+            for (; index < start + WAYS; index++) {
+                PipelineState candidate = entries[index];
+                if (candidate == null) break;
+                if (candidate.matches(pass, raster, blend, depth, logic, mask)) {
+                    state = candidate;
+                    break;
+                }
+            }
+            if (state == null) {
+                state = new PipelineState(raster, blend, depth, logic, mask, pass, perAttachmentBlendStates);
+                index = Math.min(index, start + WAYS - 1);
+            }
+            // Keep the most recently used entries first, evicting only from this bucket.
+            if (index != start) System.arraycopy(entries, start, entries, start + 1, index - start);
+            entries[start] = state;
+            return state;
+        }
+    }
 
     public static PipelineState getCurrentPipelineState(RenderPass renderPass) {
         int raster = getAssemblyRasterState();
@@ -34,17 +67,21 @@ public class PipelineState {
         int depth = getDepthState();
         int logic = getLogicOpState();
         int mask = VRenderSystem.getColorMask();
-        var compat = VRenderSystem.getCompatState();
         PipelineState previous = currentState;
-        if (previous != null && previous.renderPass == renderPass && previous.assemblyRasterState == raster
-                && previous.blendState_i == blend && previous.depthState_i == depth && previous.logicOp_i == logic
-                && previous.colorMask_i == mask && previous.depthStencilState.stencilTestEnable() == compat.stencilTestEnabled()
-                && previous.frontStencil.equals(compat.frontStencil()) && previous.backStencil.equals(compat.backStencil())
-                && previous.matchesAttachments(perAttachmentBlendStates)) {
+        if (previous != null && previous.matches(renderPass, raster, blend, depth, logic, mask)) {
             return previous;
         }
-        return currentState = new PipelineState(raster, blend, depth, logic, mask, renderPass,
-                perAttachmentBlendStates, DepthStencilAttachmentState.from(compat));
+        Cache cache = renderPass == null ? NO_PASS : renderPass.pipelineStates();
+        return currentState = cache.resolve(renderPass, raster, blend, depth, logic, mask);
+    }
+
+    private boolean matches(RenderPass pass, int raster, int blend, int depth, int logic, int mask) {
+        GlCompatState compat = VRenderSystem.getCompatState();
+        return renderPass == pass && assemblyRasterState == raster && blendState_i == blend
+                && depthState_i == depth && logicOp_i == logic && colorMask_i == mask
+                && depthStencilState.stencilTestEnable() == compat.stencilTestEnabled()
+                && frontStencil.equals(compat.frontStencil()) && backStencil.equals(compat.backStencil())
+                && matchesAttachments(perAttachmentBlendStates);
     }
 
     private boolean matchesAttachments(int[] overrides) {
@@ -117,8 +154,8 @@ public class PipelineState {
     final int depthState_i;
     final int colorMask_i;
     final int logicOp_i;
-    private final net.vulkanmod.integration.opengl.GlCompatState.StencilFaceState frontStencil;
-    private final net.vulkanmod.integration.opengl.GlCompatState.StencilFaceState backStencil;
+    private final GlCompatState.StencilFaceState frontStencil;
+    private final GlCompatState.StencilFaceState backStencil;
     private final int hash;
     final int[] attachmentBlendStates;
     final int[] attachmentColorMasks;

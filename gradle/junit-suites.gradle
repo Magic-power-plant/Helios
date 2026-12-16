@@ -365,6 +365,9 @@ isolatedJUnitSuiteWithProperties('glRedirectSampler', [
 isolatedJUnitSuite('glRedirectTexture', [
         '**/TextureRuntimeSemanticRegressionTest.class', '**/TextureWrapperRegressionTest.class'
 ], javaTree('tests/gl-redirect/texture-stubs') + [
+        production('src/main/java/net/vulkanmod/integration/opengl/GlSamplerBindings.java'),
+        production('src/main/java/net/vulkanmod/integration/opengl/shader/GlSamplerType.java'),
+        production('src/main/java/net/vulkanmod/integration/opengl/shader/GlSamplerReflection.java'),
         production('src/main/java/net/vulkanmod/gl/VkGlTexture.java'),
         production('src/main/java/net/vulkanmod/gl/HalfFloat.java'),
         production('src/main/java/net/vulkanmod/integration/opengl/GlFramebufferPlan.java'),
@@ -387,6 +390,9 @@ isolatedJUnitSuite('glRedirectTexture', [
 isolatedJUnitSuite('glRedirectFbo', [
         '**/FramebufferObjectRuntimeRegressionTest.class', '**/FramebufferHelperRegressionTest.class'
 ], javaTree('tests/gl-redirect/fbo-stubs') + javaTree('tests/gl-redirect/framebuffer-helper-stubs') + [
+        production('src/main/java/net/vulkanmod/integration/opengl/GlSamplerBindings.java'),
+        production('src/main/java/net/vulkanmod/integration/opengl/shader/GlSamplerType.java'),
+        production('src/main/java/net/vulkanmod/integration/opengl/shader/GlSamplerReflection.java'),
         production('src/main/java/net/vulkanmod/gl/VkGlFramebuffer.java'),
         production('src/main/java/net/vulkanmod/gl/VkGlRenderbuffer.java'),
         production('src/main/java/net/vulkanmod/gl/GlTextureObjectState.java'),

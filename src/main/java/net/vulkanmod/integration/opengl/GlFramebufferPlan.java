@@ -72,7 +72,7 @@ public final class GlFramebufferPlan {
     public static Selection drawBuffers(boolean defaults,Attachment[] colors,int[] tokens) {
         if(tokens==null||tokens.length>COLOR_SLOTS)return new Selection(null,INVALID_VALUE);
         if(colors==null||colors.length!=(defaults?4:COLOR_SLOTS))return new Selection(null,INVALID_VALUE);
-        Set<Integer> used=new HashSet<>();
+        int used = 0;
         int[] result=new int[COLOR_SLOTS];
         for(int i=0;i<tokens.length;i++) {
             int token=tokens[i];if(token==NONE)continue;
@@ -85,7 +85,9 @@ public final class GlFramebufferPlan {
                     return new Selection(null,INVALID_OPERATION);
                 if(token<COLOR_ATTACHMENT0||token>=COLOR_ATTACHMENT0+COLOR_SLOTS)return new Selection(null,INVALID_ENUM);
             }
-            if(!used.add(token))return new Selection(null,INVALID_OPERATION);
+            int bit = 1 << index(defaults, token);
+            if ((used & bit) != 0) return new Selection(null, INVALID_OPERATION);
+            used |= bit;
             result[i]=token;
         }
         return new Selection(result,0);
@@ -186,6 +188,7 @@ public final class GlFramebufferPlan {
         return null;
     }
     public int[] references(){return physicalByLocation.clone();}
+    public int physicalIndex(int location) { return physicalByLocation[location]; }
     public int[] drawBuffers(){return drawBuffers.clone();}
     /** Vulkan may omit only trailing NONE outputs; interior holes retain their location. */
     public int outputCount(){int n=COLOR_SLOTS;while(n>0&&drawBuffers[n-1]==NONE)n--;return n;}

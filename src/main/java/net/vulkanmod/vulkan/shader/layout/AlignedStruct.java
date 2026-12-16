@@ -27,8 +27,8 @@ public abstract class AlignedStruct {
     }
 
     public void update(long ptr) {
-        for (Uniform uniform : this.uniforms) {
-            uniform.update(ptr);
+        for (int i = 0; i < uniforms.size(); i++) {
+            uniforms.get(i).update(ptr);
         }
     }
 

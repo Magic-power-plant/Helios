@@ -58,6 +58,7 @@ public class VulkanImage {
     private boolean depthCompareLinearFiltering;
 
     private final int[] mipLayouts;
+    private long contentRevision;
     private int uploadCount;
     private int lastUploadCommandBufferIdentity;
     private long lastUploadSubmissionSerial = -1L;
@@ -829,6 +830,7 @@ public class VulkanImage {
 
     /** Swapchain images also own views created by GL framebuffer queries. */
     public void destroyViews() {
+        net.vulkanmod.integration.opengl.GlDrawStateVersion.attachmentStorageChanged();
         vkDestroyImageView(Vulkan.getVkDevice(), this.mainImageView, null);
         this.mainImageView = 0L;
 
@@ -913,11 +915,22 @@ public class VulkanImage {
 
     /** Records an externally performed whole-image transition. */
     public void setCurrentLayout(int currentLayout) {
+        contentRevision++;
         Arrays.fill(this.mipLayouts, currentLayout);
     }
 
     public void setCurrentLayout(int level, int currentLayout) {
+        contentRevision++;
         this.mipLayouts[level] = currentLayout;
+    }
+
+    /** Layout changes cover transfers. Attachment writes can also occur without a transition. */
+    public void markAttachmentUse() {
+        contentRevision++;
+    }
+
+    public long contentRevision() {
+        return contentRevision;
     }
 
     private boolean hasLayout(int layout) {
