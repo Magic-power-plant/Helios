@@ -4,7 +4,8 @@ param(
     [Parameter(Mandatory)][int]$FrameLimit,
     [int]$Frames = 720,
     [string]$Jfr = 'False',
-    [int]$RenderDistance = 6
+    [int]$RenderDistance = 6,
+    [string]$Scene = ''
 )
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
@@ -20,7 +21,11 @@ if (($capture.resolution -join 'x') -ne '960x540' -or $capture.distance -ne $Ren
     $capture.frameLimit -ne $FrameLimit -or $capture.vsync) {
     throw 'Unexpected render settings'
 }
-if ($capture.worldTime -ne 6000 -or $capture.rain -ne 0 -or $capture.warmupFrames -ne 240 -or
+$expectedRain = if ($Scene -eq 'WEATHER') { 1 } else { 0 }
+if ($Scene -and ($capture.experiment.scene -ne $Scene -or $capture.experiment.stageCpuNs.Count -ne $Frames)) {
+    throw "Incomplete renderer experiment $Scene"
+}
+if ($capture.worldTime -ne 6000 -or $capture.rain -ne $expectedRain -or $capture.warmupFrames -ne 240 -or
     $capture.sampleCount -ne $Frames -or $capture.samples.Count -ne $Frames) {
     throw 'Unexpected scene or sample count'
 }

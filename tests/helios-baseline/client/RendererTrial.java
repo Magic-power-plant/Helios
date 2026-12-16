@@ -1,0 +1,125 @@
+package net.vulkanmod.baseline;
+
+import com.mojang.blaze3d.vertex.BufferBuilder;
+import net.minecraft.client.CloudStatus;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.particle.Particle;
+import net.minecraft.client.renderer.LightTexture;
+import net.minecraft.client.renderer.MultiBufferSource;
+import net.minecraft.world.entity.item.ItemEntity;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraftforge.client.event.RenderLevelStageEvent;
+import net.vulkanmod.baseline.mixin.ItemPose;
+import net.vulkanmod.dev.PerformanceProbe;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+
+public enum RendererTrial {
+    PARTICLES, ITEMS, CHESTS, WEATHER, CLOUDS;
+
+    public static final boolean CANDIDATE = "candidate".equals(System.getProperty("helios.baseline.experiment"));
+    private static RendererTrial active;
+    private final List<Particle> particles = new ArrayList<>();
+    private MultiBufferSource.BufferSource buffers;
+    private ItemEntity item;
+    private ChestTrial chests;
+    private long[] cpuNs;
+    private int samples;
+    private int query;
+    private boolean inStage;
+    private long start;
+    public long work;
+    public long hits;
+
+    void prepare(Minecraft mc, int frames) {
+        active = this;
+        cpuNs = new long[frames];
+        mc.options.cloudStatus().set(this == CLOUDS ? CloudStatus.FANCY : CloudStatus.OFF);
+        if (this == PARTICLES) {
+            var sprite = mc.getBlockRenderer().getBlockModel(Blocks.GOLD_BLOCK.defaultBlockState()).getParticleIcon();
+            for (int i = 0; i < 3200; i++) {
+                var particle = new TrialParticle(mc.level, sprite, i);
+                particles.add(particle);
+                mc.particleEngine.add(particle);
+            }
+        }
+        if (this == ITEMS || this == CHESTS) buffers = MultiBufferSource.immediate(new BufferBuilder(512 * 1024));
+        if (this == ITEMS) {
+            item = new ItemEntity(mc.level, 0, 0, 0, new ItemStack(Items.STONE, 64));
+            ((ItemPose) item).trial$setOffset(0.65f);
+        }
+        if (this == CHESTS) chests = new ChestTrial();
+    }
+
+    void pin(Minecraft mc) {
+        mc.player.setXRot(this == CLOUDS ? -58 : 0);
+        mc.level.setRainLevel(this == WEATHER ? 1 : 0);
+    }
+
+    void dispose() {
+        active = null;
+        particles.forEach(Particle::remove);
+        particles.clear();
+        if (chests != null) chests.invalidate();
+        chests = null;
+        buffers = null;
+        item = null;
+    }
+
+    void draw(RenderLevelStageEvent event) {
+        if (event.getStage() != RenderLevelStageEvent.Stage.AFTER_ENTITIES || buffers == null) return;
+        var stack = event.getPoseStack();
+        begin();
+        try {
+            if (this == CHESTS) {
+                chests.render(stack, buffers);
+            } else {
+                var renderer = Minecraft.getInstance().getEntityRenderDispatcher().getRenderer(item);
+                for (int i = 0; i < 160; i++) {
+                    stack.pushPose();
+                    try {
+                        stack.translate(i % 20 - 9.5, -4 + i / 20, 12);
+                        renderer.render(item, 0, 0, stack, buffers, LightTexture.FULL_BRIGHT);
+                    } finally {
+                        stack.popPose();
+                    }
+                }
+            }
+            buffers.endBatch();
+        } finally {
+            end();
+        }
+    }
+
+    public boolean running() { return inStage; }
+
+    public boolean measuring() { return start != 0; }
+
+    public void begin() {
+        if (active != this) return;
+        // Keep the selected implementation through warmup, fence drain and the screenshot.
+        inStage = true;
+        if (!PerformanceProbe.settledSample()) return;
+        query = PerformanceProbe.gpuStart(name());
+        start = System.nanoTime();
+    }
+
+    public void end() {
+        inStage = false;
+        if (!measuring()) return;
+        cpuNs[samples++] = System.nanoTime() - start;
+        start = 0;
+        PerformanceProbe.gpuStop(query);
+    }
+
+    Map<String, Object> result() {
+        if (samples != cpuNs.length || (work == 0 && this != CLOUDS)) {
+            throw new IllegalStateException(name() + " incomplete: samples=" + samples + " work=" + work);
+        }
+        return Map.of("scene", name(), "candidate", CANDIDATE, "stageCpuNs", cpuNs, "work", work, "hits", hits);
+    }
+}

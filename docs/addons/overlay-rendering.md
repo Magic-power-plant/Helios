@@ -16,9 +16,10 @@ There are two explicit stages:
   flushed.
 
 The HUD stage therefore precedes a screen stage in the same frame. Within one
-stage, callbacks run in registration order from a stable core-owned list. A
-callback failure is logged and does not prevent later addon layers from being
-visited.
+stage, callbacks run in registration order from a stable core-owned list. If
+a callback throws, Helios logs the failure, discards commands recorded by
+that callback and continues with subsequent layers. Updates to batch payloads
+and other addon state have their own lifetimes.
 
 `OverlayRenderContext.frameIndex()` is the renderer-owned monotonic frame serial
 for the physical command-recording frame. HUD and SCREEN callbacks dispatched
@@ -77,7 +78,10 @@ the pending payload.
 ## Threading and ownership
 
 - `registerLayer`, layer callbacks, and draw-list use are render/lifecycle
-  operations owned by the Minecraft client thread.
+  operations owned by the Minecraft client thread. Registration from a worker
+  fails with `WRONG_THREAD`. A draw list expires as soon as its callback returns.
+  Using it after return or on a worker throws `IllegalStateException`. Submitting
+  a closed batch or a different owner's batch throws `IllegalArgumentException`.
 - `updateInstances`, `clearInstances`, and `close` are safe from addon worker
   shutdown/update code; native payload retirement is guarded by the batch
   lifetime rules.
@@ -87,8 +91,10 @@ the pending payload.
   API never exposes a `VkImage`, `VkImageView`, descriptor set, command buffer,
   device, queue, fence, or pipeline handle.
 - Close layer subscriptions and batches during addon shutdown. Helios also
-  removes the owner's layer/batch registry during extension shutdown and
-  clears it before renderer shutdown.
+  removes the owner's layer/batch registry during extension shutdown or failed
+  initialization. A retired access reports unavailable and rejects registration
+  and batch creation with `SHUTDOWN`, including after a new initialization with
+  the same addon ID.
 
 ## Clipping and shaders
 
@@ -123,8 +129,10 @@ dynamic bytes, partial image-upload count/bytes, upload queue depth, and CPU
 submission time. With the property disabled, the collector uses a branch-only
 fast path and returns a disabled snapshot.
 
-The development-only smoke harness is enabled with
-`-Dvulkanmod.devOverlaySmoke=true`. Its optional multi-draw and SCREEN coverage
-flags are `-Dvulkanmod.devOverlaySmokeMultiDraw=true` and
-`-Dvulkanmod.devOverlaySmokeScreen=true`; these flags are for validation runs,
-not normal addon operation.
+The development client probe exercises the HUD through the public addon API.
+Run `./tests/helios-baseline/run.ps1 -Run overlay-check -Repeats 1 -Frames 90 -OverlayLifecycle`
+with Vulkan validation layers available. Two intentional exceptions exercise
+initialization and callback failure isolation. The probe checks the draw count
+and marker pixels before resize, at 1040×600 and after a resource reload.
+See the [client probe setup](../../tests/helios-baseline/README.md) for the save
+and launcher requirements.

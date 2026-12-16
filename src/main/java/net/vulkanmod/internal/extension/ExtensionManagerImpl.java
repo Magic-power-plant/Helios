@@ -177,10 +177,8 @@ public final class ExtensionManagerImpl implements ExtensionManager {
             registration.extension.onInitialize(context);
             registration.initialized = true;
         } catch (RuntimeException exception) {
-            // Initialization may have claimed an owner-scoped service before
-            // failing. Release the shader-loader claim even though this
-            // registration never became initialized; a later extension must
-            // not inherit a half-initialized ownership slot.
+            // Failed registrations never reach the normal shutdown loop.
+            net.vulkanmod.internal.overlay.OverlayManager.INSTANCE.shutdownOwner(registration.metadata.id());
             ShaderLoaderManager.shutdownOwner(registration.metadata.id());
             logger.error("Extension '{}' failed during initialization", exception, registration.metadata.id());
         }

@@ -234,11 +234,15 @@ public final class OverlayRenderer {
         lastDrawInstances = 0;
     }
 
+    synchronized boolean isReady() {
+        return pipeline != null && instanceBuffer != null && instanceBuffer.getId() != 0L && quadBuffers != null;
+    }
+
     private boolean ensureInitialized() {
         if (pipeline == null) {
             initialize();
         }
-        return pipeline != null && instanceBuffer != null && quadBuffers != null;
+        return isReady();
     }
 
     private static List<Prepared> prepare(List<OverlayDrawListImpl.Command> commands) {

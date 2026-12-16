@@ -15,6 +15,9 @@ param(
     [switch]$GpuChunkCulling,
     [switch]$SyncValidation,
     [switch]$SweepCamera,
+    [switch]$OverlayLifecycle,
+    [ValidateSet('off', 'control', 'candidate')]
+    [string]$RendererExperiment = 'off',
     [ValidateRange(2, 32)]
     [int]$RenderDistance = 6
 )
@@ -27,6 +30,17 @@ $OutputEncoding = $utf8
 $repo = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
 $root = Join-Path $repo "run/helios-baseline/$Run"
 if ($GpuChunkCulling) { $SyncValidation = $true }
+if ($OverlayLifecycle) {
+    if ($Backend -ne 'vulkan') { throw 'Overlay lifecycle verification requires Vulkan' }
+    $SyncValidation = $true
+}
+if ($RendererExperiment -ne 'off') {
+    if ($Backend -ne 'vulkan' -or $SweepCamera -or $GpuChunkCulling -or $RenderDistance -lt 4) {
+        throw 'Renderer experiments require Vulkan, fixed camera, CPU culling and visible clouds'
+    }
+    $TerrainProfile = $SyncValidation = $Jfr = $true
+    if ($Frames -eq 0) { $Frames = 720 }
+}
 if ($Frames -eq 0) { $Frames = if ($Jfr) { 20000 } else { 720 } }
 
 function Get-SaveManifest([string]$Directory) {
@@ -78,7 +92,7 @@ try {
                 "-PheliosBaselineFrames=$Frames" "-PheliosBaselineJfr=$($Jfr.IsPresent)" `
                 "-PterrainProfile=$($TerrainProfile.IsPresent)" "-PgpuChunkCulling=$($GpuChunkCulling.IsPresent)" `
                 "-PsyncValidation=$($SyncValidation.IsPresent)" "-PbaselineDistance=$RenderDistance" "-PbaselineSweep=$($SweepCamera.IsPresent)" `
-                runClient 2>&1 | Out-File -LiteralPath $log -Encoding UTF8
+                "-PrendererExperiment=$RendererExperiment" "-PoverlayLifecycle=$($OverlayLifecycle.IsPresent)" runClient 2>&1 | Out-File -LiteralPath $log -Encoding UTF8
             $exitCode = $LASTEXITCODE
         } finally {
             $ErrorActionPreference = $previousErrorActionPreference
@@ -87,10 +101,24 @@ try {
             Get-Content -LiteralPath $log -Encoding UTF8 -Tail 40
             throw "Gradle failed in $stage ($exitCode)"
         }
+        if ($OverlayLifecycle) {
+            foreach ($name in 'hud','resized','reloaded') {
+                if (!(Test-Path -LiteralPath "$directory/$name.png")) { throw "Missing overlay checkpoint $name" }
+            }
+        }
+        if ($SyncValidation -and !(Select-String -Path $log -Encoding UTF8 -Pattern 'VULKANMOD_VALIDATION_FINAL warnings=[0-9]+ errors=0 ' -Quiet)) { throw 'Validation did not finish cleanly' }
+        if ($RendererExperiment -ne 'off') {
+            $startup = Get-Content -Raw -Encoding UTF8 -LiteralPath "$directory/startup.json" | ConvertFrom-Json
+            foreach ($scene in 'PARTICLES','ITEMS','CHESTS','WEATHER','CLOUDS') {
+                & "$PSScriptRoot/verify.ps1" -Root "$directory/$scene" -Backend $Backend -FrameLimit $FrameLimit -Frames $Frames -Jfr True -RenderDistance $RenderDistance -Scene $scene
+                if (!(Test-Path -LiteralPath "$directory/${scene}_performance.json")) { throw "Missing profile for $scene" }
+            }
+            $summaries += [ordered]@{ run = $stage; startup = $startup }
+            continue
+        }
         & "$PSScriptRoot/verify.ps1" -Root $directory -Backend $Backend -FrameLimit $FrameLimit -Frames $Frames -Jfr $($Jfr.IsPresent) -RenderDistance $RenderDistance
         if ($TerrainProfile -and !(Test-Path "$directory/terrain_performance.json")) { throw 'Missing terrain profile' }
         if ($GpuChunkCulling -and !(Select-String -Path $log -Encoding UTF8 -SimpleMatch 'GPU_CHUNK_CULLING final state=ACTIVE' -Quiet)) { throw 'GPU culling failed verification' }
-        if ($SyncValidation -and !(Select-String -Path $log -Encoding UTF8 -Pattern 'VULKANMOD_VALIDATION_FINAL warnings=\d+ errors=0\b' -Quiet)) { throw 'Validation did not finish cleanly' }
         $capture = Get-Content -Raw -Encoding UTF8 -LiteralPath "$directory/capture.json" | ConvertFrom-Json
         $summaries += [ordered]@{
             run = $stage
@@ -107,14 +135,18 @@ try {
         throw "Source save changed during baseline run: $snapshot"
     }
     $aggregate = [ordered]@{}
-    foreach ($metric in 'medianFrameMs', 'p95FrameMs', 'meanFrameMs', 'medianFps', 'meanAllocatedBytes') {
-        $aggregate[$metric] = Get-Median @($summaries | ForEach-Object { [double]$_.summary.$metric })
+    if ($RendererExperiment -eq 'off') {
+        foreach ($metric in 'medianFrameMs', 'p95FrameMs', 'meanFrameMs', 'medianFps', 'meanAllocatedBytes') {
+            $aggregate[$metric] = Get-Median @($summaries | ForEach-Object { [double]$_.summary.$metric })
+        }
     }
     $result = [ordered]@{
         revision = (git rev-parse HEAD)
         changes = @(git status --short -- build.gradle gradle/client-probes.gradle src tests/helios-baseline tests/jfr)
         snapshotRun = $SnapshotRun
         repeats = $Repeats
+        rendererExperiment = $RendererExperiment
+        overlayLifecycle = $OverlayLifecycle.IsPresent
         backend = $Backend
         frameLimit = $FrameLimit
         frames = $Frames

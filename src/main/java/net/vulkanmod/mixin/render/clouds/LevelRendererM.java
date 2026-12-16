@@ -48,7 +48,12 @@ public abstract class LevelRendererM {
         ci.cancel();
     }
 
-    @Inject(method = "allChanged", at = @At("RETURN"))
+    @Inject(method = "tick", at = @At("RETURN"))
+    private void vulkanmod$evictIdleClouds(CallbackInfo ci) {
+        if (vulkanmod$cloudRenderer != null) vulkanmod$cloudRenderer.evictIdle(ticks);
+    }
+
+    @Inject(method = {"allChanged", "setLevel", "close"}, at = @At("HEAD"))
     private void onAllChanged(CallbackInfo ci) {
         if (this.vulkanmod$cloudRenderer != null) {
             this.vulkanmod$cloudRenderer.resetBuffer();

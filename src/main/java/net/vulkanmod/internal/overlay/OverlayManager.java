@@ -63,36 +63,36 @@ public final class OverlayManager {
     private synchronized OverlayRenderAccess accessFor(String ownerId) {
         String normalized = requireOwnerId(ownerId);
         OwnerState owner = owners.computeIfAbsent(normalized, ignored -> new OwnerState());
-        return new Access(normalized);
+        return new Access(normalized, owner);
     }
 
     public synchronized boolean isAvailable() {
-        return runtimeReady && !shuttingDown;
+        return runtimeReady && !shuttingDown && OverlayRenderer.INSTANCE.isReady();
     }
 
-    public synchronized EventSubscription register(String ownerId, OverlayStage stage, OverlayLayer layer) {
+    private synchronized EventSubscription register(Access access, OverlayStage stage, OverlayLayer layer) {
+        access.requireActive();
+        if (!com.mojang.blaze3d.systems.RenderSystem.isOnRenderThread()) {
+            throw new GpuResourceException(GpuResourceFailure.WRONG_THREAD, "Register overlay layers on the render thread");
+        }
         Objects.requireNonNull(stage, "stage cannot be null");
         Objects.requireNonNull(layer, "layer cannot be null");
-        OwnerState owner = owners.computeIfAbsent(ownerId, ignored -> new OwnerState());
-        LayerEntry entry = new LayerEntry(ownerId, stage, layer, owner);
-        owner.layers.get(stage).add(entry);
+        LayerEntry entry = new LayerEntry(access.ownerId, stage, layer, access.owner);
+        access.owner.layers.get(stage).add(entry);
         orderedLayers.get(stage).add(entry);
         return entry;
     }
 
-    public OverlayBatch create(String ownerId, OverlayBatchDescriptor descriptor) {
+    private synchronized OverlayBatch create(Access access, OverlayBatchDescriptor descriptor) {
+        access.requireActive();
         Objects.requireNonNull(descriptor, "descriptor cannot be null");
         if (!isAvailable()) {
             throw new GpuResourceException(GpuResourceFailure.SERVICE_UNAVAILABLE,
                     "Overlay rendering is unavailable before renderer readiness or after shutdown");
         }
-        ManagedGpuResourceManager.validateOverlayTexture(ownerId, descriptor.texture());
-        OwnerState owner;
-        synchronized (this) {
-            owner = owners.computeIfAbsent(ownerId, ignored -> new OwnerState());
-        }
-        OverlayBatchImpl batch = new OverlayBatchImpl(this, ownerId, descriptor);
-        owner.batches.add(batch);
+        ManagedGpuResourceManager.validateOverlayTexture(access.ownerId, descriptor.texture());
+        OverlayBatchImpl batch = new OverlayBatchImpl(this, access.ownerId, descriptor);
+        access.owner.batches.add(batch);
         return batch;
     }
 
@@ -109,7 +109,7 @@ public final class OverlayManager {
         OverlayRenderContext context = new OverlayRenderContext(
                 window.getWidth(), window.getHeight(), window.getGuiScaledWidth(), window.getGuiScaledHeight(),
                 (float) window.getGuiScale(), partialTick, frameIndex, mouseX, mouseY);
-        OverlayDrawListImpl drawList = new OverlayDrawListImpl();
+        List<OverlayDrawListImpl.Command> commands = new ArrayList<>();
         if (metricsFrame != frameIndex) {
             metricsFrame = frameIndex;
             metrics.beginFrame();
@@ -122,15 +122,20 @@ public final class OverlayManager {
             if (entry.closed) {
                 continue;
             }
+            OverlayDrawListImpl drawList = new OverlayDrawListImpl(entry.ownerId, commands);
+            int checkpoint = commands.size();
             try {
                 entry.layer.render(context, drawList);
             } catch (Throwable throwable) {
+                commands.subList(checkpoint, commands.size()).clear();
                 Initializer.LOGGER.error("Helios overlay layer failed for owner {} at stage {}",
                         entry.ownerId, stage, throwable);
+            } finally {
+                drawList.finish();
             }
         }
-        if (!drawList.commands().isEmpty()) {
-            OverlayRenderer.INSTANCE.render(context, drawList.commands(), metrics);
+        if (!commands.isEmpty()) {
+            OverlayRenderer.INSTANCE.render(context, commands, metrics);
         }
         metrics.endFrame();
     }
@@ -158,9 +163,6 @@ public final class OverlayManager {
         OwnerState owner = owners.get(batch.ownerId());
         if (owner != null) {
             owner.batches.remove(batch);
-            if (owner.layers.values().stream().allMatch(List::isEmpty) && owner.batches.isEmpty()) {
-                owners.remove(batch.ownerId());
-            }
         }
     }
 
@@ -238,24 +240,35 @@ public final class OverlayManager {
 
     private final class Access implements OverlayRenderAccess {
         private final String ownerId;
+        private final OwnerState owner;
 
-        private Access(String ownerId) {
+        private Access(String ownerId, OwnerState owner) {
             this.ownerId = ownerId;
+            this.owner = owner;
+        }
+
+        // The same addon id may be initialized again. Old contexts cannot attach to its new registry.
+        private void requireActive() {
+            if (shuttingDown || owners.get(ownerId) != owner) {
+                throw new GpuResourceException(GpuResourceFailure.SHUTDOWN, "Overlay owner has shut down: " + ownerId);
+            }
         }
 
         @Override
         public boolean isAvailable() {
-            return OverlayManager.this.isAvailable();
+            synchronized (OverlayManager.this) {
+                return owners.get(ownerId) == owner && OverlayManager.this.isAvailable();
+            }
         }
 
         @Override
         public EventSubscription registerLayer(OverlayStage stage, OverlayLayer layer) {
-            return OverlayManager.this.register(ownerId, stage, layer);
+            return OverlayManager.this.register(this, stage, layer);
         }
 
         @Override
         public OverlayBatch createBatch(OverlayBatchDescriptor descriptor) {
-            return OverlayManager.this.create(ownerId, descriptor);
+            return OverlayManager.this.create(this, descriptor);
         }
 
         @Override

@@ -54,4 +54,12 @@ run/helios-baseline/<Run>/
 - `p95FrameMs`：帧间隔 P95；
 - `meanAllocatedBytes`：每帧 Render thread 平均分配量。
 
-原始样本保留 `renderThreadCpuNs`，但当前 Windows JVM 的 ThreadMXBean CPU 时间分辨率为 `15.625ms`，不进入汇总。该基线不包含 GPU timer query，不能把整帧时间当作纯 GPU 渲染时间。
+原始样本保留 `renderThreadCpuNs`。当前 Windows JVM 的 ThreadMXBean CPU 时间分辨率为 `15.625ms`，比较时使用整段均值。普通基线默认关闭 GPU 时间戳，Vulkan 可用 `-TerrainProfile` 开启分段测量。
+
+## 其他渲染器与 Addon API
+
+`-RendererExperiment control` 和 `-RendererExperiment candidate` 在独立的探针进程中比较启动图集、粒子、掉落物、静态箱体网格、雨和云层。使用 Vulkan、固定相机、至少 4 区块视距，自动开启同步验证、分段时间戳与 JFR。默认每场景预热 240 帧、采样 720 帧。运行前将 Khronos 验证层所在目录加入 Vulkan loader 搜索路径。
+
+`-OverlayLifecycle` 可单独运行，也可追加在上述实验之后。该验证在采样结束后模拟一次插件初始化失败和一次 HUD 回调异常，日志会包含两条预期的异常堆栈。探针检查跨插件、跨线程、回调过期、失败隔离与实际绘制，保存 `hud.png`、`resized.png`、`reloaded.png`。
+
+每次使用新的运行名。每轮目录下的 `startup.json` 记录启动时间和图集布局摘要，五个场景分别写入同名子目录，并在每轮根目录生成 `<场景>_performance.json`。对比脚本调用 JDK 17 的 JFR 分析器，仅统计正式采样窗口内的 GC 暂停，使用 Python 3 与 Pillow 比较截图。完整命令和实测数据见[阶段 6 报告](RENDERERS-2026-12-16.md)。

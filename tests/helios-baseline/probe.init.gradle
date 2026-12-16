@@ -19,6 +19,19 @@ allprojects {
         def directory = project.file("run/helios-baseline/$run/$backend-$repeat").canonicalFile
         def probe = project.sourceSets.getByName('heliosBaselineProbe')
         def client = project.minecraft.runs.client
+        if ((project.findProperty('overlayLifecycle') ?: 'false').toBoolean()) {
+            client.property('helios.baseline.overlayLifecycle', 'true')
+            client.property('vulkanmod.debug.overlayMetrics', 'true')
+        }
+        def variant = project.findProperty('rendererExperiment') ?: 'off'
+        if (variant != 'off') {
+            if (!(variant in ['control', 'candidate']) || !profile || backend != 'vulkan') {
+                throw new GradleException('Renderer experiments require Vulkan and terrainProfile')
+            }
+            client.args '--mixin.config', 'helios.experiments.mixins.json'
+            client.property('helios.baseline.experiment', variant)
+            client.property('vulkanmod.performance.cloudLod', (variant == 'candidate').toString())
+        }
         client.workingDirectory = directory
         client.mods.getByName('vulkanmod').source(probe)
         def compatibilityMod = client.mods.findByName('vulkanmod_fws')

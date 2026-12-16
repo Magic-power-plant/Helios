@@ -12,6 +12,7 @@ import net.minecraft.world.level.levelgen.WorldOptions;
 import net.minecraft.world.level.levelgen.presets.WorldPresets;
 import net.minecraft.world.phys.Vec3;
 import net.minecraftforge.api.distmarker.Dist;
+import net.minecraftforge.client.event.RenderLevelStageEvent;
 import net.minecraftforge.event.TickEvent;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.ModList;
@@ -40,7 +41,8 @@ import java.util.TreeMap;
 
 @Mod.EventBusSubscriber(modid = "vulkanmod", value = Dist.CLIENT)
 public final class HeliosBaseline {
-    private enum Phase { TITLE, LOAD, SETTLE, MEASURE, DRAIN, DONE }
+    private enum Phase { TITLE, LOAD, SETTLE, MEASURE, DRAIN, LIFECYCLE, DONE }
+    private static OverlayLifecycle lifecycle;
 
     private static final Logger LOGGER = LogManager.getLogger("HeliosBaseline");
     private static final String WORLD = "Baseline";
@@ -50,6 +52,9 @@ public final class HeliosBaseline {
     private static final int SAMPLES = Integer.getInteger("helios.baseline.frames", 720);
     private static final int FRAME_LIMIT = Integer.getInteger("helios.baseline.frameLimit", 240);
     private static final boolean SWEEP = Boolean.getBoolean("helios.baseline.sweep");
+    private static final boolean EXPERIMENT = System.getProperty("helios.baseline.experiment") != null;
+    private static RendererTrial trial;
+    private static Path output = ROOT;
     private static final long DEADLINE = System.nanoTime() + Duration.ofMinutes(6).toNanos();
     private static final com.sun.management.ThreadMXBean THREADS =
             (com.sun.management.ThreadMXBean) ManagementFactory.getThreadMXBean();
@@ -71,6 +76,21 @@ public final class HeliosBaseline {
     private record Sample(int index, long intervalNs, long renderThreadCpuNs, long allocatedBytes) {}
 
     @SubscribeEvent
+    public static void render(RenderLevelStageEvent event) {
+        if (trial != null) trial.draw(event);
+    }
+
+    private static void prepareTrial(Minecraft mc, RendererTrial scene) throws Exception {
+        trial = scene;
+        output = Files.createDirectory(ROOT.resolve(scene.name()));
+        scene.prepare(mc, SAMPLES);
+        samples.clear();
+        evidence.clear();
+        frame = 0;
+        phase = Phase.SETTLE;
+    }
+
+    @SubscribeEvent
     public static void tick(TickEvent.RenderTickEvent event) throws Exception {
         if (event.phase != TickEvent.Phase.END || phase == Phase.DONE) return;
         Minecraft mc = Minecraft.getInstance();
@@ -86,6 +106,9 @@ public final class HeliosBaseline {
             case TITLE -> {
                 if (!(mc.screen instanceof TitleScreen)) return;
                 validateLaunch(mc);
+                if (EXPERIMENT) {
+                    Files.writeString(ROOT.resolve("startup.json"), new GsonBuilder().setPrettyPrinting().create().toJson(AtlasTrial.finish()));
+                }
                 phase = Phase.LOAD;
                 if (Files.exists(ROOT.resolve("saves").resolve(WORLD).resolve("level.dat"))) {
                     mc.createWorldOpenFlows().loadLevel(mc.screen, WORLD);
@@ -97,18 +120,19 @@ public final class HeliosBaseline {
             case LOAD -> {
                 if (mc.player == null || mc.level == null || mc.screen != null) return;
                 prepareScene(mc);
+                if (EXPERIMENT) prepareTrial(mc, RendererTrial.PARTICLES);
                 settleUntil = System.nanoTime() + Duration.ofSeconds(8).toNanos();
                 phase = Phase.SETTLE;
             }
             case SETTLE -> {
                 pinCamera(mc);
                 if (System.nanoTime() < settleUntil) return;
-                if (PerformanceProbe.ENABLED) PerformanceProbe.arm("terrain");
+                if (PerformanceProbe.ENABLED) PerformanceProbe.arm(trial == null ? "terrain" : trial.name());
                 previousFrame = now;
                 previousCpu = cpu;
                 previousAllocation = allocation;
                 frame = 0;
-                JfrRecorder.start(ROOT, "helios.baseline.jfr", BACKEND, WARMUP, SAMPLES);
+                JfrRecorder.start(output, "helios.baseline.jfr", BACKEND, WARMUP, SAMPLES);
                 phase = Phase.MEASURE;
             }
             case MEASURE -> {
@@ -131,6 +155,13 @@ public final class HeliosBaseline {
             case DRAIN -> {
                 pinCamera(mc);
                 if (PerformanceProbe.complete()) finish(mc);
+            }
+            case LIFECYCLE -> {
+                if (lifecycle.tick(mc, ROOT)) {
+                    lifecycle.close();
+                    phase = Phase.DONE;
+                    mc.stop();
+                }
             }
         }
     }
@@ -179,11 +210,13 @@ public final class HeliosBaseline {
     private static void pinCamera(Minecraft mc) {
         mc.player.setYRot(SWEEP ? frame * 0.5f : 0);
         mc.player.setXRot(30);
+        if (trial != null) trial.pin(mc);
         mc.player.setDeltaMovement(Vec3.ZERO);
     }
 
     private static void finish(Minecraft mc) throws Exception {
         phase = Phase.DONE;
+        if (trial != null) evidence.put("experiment", trial.result());
         evidence.put("gpuChunkCulling", Boolean.getBoolean("vulkanmod.gpuChunkCulling"));
         evidence.put("syncValidation", Boolean.getBoolean("vulkanmod.syncValidation"));
         evidence.put("sweepCamera", SWEEP);
@@ -221,10 +254,26 @@ public final class HeliosBaseline {
 
         try (var image = vulkan ? ScreenshotUtil.takeScreenshot(Renderer.getInstance().getSwapChain())
                 : Screenshot.takeScreenshot(mc.getMainRenderTarget())) {
-            image.writeToFile(ROOT.resolve("world.png"));
+            image.writeToFile(output.resolve("world.png"));
         }
-        Files.writeString(ROOT.resolve("capture.json"), new GsonBuilder().setPrettyPrinting().create().toJson(evidence));
-        mc.stop();
+        Files.writeString(output.resolve("capture.json"), new GsonBuilder().setPrettyPrinting().create().toJson(evidence));
+        if (trial != null) {
+            int next = trial.ordinal() + 1;
+            trial.dispose();
+            trial = null;
+            if (next < RendererTrial.values().length) {
+                prepareTrial(mc, RendererTrial.values()[next]);
+                settleUntil = System.nanoTime() + Duration.ofSeconds(2).toNanos();
+                return;
+            }
+        }
+        if (Boolean.getBoolean("helios.baseline.overlayLifecycle")) {
+            mc.options.hideGui = false;
+            lifecycle = new OverlayLifecycle();
+            phase = Phase.LIFECYCLE;
+        } else {
+            mc.stop();
+        }
     }
 
     private static Map<String, Double> summarize(List<Sample> values) {

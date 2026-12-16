@@ -34,6 +34,7 @@ tasks.named('compileEmbeddiumBaselineProbeJava', JavaCompile) {
 
 clientProbe('glEntryProbe', 'tests/gl-entry/client')
 clientProbe('heliosBaselineProbe', 'tests/helios-baseline/client')
+sourceSets.heliosBaselineProbe.resources.srcDir('tests/helios-baseline/resources')
 clientProbe('renderBaselineProbe', 'tests/render-baseline/client', [file('libs/ldlib-forge-1.20.1-1.0.52.a.jar')])
 clientProbe('integrationProbe', 'tests/render-integrations/client')
 clientProbe('fancyDiagnosticProbe', 'tests/fancymenu-diagnostic/java')

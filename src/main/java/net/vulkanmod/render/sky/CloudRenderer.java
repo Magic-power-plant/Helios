@@ -13,6 +13,7 @@ import net.minecraft.server.packs.resources.Resource;
 import net.minecraft.server.packs.resources.ResourceManager;
 import net.minecraft.util.Mth;
 import net.minecraft.world.phys.Vec3;
+import net.vulkanmod.dev.PerformanceProbe;
 import net.vulkanmod.render.PipelineManager;
 import net.vulkanmod.render.VBO;
 import net.vulkanmod.vulkan.Renderer;
@@ -25,7 +26,6 @@ import org.lwjgl.opengl.GL11;
 import org.lwjgl.system.MemoryUtil;
 
 import java.io.IOException;
-import java.nio.ByteBuffer;
 
 public class CloudRenderer {
     private static final ResourceLocation TEXTURE_LOCATION = ResourceLocation.parse("textures/environment/clouds.png");
@@ -52,14 +52,23 @@ public class CloudRenderer {
 
     private CloudStatus prevCloudsType;
 
-    private boolean generateClouds;
+    private static final boolean DISTANT_LOD = Boolean.getBoolean("vulkanmod.devMode")
+            && Boolean.getBoolean("vulkanmod.performance.cloudLod");
+    private int prevDistance;
+    private int lastDrawTick;
+    private int vertexCount;
     private VBO cloudBuffer;
 
     public CloudRenderer() {
         loadTexture();
     }
 
+    public void evictIdle(int tick) {
+        if (cloudBuffer != null && tick - lastDrawTick >= 200) resetBuffer();
+    }
+
     public void loadTexture() {
+        resetBuffer();
         this.cloudGrid = createCloudGrid(TEXTURE_LOCATION);
     }
 
@@ -86,7 +95,10 @@ public class CloudRenderer {
             yState = Y_INSIDE_CLOUDS;
         }
 
+        lastDrawTick = (int) ticks;
+        int distance = Mth.ceil(Math.min(minecraft.options.getEffectiveRenderDistance(), 128) * 16.0F / CELL_WIDTH);
         if (centerCellX != this.prevCloudX || centerCellZ != this.prevCloudZ
+                || distance != this.prevDistance
                 || (minecraft.options.getCloudsType() != this.prevCloudsType)
                 || (this.prevCloudY != yState)
                 || this.cloudBuffer == null) {
@@ -94,30 +106,13 @@ public class CloudRenderer {
             this.prevCloudZ = centerCellZ;
             this.prevCloudsType = minecraft.options.getCloudsType();
             this.prevCloudY = yState;
-            this.generateClouds = true;
-        }
-
-        if (this.generateClouds) {
-            this.generateClouds = false;
-            if (this.cloudBuffer != null) {
-                this.cloudBuffer.close();
-            }
-
+            this.prevDistance = distance;
             this.resetBuffer();
-
-            MeshUploadData cloudsMesh = this.buildClouds(Tesselator.getInstance(), centerCellX, centerCellZ, centerY);
-
-            if (cloudsMesh == null) {
-                return;
-            }
-
-            this.cloudBuffer = new VBO(true);
-            this.cloudBuffer.upload(cloudsMesh);
+            this.buildClouds(Tesselator.getInstance(), centerCellX, centerCellZ, centerY, distance);
         }
 
-        if (this.cloudBuffer == null) {
-            return;
-        }
+        if (vertexCount == 0) return;
+        PerformanceProbe.count(PerformanceProbe.Count.CLOUD_VERTICES, vertexCount);
 
         float xTranslation = (float) (centerX - (centerCellX * CELL_WIDTH));
         float yTranslation = (float) (centerY);
@@ -180,17 +175,16 @@ public class CloudRenderer {
         if (this.cloudBuffer != null) {
             this.cloudBuffer.close();
             this.cloudBuffer = null;
+            this.vertexCount = 0;
         }
     }
 
-    private MeshUploadData buildClouds(Tesselator tesselator, int centerCellX, int centerCellZ, double cloudY) {
+    private void buildClouds(Tesselator tesselator, int centerCellX, int centerCellZ, double cloudY, int renderDistance) {
         final float upFaceBrightness = 1.0f;
         final float xDirBrightness = 0.9f;
         final float downFaceBrightness = 0.7f;
         final float zDirBrightness = 0.8f;
 
-        int cloudRange = Math.min(Minecraft.getInstance().options.getEffectiveRenderDistance() * 16, 128 * 16);
-        int renderDistance = Mth.ceil(cloudRange / 12.0F);
         boolean insideClouds = this.prevCloudY == Y_INSIDE_CLOUDS;
         boolean fancyClouds = this.prevCloudsType == CloudStatus.FANCY;
 
@@ -223,6 +217,9 @@ public class CloudRenderer {
                         putVertex(bufferBuilder, x + CELL_WIDTH, 0.0f, z +       0.0f, color);
                         putVertex(bufferBuilder, x + CELL_WIDTH, 0.0f, z + CELL_WIDTH, color);
                     }
+
+                    // Preserve both horizontal surfaces and the volume around the camera.
+                    if (DISTANT_LOD && !insideClouds && cellX * cellX + cellZ * cellZ > 16) continue;
 
                     if ((renderFaces & DIR_POS_X_BIT) != 0 && (x < 1.0f || insideClouds)) {
                         final int color = ColorUtil.ARGB.multiplyRGB(baseColor, xDirBrightness);
@@ -283,31 +280,21 @@ public class CloudRenderer {
         }
 
         BufferBuilder.RenderedBuffer renderedBuffer = bufferBuilder.end();
+        VBO next = new VBO(true);
         try {
-            BufferBuilder.DrawState drawState = renderedBuffer.drawState();
-            return MeshUploadData.owned(
-                    new MeshUploadData.DrawState(
-                            drawState.format(),
-                            drawState.vertexCount(),
-                            drawState.indexCount(),
-                            drawState.mode(),
-                            drawState.indexType(),
-                            drawState.indexOnly(),
-                            drawState.sequentialIndex()
-                    ),
-                    vulkanmod$copyBuffer(renderedBuffer.vertexBuffer()),
-                    drawState.sequentialIndex() || drawState.indexOnly() ? null : vulkanmod$copyBuffer(renderedBuffer.indexBuffer())
-            );
+            BufferBuilder.DrawState state = renderedBuffer.drawState();
+            // VBO.upload copies these sequential quads before the builder's slice is released.
+            next.upload(MeshUploadData.borrowed(new MeshUploadData.DrawState(state.format(), state.vertexCount(),
+                    state.indexCount(), state.mode(), state.indexType(), state.indexOnly(), state.sequentialIndex()),
+                    renderedBuffer.vertexBuffer(), null));
+            vertexCount = state.vertexCount();
+            cloudBuffer = next;
+        } catch (RuntimeException | Error failure) {
+            next.close();
+            throw failure;
         } finally {
             renderedBuffer.release();
         }
-    }
-
-    private static ByteBuffer vulkanmod$copyBuffer(ByteBuffer source) {
-        ByteBuffer copy = MemoryUtil.memAlloc(source.remaining());
-        copy.put(source.duplicate());
-        copy.flip();
-        return copy;
     }
 
     private static void putVertex(BufferBuilder bufferBuilder, float x, float y, float z, int color) {
@@ -327,8 +314,7 @@ public class CloudRenderer {
         try {
             Resource resource = resourceManager.getResourceOrThrow(textureLocation);
 
-            try (var inputStream = resource.open()) {
-                NativeImage image = NativeImage.read(inputStream);
+            try (var inputStream = resource.open(); NativeImage image = NativeImage.read(inputStream)) {
 
                 int width = image.getWidth();
                 int height = image.getHeight();
