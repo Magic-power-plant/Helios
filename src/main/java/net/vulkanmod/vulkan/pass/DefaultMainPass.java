@@ -12,7 +12,6 @@ import net.vulkanmod.vulkan.texture.VTextureSelector;
 import net.vulkanmod.vulkan.texture.VulkanImage;
 import org.lwjgl.system.MemoryStack;
 import org.lwjgl.vulkan.VkCommandBuffer;
-import org.lwjgl.vulkan.VkRect2D;
 
 import static org.lwjgl.vulkan.KHRSwapchain.VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
 import static org.lwjgl.vulkan.VK10.*;
@@ -69,14 +68,8 @@ public class DefaultMainPass implements MainPass {
         VulkanImage colorAttachment = framebuffer.getColorAttachment();
         colorAttachment.transitionImageLayout(stack, commandBuffer, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
 
+        // Renderer.beginRenderPass sets the full viewport and scissor on a pass change.
         Renderer.getInstance().beginRenderPass(this.mainRenderPass, framebuffer);
-
-        Renderer.setViewport(0, 0, framebuffer.getWidth(), framebuffer.getHeight(), stack);
-
-        VkRect2D.Buffer pScissor = framebuffer.scissor(stack);
-        { long commandStart = net.vulkanmod.dev.PerformanceProbe.start(net.vulkanmod.dev.PerformanceProbe.Cpu.COMMAND_SCISSOR);
-        try { if (net.vulkanmod.dev.Phase4Commands.ENABLED) net.vulkanmod.dev.Phase4Commands.vkCmdSetScissor(commandBuffer, 0, pScissor); else vkCmdSetScissor(commandBuffer, 0, pScissor); }
-        finally { net.vulkanmod.dev.PerformanceProbe.stop(net.vulkanmod.dev.PerformanceProbe.Cpu.COMMAND_SCISSOR, commandStart); } }
     }
 
     @Override
@@ -92,8 +85,6 @@ public class DefaultMainPass implements MainPass {
         SwapChain framebuffer = Renderer.getInstance().getSwapChain();
         framebuffer.getColorAttachment().transitionImageLayout(stack, commandBuffer, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
         Renderer.getInstance().beginRenderPass(this.auxRenderPass, framebuffer);
-        Renderer.setViewport(0, 0, framebuffer.getWidth(), framebuffer.getHeight(), stack);
-        Renderer.resetScissor();
     }
 
     @Override
@@ -101,9 +92,11 @@ public class DefaultMainPass implements MainPass {
         Renderer.getInstance().endRenderPass(commandBuffer);
         Renderer.getInstance().recordSafeDevCaptureBeforePresent(commandBuffer);
 
-        try (MemoryStack stack = MemoryStack.stackPush()) {
-            SwapChain framebuffer = Renderer.getInstance().getSwapChain();
-            framebuffer.getColorAttachment().transitionImageLayout(stack, commandBuffer, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
+        if (!net.vulkanmod.dev.PerformanceProbe.OFFSCREEN) {
+            try (MemoryStack stack = MemoryStack.stackPush()) {
+                SwapChain framebuffer = Renderer.getInstance().getSwapChain();
+                framebuffer.getColorAttachment().transitionImageLayout(stack, commandBuffer, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
+            }
         }
 
         net.vulkanmod.dev.PerformanceProbe.gpuEnd(commandBuffer, Renderer.getCurrentFrame());
@@ -140,11 +133,6 @@ public class DefaultMainPass implements MainPass {
 
         Renderer.getInstance().endRenderPass(commandBuffer);
         Renderer.getInstance().beginRenderPass(this.auxRenderPass, swapChain);
-
-        try (MemoryStack stack = MemoryStack.stackPush()) {
-            Renderer.setViewport(0, 0, swapChain.getWidth(), swapChain.getHeight(), stack);
-            Renderer.resetScissor();
-        }
     }
 
     @Override

@@ -27,6 +27,8 @@ public class Config {
 
     public int ambientOcclusion = 1;
     public int frameQueueSize = 2;
+    /** Zero selects the surface default. Four requests at least four images where supported. */
+    public int swapchainImages = 0;
     public int builderThreads = 0;
 
     public boolean backFaceCulling = true;
@@ -69,6 +71,7 @@ public class Config {
                     root = JsonParser.parseString(root.getAsString());
                 }
                 config = GSON.fromJson(root, Config.class);
+                if (config != null && config.swapchainImages != 4) config.swapchainImages = 0;
             }
             catch (IOException | JsonParseException exception) {
                 throw new RuntimeException(exception.getMessage());

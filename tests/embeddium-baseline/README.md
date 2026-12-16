@@ -27,9 +27,14 @@
 
 # JFR 对照，默认 240 帧预热 + 20,000 帧正式采样
 ./tests/embeddium-baseline/run.ps1 -Run embeddium-jfr-20261215 -Repeats 3 -FrameLimit 260 -Jfr
+
+# 独立 GPU 计时，使用 OpenGL GL_TIME_ELAPSED 包围 GameRenderer.render
+./tests/embeddium-baseline/run.ps1 -Run embeddium-gpu-20261216 -Repeats 3 -FrameLimit 260 -Frames 2400 -GpuTiming
 ```
 
 `-Jfr` 开启 JFR；不指定 `-Frames` 时自动使用 `20000`，普通基线仍默认 `720`。JFR 配置与离线分析见 [tests/jfr/README.md](../jfr/README.md)。
+
+`-GpuTiming` 启用仅测试模组使用的 Mixin 与 OpenGL timer query，不改变 Embeddium 渲染逻辑。GPU 结果写入 `capture.json` 的 `gpuTiming`，范围为 `GameRenderer.render`。计时运行会引入少量探针开销，应与 Helios 的独立 `-FrameTiming` 运行比较，不与无计时 JFR 基线混用。
 
 `-FrameLimit` 默认 `240`；`260` 是 Minecraft 的不限帧设置。与 Helios 对照时应显式使用相同值。
 
@@ -62,6 +67,6 @@ run/embeddium-baseline/<Run>/
 - `p95FrameMs`：帧间隔 P95；
 - `meanAllocatedBytes`：每帧 Render thread 平均分配量。
 
-原始样本保留 `renderThreadCpuNs`，但当前 Windows JVM 的 ThreadMXBean CPU 时间分辨率为 `15.625ms`，不适合作为每帧 CPU 指标，因此不进入汇总。基线不包含 GPU timer query，不能把整帧时间当作纯 GPU 渲染时间。这些指标适合比较同一硬件、驱动、存档、分辨率和设置下的相对变化。
+原始样本保留 `renderThreadCpuNs`，但当前 Windows JVM 的 ThreadMXBean CPU 时间分辨率为 `15.625ms`，不适合作为每帧 CPU 指标，因此不进入汇总。开启 `-GpuTiming` 后，`gpuTiming` 提供 OpenGL GPU 渲染中位数、P95 与均值；未开启时不能把整帧时间当作纯 GPU 渲染时间。这些指标适合比较同一硬件、驱动、存档、分辨率和设置下的相对变化。
 
 首次正式采样报告见 [BASELINE-2026-12-15.md](BASELINE-2026-12-15.md)。

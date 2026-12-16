@@ -6,9 +6,11 @@
 
 - `net/vulkanmod/baseline/JfrRecorder.java`：由两套客户端探针共用，在世界加载并稳定后启动记录，在正式采样结束后停止。
 - `JfrAnalyzer.java`：使用 JDK 17 的 `jdk.jfr.consumer` API 读取记录，只分析 `SAMPLE_START` 到 `SAMPLE_STOP` 之间的窗口。
+- Embeddium 的 `GlGpuTimerProbe` 与 `GameRendererGpuTiming` 仅用于独立 GPU 计时运行，不参与普通 JFR 基线。
 - `COMPARISON-2026-12-15.md`：2026-12-15 的同机器、同存档、同设置对照报告。
 - `COMPARISON-2026-12-16.md`：2026-12-16 早期提交的同场景对照报告，包含 native 调用链分解与区段图反馈循环计数器复核。
-- `COMPARISON-2026-12-16-adc08af.md`：当前提交 `adc08af` 的 Helios Vulkan 与 Embeddium 对照，包含 JFR 热点、CPU/GPU 分段和分配调用链复核。
+- `COMPARISON-2026-12-16-adc08af.md`：`adc08af` 的 Helios Vulkan 与 Embeddium 对照，包含 JFR 热点、CPU/GPU 分段和分配调用链复核。
+- `COMPARISON-2026-12-16-2b3bc14.md`：当前提交 `2b3bc14` 的双端 JFR 与独立 GPU 计时对照。
 
 ## 采样配置
 
@@ -30,6 +32,10 @@ JFR 文件保存在每轮目录的 `benchmark.jfr`，SHA-256、起止时间和�
 ```powershell
 ./tests/helios-baseline/run.ps1 -Run helios-jfr-20261215 -Repeats 3 -FrameLimit 260 -Jfr
 ./tests/embeddium-baseline/run.ps1 -Run embeddium-jfr-20261215 -Repeats 3 -FrameLimit 260 -Jfr
+
+# 独立 GPU 对照（不与无计时 JFR 帧时间混用）
+./tests/helios-baseline/run.ps1 -Run helios-gpu-20261216 -Repeats 3 -FrameLimit 260 -Frames 2400 -FrameTiming
+./tests/embeddium-baseline/run.ps1 -Run embeddium-gpu-20261216 -Repeats 3 -FrameLimit 260 -Frames 2400 -GpuTiming
 ```
 
 ## 离线分析
@@ -49,7 +55,7 @@ java --add-modules jdk.jfr tests/jfr/JfrAnalyzer.java `
 输出为 JSON，包含：
 
 - 正式采样窗口时长和阶段标记；
-- Render thread 的可运行 CPU 样本、线程分布和顶层方法；
+- Render thread 的可运行 CPU 样本、线程分布、顶层方法和 native API 边界；
 - Render thread 的分配采样权重、类别和调用点；
 - 采样窗口内的 GC pause 事件。
 
@@ -58,4 +64,6 @@ java --add-modules jdk.jfr tests/jfr/JfrAnalyzer.java `
 - JFR 方法样本是统计抽样，不是精确 CPU 时间归因。
 - JNI/LWJGL 顶层帧表示原生 API 边界，不等于 GPU 渲染时间。
 - 分配采样权重用于比较来源结构；精确每帧分配量仍以探针的 ThreadMXBean 指标为准。
-- 本轮基线没有 GPU timer query，不能从 JFR 得出纯 GPU 耗时。
+- JFR 本身不提供纯 GPU 耗时，不能从 JFR 得出 GPU 渲染时间。
+
+GPU 对照使用独立计时运行：Helios 读取 Vulkan timestamp query 的 `full_frame` / `main_pass`，Embeddium 使用测试探针的 OpenGL `GL_TIME_ELAPSED` 包围 `GameRenderer.render`。两者的 API 和命令边界不完全相同，因此 GPU 数字用于同场景相对比较，不视为完全等价的微基准。

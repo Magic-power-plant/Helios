@@ -1,5 +1,6 @@
 package net.vulkanmod.vulkan.texture;
 
+import it.unimi.dsi.fastutil.longs.Long2LongOpenHashMap;
 import it.unimi.dsi.fastutil.objects.Object2LongMap;
 import it.unimi.dsi.fastutil.objects.Object2LongOpenHashMap;
 import net.vulkanmod.Initializer;
@@ -33,6 +34,8 @@ public abstract class SamplerManager {
     static final float MIP_BIAS = -0.5f;
 
     static final Object2LongMap<SamplerInfo> SAMPLERS = new Object2LongOpenHashMap<>();
+    // Secondary index for the texture parameter path. SAMPLERS owns all handles.
+    private static final Long2LongOpenHashMap TEXTURE_SAMPLERS = new Long2LongOpenHashMap();
     private static final java.util.Map<net.vulkanmod.integration.opengl.GlSamplerDescription, Long> COMPAT_SAMPLERS = new java.util.HashMap<>();
 
     /** GL-specific cache. A zero return is a rejected draw, never a legacy sampler fallback. */
@@ -109,8 +112,20 @@ public abstract class SamplerManager {
                                    int minFilter, int magFilter, int mipmapMode, float maxLod,
                                    boolean anisotropy, float maxAnisotropy, int reductionMode,
                                    boolean compareEnable, int compareOp) {
-        return getOrCreate(new SamplerInfo(addressModeU, addressModeV, minFilter, magFilter, mipmapMode,
-                maxLod, anisotropy, maxAnisotropy, reductionMode, compareEnable, compareOp));
+        int state = SamplerInfo.encode(addressModeU, addressModeV, minFilter, magFilter, mipmapMode,
+                anisotropy, reductionMode, compareEnable);
+        int lod = (int) maxLod;
+        int anisotropyLimit = (int) maxAnisotropy;
+        if (anisotropyLimit != 0 || compareOp != VK_COMPARE_OP_ALWAYS) {
+            return getOrCreate(new SamplerInfo(state, lod, anisotropyLimit, compareOp, MIP_BIAS));
+        }
+        long key = ((long) state << 32) | Integer.toUnsignedLong(lod);
+        long sampler = TEXTURE_SAMPLERS.get(key);
+        if (sampler == 0L) {
+            sampler = getOrCreate(new SamplerInfo(state, lod, anisotropyLimit, compareOp, MIP_BIAS));
+            TEXTURE_SAMPLERS.put(key, sampler);
+        }
+        return sampler;
     }
 
     /** Facade samplers use the same unbiased mip selection as OpenGL. */
@@ -154,8 +169,6 @@ public abstract class SamplerManager {
     }
 
     private static long createTextureSampler(SamplerInfo sampler) {
-        int state = sampler.encodedState;
-
         try (MemoryStack stack = stackPush()) {
             VkSamplerCreateInfo samplerInfo = VkSamplerCreateInfo.calloc(stack);
             samplerInfo.sType(VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO);
@@ -202,6 +215,8 @@ public abstract class SamplerManager {
         for (long id : SAMPLERS.values()) {
             vkDestroySampler(DeviceManager.vkDevice, id, null);
         }
+        TEXTURE_SAMPLERS.clear();
+        SAMPLERS.clear();
         for (long id : COMPAT_SAMPLERS.values()) {
             vkDestroySampler(DeviceManager.vkDevice, id, null);
         }
@@ -239,11 +254,20 @@ public abstract class SamplerManager {
         private SamplerInfo(int addressModeU, int addressModeV, int minFilter, int magFilter, int mipmapMode,
                             float maxLod, boolean anisotropy, float maxAnisotropy, int reductionMode,
                             boolean compareEnable, int compareOp, float mipLodBias) {
-            this.mipLodBias = mipLodBias;
-            this.maxLod = (int) maxLod;
-            this.maxAnisotropy = (int) maxAnisotropy;
-            this.compareOp = compareOp;
+            this(encode(addressModeU, addressModeV, minFilter, magFilter, mipmapMode, anisotropy,
+                    reductionMode, compareEnable), (int) maxLod, (int) maxAnisotropy, compareOp, mipLodBias);
+        }
 
+        private SamplerInfo(int encodedState, int maxLod, int maxAnisotropy, int compareOp, float mipLodBias) {
+            this.encodedState = encodedState;
+            this.mipLodBias = mipLodBias;
+            this.maxLod = maxLod;
+            this.maxAnisotropy = maxAnisotropy;
+            this.compareOp = compareOp;
+        }
+
+        private static int encode(int addressModeU, int addressModeV, int minFilter, int magFilter,
+                                  int mipmapMode, boolean anisotropy, int reductionMode, boolean compareEnable) {
             int encodedState = (addressModeU & ADDRESS_MODE_BITS) << ADDRESS_MODE_U_OFFSET;
             encodedState |= (addressModeV & ADDRESS_MODE_BITS) << ADDRESS_MODE_V_OFFSET;
             encodedState |= (minFilter & 1) << MIN_FILTER_OFFSET;
@@ -254,7 +278,7 @@ public abstract class SamplerManager {
             encodedState |= (reductionMode & REDUCTION_MODE_BITS) << REDUCTION_MODE_OFFSET;
             encodedState |= ((compareEnable ? 1 : 0) & 1) << COMPARE_ENABLE_OFFSET;
 
-            this.encodedState = encodedState;
+            return encodedState;
         }
 
         public int getAddressModeU() {

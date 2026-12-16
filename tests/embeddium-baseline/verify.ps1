@@ -2,7 +2,8 @@ param(
     [Parameter(Mandatory)][string]$Root,
     [int]$FrameLimit = 240,
     [int]$Frames = 720,
-    [string]$Jfr = 'False'
+    [string]$Jfr = 'False',
+    [switch]$GpuTiming
 )
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
@@ -44,6 +45,13 @@ if ($Jfr -eq 'True') {
     }
 }
 
+if ($GpuTiming) {
+    if ($null -eq $capture.gpuTiming -or $capture.gpuTiming.method -ne 'GL_TIME_ELAPSED' -or
+        $capture.gpuTiming.sampleCount -ne $Frames -or $capture.gpuTiming.medianMs -le 0) {
+        throw 'Invalid OpenGL GPU timer metadata'
+    }
+}
+
 $verified = [ordered]@{
     backend = $capture.backend
     gpu = $capture.gpu
@@ -55,7 +63,8 @@ $verified = [ordered]@{
     worldTime = $capture.worldTime
     entities = $capture.entities
     mods = $capture.mods
-    jfr = $capture.jfr
+    jfr = $(if ($Jfr -eq 'True') { $capture.jfr } else { $null })
+    gpuTiming = $(if ($GpuTiming) { $capture.gpuTiming } else { $null })
 }
 $verified | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $Root 'verified.json') -Encoding UTF8
 Write-Host "Verified Embeddium baseline: $Root"

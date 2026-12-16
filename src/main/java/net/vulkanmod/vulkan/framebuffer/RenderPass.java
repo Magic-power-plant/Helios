@@ -13,6 +13,8 @@ import java.util.Collections;
 import java.util.IdentityHashMap;
 import java.util.Set;
 
+import static org.lwjgl.opengl.GL11.GL_COLOR_BUFFER_BIT;
+import static org.lwjgl.opengl.GL11.GL_DEPTH_BUFFER_BIT;
 import static org.lwjgl.vulkan.KHRSwapchain.VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
 import static org.lwjgl.vulkan.VK10.*;
 
@@ -23,6 +25,11 @@ public class RenderPass {
     Framebuffer framebuffer;
     long id;
     private boolean active;
+    private final MainPassClearState clearState = new MainPassClearState();
+
+    public MainPassClearState clearState() {
+        return clearState;
+    }
     private boolean cleanupScheduled;
     private int performanceTimestamp = -1;
     private PipelineState.Cache pipelineStates;
@@ -245,6 +252,15 @@ public class RenderPass {
         net.vulkanmod.dev.PerformanceProbe.count(net.vulkanmod.dev.PerformanceProbe.Count.PASS_BEGIN);
         performanceTimestamp = startPassTimestamp();
         vkCmdBeginRenderPass(commandBuffer, renderPassInfo, VK_SUBPASS_CONTENTS_INLINE);
+        clearState.invalidate();
+        if (framebuffer instanceof SwapChain && colorAttachmentCount == 1 && depthAttachmentInfo != null
+                && colorAttachmentInfo.loadOp(0) == VK_ATTACHMENT_LOAD_OP_CLEAR
+                && depthAttachmentInfo.loadOp == VK_ATTACHMENT_LOAD_OP_CLEAR) {
+            var color = clearValues.get(0).color();
+            clearState.record(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT,
+                    color.float32(0), color.float32(1), color.float32(2), color.float32(3),
+                    clearValues.get(1).depthStencil().depth());
+        }
         this.active = true;
         net.vulkanmod.integration.opengl.GlQueryObjects.onPassBegin(commandBuffer);
     }
@@ -313,6 +329,7 @@ public class RenderPass {
     }
 
     public void beginDynamicRendering(VkCommandBuffer commandBuffer, MemoryStack stack) {
+        clearState.invalidate();
         if (colorAttachmentInfo != null) {
             for (int physical = 0; physical < framebuffer.getColorAttachmentCount(); physical++) {
                 var colorAttachment = framebuffer.getColorAttachment(physical);

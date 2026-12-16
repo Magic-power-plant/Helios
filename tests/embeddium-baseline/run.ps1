@@ -8,7 +8,8 @@ param(
     [int]$FrameLimit = 240,
     [ValidateRange(1, 100000)]
     [int]$Frames = 0,
-    [switch]$Jfr
+    [switch]$Jfr,
+    [switch]$GpuTiming
 )
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
@@ -71,7 +72,7 @@ try {
                 -I tests/embeddium-baseline/probe.init.gradle `
                 "-PembeddiumBaselineRun=$Run" "-PembeddiumBaselineRepeat=$repeat" `
                 "-PembeddiumBaselineFrameLimit=$FrameLimit" "-PembeddiumBaselineFrames=$Frames" `
-                "-PembeddiumBaselineJfr=$($Jfr.IsPresent)" runEmbeddiumBaseline 2>&1 |
+                "-PembeddiumBaselineJfr=$($Jfr.IsPresent)" "-PembeddiumBaselineGpuTiming=$($GpuTiming.IsPresent)" runEmbeddiumBaseline 2>&1 |
                 Out-File -LiteralPath $log -Encoding UTF8
             $exitCode = $LASTEXITCODE
         } finally {
@@ -81,7 +82,7 @@ try {
             Get-Content -LiteralPath $log -Encoding UTF8 -Tail 40
             throw "Gradle failed in $stage ($exitCode)"
         }
-        & "$PSScriptRoot/verify.ps1" -Root $directory -FrameLimit $FrameLimit -Frames $Frames -Jfr $($Jfr.IsPresent)
+        & "$PSScriptRoot/verify.ps1" -Root $directory -FrameLimit $FrameLimit -Frames $Frames -Jfr $($Jfr.IsPresent) -GpuTiming:$($GpuTiming.IsPresent)
         $capture = Get-Content -Raw -Encoding UTF8 -LiteralPath "$directory/capture.json" | ConvertFrom-Json
         $summaries += [ordered]@{
             run = $stage
@@ -90,7 +91,8 @@ try {
             driver = $capture.driver
             worldCamera = $capture.worldCamera
             entities = $capture.entities
-            jfr = $capture.jfr
+            jfr = $(if ($Jfr) { $capture.jfr } else { $null })
+            gpuTiming = $(if ($GpuTiming) { $capture.gpuTiming } else { $null })
         }
     }
 
@@ -109,6 +111,7 @@ try {
         frameLimit = $FrameLimit
         frames = $Frames
         jfr = $Jfr.IsPresent
+        gpuTiming = $GpuTiming.IsPresent
         embeddium = [ordered]@{
             version = '0.3.31+mc1.20.1'
             sha256 = $expectedEmbeddiumSha256

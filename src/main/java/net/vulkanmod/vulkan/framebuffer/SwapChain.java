@@ -2,6 +2,8 @@ package net.vulkanmod.vulkan.framebuffer;
 
 import it.unimi.dsi.fastutil.longs.Long2ReferenceOpenHashMap;
 import net.vulkanmod.Initializer;
+import net.vulkanmod.config.SharedRenderSettings;
+import net.vulkanmod.dev.PerformanceProbe;
 import net.vulkanmod.render.util.MathUtil;
 import net.vulkanmod.vulkan.Renderer;
 import net.vulkanmod.vulkan.Vulkan;
@@ -40,6 +42,7 @@ public class SwapChain extends Framebuffer {
 
     private long swapChainId = VK_NULL_HANDLE;
     private int presentMode;
+    private int requestedImages;
     private List<VulkanImage> swapChainImages;
     private VkExtent2D extent2D;
     private long generation;
@@ -70,6 +73,8 @@ public class SwapChain extends Framebuffer {
             this.FBO_map.clear();
         }
 
+        if (PerformanceProbe.OFFSCREEN && swapChainImages != null)
+            swapChainImages.forEach(VulkanImage::doFree);
         createSwapChain();
     }
 
@@ -98,15 +103,26 @@ public class SwapChain extends Framebuffer {
 
                 this.width = 0;
                 this.height = 0;
+                this.requestedImages = 0;
                 this.transferSourceUsageEnabled = false;
                 this.swapChainImages = new ArrayList<>();
                 return;
             }
 
-            int requestedImages = surfaceProperties.capabilities.minImageCount() + 1;
-            if (surfaceProperties.capabilities.maxImageCount() > 0 && requestedImages > surfaceProperties.capabilities.maxImageCount()) {
-                requestedImages = surfaceProperties.capabilities.maxImageCount();
+            this.format = surfaceFormat.format();
+            this.extent2D = VkExtent2D.create().set(extent);
+            this.width = extent.width();
+            this.height = extent.height();
+            if (PerformanceProbe.OFFSCREEN) {
+                createOffscreenImages();
+                createDepthResources();
+                return;
             }
+
+            var capabilities = surfaceProperties.capabilities;
+            requestedImages = Math.max(capabilities.minImageCount() + 1, Initializer.CONFIG.swapchainImages);
+            if (capabilities.maxImageCount() > 0)
+                requestedImages = Math.min(requestedImages, capabilities.maxImageCount());
 
             IntBuffer imageCount = stack.ints(requestedImages);
 
@@ -116,9 +132,6 @@ public class SwapChain extends Framebuffer {
             createInfo.surface(Vulkan.getSurface());
 
             // Image settings
-            this.format = surfaceFormat.format();
-            this.extent2D = VkExtent2D.create().set(extent);
-
             createInfo.minImageCount(requestedImages);
             createInfo.imageFormat(this.format);
             createInfo.imageColorSpace(surfaceFormat.colorSpace());
@@ -168,18 +181,19 @@ public class SwapChain extends Framebuffer {
             this.swapChainId = pSwapChain.get(0);
             this.presentMode = presentMode;
 
-            vkGetSwapchainImagesKHR(device, this.swapChainId, imageCount, null);
+            Vulkan.checkResult(vkGetSwapchainImagesKHR(device, this.swapChainId, imageCount, null),
+                    "Failed to query swapchain image count");
 
             LongBuffer pSwapchainImages = stack.mallocLong(imageCount.get(0));
 
-            vkGetSwapchainImagesKHR(device, this.swapChainId, imageCount, pSwapchainImages);
+            Vulkan.checkResult(vkGetSwapchainImagesKHR(device, this.swapChainId, imageCount, pSwapchainImages),
+                    "Failed to enumerate swapchain images");
+            Initializer.LOGGER.info("SwapChain: requestedImages={} actualImages={} presentMode={}",
+                    requestedImages, imageCount.get(0), getPresentModeName());
 
             this.swapChainImages = new ArrayList<>(imageCount.get(0));
 
-            this.width = extent2D.width();
-            this.height = extent2D.height();
-
-            for (int i = 0; i < pSwapchainImages.capacity(); i++) {
+            for (int i = 0; i < imageCount.get(0); i++) {
                 long imageId = pSwapchainImages.get(i);
                 long imageView = VulkanImage.createImageView(imageId, this.format, VK_IMAGE_ASPECT_COLOR_BIT, 1, 1);
 
@@ -195,6 +209,19 @@ public class SwapChain extends Framebuffer {
         }
 
         createDepthResources();
+    }
+
+    /** The timing control reuses each private color target only after its slot fence. */
+    private void createOffscreenImages() {
+        int slots = SharedRenderSettings.frameQueueSize();
+        swapChainImages = new ArrayList<>(slots);
+        transferSourceUsageEnabled = true;
+        imageUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
+        for (int slot = 0; slot < slots; slot++) {
+            swapChainImages.add(VulkanImage.builder(width, height)
+                    .setName("Offscreen[" + slot + "]").setFormat(format).setUsage(imageUsage)
+                    .setClamp(true).setLinearFiltering(true).createVulkanImage());
+        }
     }
 
     private long[] createFramebuffers(RenderPass renderPass) {
@@ -254,10 +281,13 @@ public class SwapChain extends Framebuffer {
             this.FBO_map.clear();
         }
 
-        vkDestroySwapchainKHR(device, this.swapChainId, null);
-        this.swapChainImages.forEach(VulkanImage::destroyViews);
-
-        this.depthAttachment.free();
+        if (PerformanceProbe.OFFSCREEN) {
+            swapChainImages.forEach(VulkanImage::doFree);
+        } else {
+            swapChainImages.forEach(VulkanImage::destroyViews);
+            vkDestroySwapchainKHR(device, this.swapChainId, null);
+        }
+        if (depthAttachment != null) depthAttachment.free();
     }
 
     public long getId() {
@@ -351,8 +381,12 @@ public class SwapChain extends Framebuffer {
         return VK_PRESENT_MODE_FIFO_KHR;
     }
 
+    public int getRequestedImages() {
+        return requestedImages;
+    }
+
     public String getPresentModeName() {
-        return getDisplayModeString(presentMode);
+        return PerformanceProbe.OFFSCREEN ? "offscreen" : getDisplayModeString(presentMode);
     }
 
     private String getDisplayModeString(int mode) {

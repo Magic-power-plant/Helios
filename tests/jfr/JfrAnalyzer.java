@@ -58,6 +58,7 @@ public final class JfrAnalyzer {
         Map<String, Long> eventCounts = new TreeMap<>();
         Map<String, Long> threadSamples = new LinkedHashMap<>();
         Map<String, Long> renderMethods = new LinkedHashMap<>();
+        Map<String, Long> renderNativeApis = new LinkedHashMap<>();
         Map<String, Long> renderPackages = new LinkedHashMap<>();
         Map<String, Long> allocationClasses = new LinkedHashMap<>();
         Map<String, Long> allocationSites = new LinkedHashMap<>();
@@ -86,6 +87,8 @@ public final class JfrAnalyzer {
                         renderMethods.merge(method, 1L, Long::sum);
                         renderPackages.merge(packageCategory(method), 1L, Long::sum);
                     }
+                    String nativeApi = nativeApi(event.getStackTrace());
+                    if (nativeApi != null) renderNativeApis.merge(nativeApi, 1L, Long::sum);
                 }
             } else if (type.equals("jdk.ObjectAllocationSample")) {
                 RecordedThread thread = event.getThread("eventThread");
@@ -112,6 +115,7 @@ public final class JfrAnalyzer {
         cpu.put("topThreads", ranked(threadSamples, threadSamples.values().stream().mapToLong(Long::longValue).sum(),
                 "thread", "samples"));
         cpu.put("renderTopMethods", ranked(renderMethods, renderCpuSamples, "method", "samples"));
+        cpu.put("renderTopNativeApis", ranked(renderNativeApis, renderCpuSamples, "method", "samples"));
         cpu.put("renderTopPackages", ranked(renderPackages, renderCpuSamples, "category", "samples"));
 
         Map<String, Object> allocation = new LinkedHashMap<>();
@@ -149,6 +153,19 @@ public final class JfrAnalyzer {
         RecordedMethod recorded = frame.getMethod();
         String type = recorded.getType().getName().replace('/', '.');
         return type + "." + recorded.getName();
+    }
+
+    private static String nativeApi(RecordedStackTrace stackTrace) {
+        if (stackTrace == null) return null;
+        for (RecordedFrame frame : stackTrace.getFrames()) {
+            String method = method(frame);
+            if (method.startsWith("org.lwjgl.vulkan.") && method.contains(".vk") ||
+                    method.startsWith("org.lwjgl.opengl.") ||
+                    method.startsWith("org.lwjgl.glfw.") && method.contains(".glfw")) {
+                return method;
+            }
+        }
+        return null;
     }
 
     private static String packageCategory(String method) {

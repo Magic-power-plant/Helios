@@ -35,6 +35,8 @@
   "vulkanmod.options.entityCulling.tooltip": "不渲染位于不可见区块段中的实体。",
   "vulkanmod.options.frameQueue": "渲染队列长度",
   "vulkanmod.options.frameQueue.tooltip": "数值越大帧时间越平稳，但输入延迟也越高。",
+  "vulkanmod.options.swapchainImages": "交换链图像数",
+  "vulkanmod.options.swapchainImages.tooltip": "自动按显示表面的最小图像数加一请求。选择 4 会在支持时请求至少 4 张图像，可能减少长帧并增加显存占用。渲染队列长度单独设置。",
   "vulkanmod.options.backfaceCulling": "背面剔除",
   "vulkanmod.options.backfaceCulling.tooltip": "在 CPU 上剔除看不见的方块面，减轻 GPU 负担。为避免增加 CPU 开销，建议同时开启间接绘制。",
   "vulkanmod.options.indirectDraw": "间接绘制",

@@ -4,6 +4,8 @@ import java.nio.*;
 import net.vulkanmod.gl.*;
 import net.vulkanmod.integration.opengl.*;
 import net.vulkanmod.vulkan.*;
+import net.vulkanmod.vulkan.framebuffer.Framebuffer;
+import net.vulkanmod.vulkan.framebuffer.MainPassClearState;
 import net.vulkanmod.vulkan.texture.*;
 import static org.lwjgl.vulkan.VK10.*;
 
@@ -45,6 +47,7 @@ public final class FramebufferObjectRuntimeRegressionTest {
         check(VkGlFramebuffer.readPlan().readColor() == null);
         VkGlFramebuffer.readBuffer(GlFramebufferPlan.BACK);
         check(VkGlFramebuffer.readPlan().readColor().identity() == firstColor);
+        verifyMainClears(renderer);
         int empty=framebuffer();check(VkGlFramebuffer.glCheckFramebufferStatus(FB)==0x8CD7);check(!VkGlFramebuffer.validateDrawFramebuffer());error(0x506);
         VkGlFramebuffer.bindFramebuffer(READ,999999);error(0x502);check(state.readFramebuffer()==empty);
         VkGlFramebuffer.deleteFramebuffer(999999);error(0);
@@ -193,6 +196,49 @@ public final class FramebufferObjectRuntimeRegressionTest {
         System.out.println("PASS real framebuffer/renderbuffer object runtime assertions="+assertions);
     }
 
+    private static void verifyMainClears(Renderer renderer) {
+        var state = VRenderSystem.getCompatState();
+        renderer.bound = Framebuffer.builder(VkGlFramebuffer.drawPlan(),
+                new VulkanImage[]{renderer.mainColor, renderer.mainDepth}).build();
+        Renderer.recording = true;
+        int ends = renderer.ends;
+        bind(0);
+        check(renderer.ends == ends);
+        state.setClearColor(2, 0, 0, 1);
+        state.setClearDepth(0.25);
+        int before = renderer.clears;
+        VkGlFramebuffer.clear(0x4100);
+        check(renderer.clears == before + 1 && renderer.mainMask == 0x4100);
+        check(renderer.mainRed == 1 && renderer.mainDepthValue == 0.25f);
+        state.setDepthMask(false);
+        VkGlFramebuffer.clear(0x4100);
+        check(renderer.mainMask == 0x4000);
+        VkGlFramebuffer.clear(0x100);
+        check(renderer.clears == before + 2);
+        state.setDepthMask(true);
+        state.enable(0x0C11);
+        state.setScissorBox(3, 4, 5, 6);
+        VkGlFramebuffer.clear(0x100);
+        check(renderer.clear.rect().equals(new GlClearPlan.Rect(3, 4, 5, 6)));
+        state.disable(0x0C11);
+        state.setIndexedColorMask(0, false, true, true, true);
+        VkGlFramebuffer.clear(0x4100);
+        error(0x502);
+        check(renderer.clears == before + 3);
+        Renderer.recording = false;
+        state.reset();
+
+        var known = new MainPassClearState();
+        known.record(0x4100, 1, 0, 0, 1, 1);
+        check(known.requiredMask(0x4100, 1, 0, 0, 1, 1) == 0);
+        check(known.requiredMask(0x4100, 1, 0, 0, 0, 1) == 0x4000);
+        check(known.requiredMask(0x4100, 1, 0, 0, 1, 0) == 0x100);
+        known.record(0x100, 0, 0, 0, 0, 0);
+        check(known.requiredMask(0x4100, 1, 0, 0, 1, 0) == 0);
+        known.invalidate();
+        check(known.requiredMask(0x4100, 1, 0, 0, 1, 0) == 0x4100);
+    }
+
     private static void verifyTargetClearReuse() {
         var state = VRenderSystem.getCompatState();
         state.reset();
@@ -206,6 +252,14 @@ public final class FramebufferObjectRuntimeRegressionTest {
         VkGlFramebuffer.framebufferTexture2D(FB, C0, TWO, 801, 0);
         VkGlFramebuffer.framebufferTexture2D(FB, 0x8D00, TWO, 802, 0);
         var target = VkGlFramebuffer.getFramebuffer(name);
+        bind(name);
+        Renderer renderer = Renderer.getInstance();
+        int begins = renderer.begins;
+        int ends = renderer.ends;
+        VkGlFramebuffer.bindFramebuffer(READ, 0);
+        bind(name);
+        check(renderer.begins == begins && renderer.ends == ends);
+        check(state.drawFramebuffer() == name && state.readFramebuffer() == name);
         float[] channels = {0, 0, 0, 0};
         state.setClearColor(0, 0, 0, 0);
         clearTarget(target, channels);

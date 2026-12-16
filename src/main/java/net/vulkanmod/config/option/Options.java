@@ -402,6 +402,16 @@ public abstract class Options {
                                         }, () -> config.frameQueueSize)
                                 .setTooltip(Component.translatable("vulkanmod.options.frameQueue.tooltip"))
                                 .markSharedWithEmbeddium()),
+                        vulkanOnly(new CyclingOption<>(Component.translatable("vulkanmod.options.swapchainImages"),
+                                        new Integer[]{0, 4},
+                                        value -> {
+                                            config.swapchainImages = value;
+                                            Renderer.scheduleSwapChainUpdate();
+                                        }, () -> config.swapchainImages)
+                                .setTranslator(value -> value == 0
+                                        ? Component.translatable("vulkanmod.options.deviceSelector.auto")
+                                        : Component.literal(value.toString()))
+                                .setTooltip(Component.translatable("vulkanmod.options.swapchainImages.tooltip"))),
                         vulkanOnly(new SwitchOption(Component.translatable("vulkanmod.options.textureAnimations"),
                                          value -> {
                                              config.textureAnimations = value;

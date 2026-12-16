@@ -13,8 +13,12 @@ param(
     [switch]$Jfr,
     [switch]$TerrainProfile,
     [switch]$FrameTiming,
+    [switch]$Offscreen,
+    [switch]$FrameSyncStress,
     [ValidateRange(2, 5)]
     [int]$FrameQueueSize = 2,
+    [ValidateSet('auto', '4')]
+    [string]$SwapchainImages = 'auto',
     [ValidateSet('auto', 'immediate', 'mailbox', 'fifo')]
     [string]$PresentMode = 'auto',
     [switch]$GpuChunkCulling,
@@ -61,6 +65,10 @@ if ($GraphStress) {
     if ($Frames -lt 1200) { throw 'Graph stress needs at least 1200 frames' }
     $TerrainProfile = $SyncValidation = $true
 }
+if ($FrameSyncStress) {
+    if ($Frames -gt 0 -and $Frames -lt 120) { throw 'Frame sync stress needs at least 120 frames' }
+    $OverlayLifecycle = $FrameTiming = $true
+}
 if ($OverlayLifecycle) {
     if ($Backend -ne 'vulkan') { throw 'Overlay lifecycle verification requires Vulkan' }
     $SyncValidation = $true
@@ -74,8 +82,12 @@ if ($RendererExperiment -ne 'off') {
     if ($Frames -eq 0) { $Frames = 720 }
 }
 if ($Frames -eq 0) { $Frames = if ($Jfr) { 20000 } else { 720 } }
-$measureTiming = $FrameTiming -or $TerrainProfile -or $PresentMode -ne 'auto'
-if ($Backend -ne 'vulkan' -and ($measureTiming -or $PSBoundParameters.ContainsKey('FrameQueueSize'))) {
+if ($Offscreen -and ($PresentMode -ne 'auto' -or $SwapchainImages -ne 'auto')) {
+    throw 'Offscreen controls have no presentation mode or swapchain image policy'
+}
+$measureTiming = $FrameTiming -or $TerrainProfile -or $PresentMode -ne 'auto' -or $Offscreen
+$imageCount = if ($SwapchainImages -eq '4') { 4 } else { 0 }
+if ($Backend -ne 'vulkan' -and ($measureTiming -or $PSBoundParameters.ContainsKey('FrameQueueSize') -or $PSBoundParameters.ContainsKey('SwapchainImages'))) {
     throw 'Frame timing, present mode and frame queue experiments require Vulkan'
 }
 
@@ -96,6 +108,9 @@ function Get-Median([double[]]$Values) {
 function Get-FrameTiming([string]$Directory, $Capture) {
     $timingData = Get-Content -Raw -Encoding UTF8 -LiteralPath "$Directory/terrain_performance.json" | ConvertFrom-Json
     if ($timingData.frames.Count -ne $Frames -or $timingData.frameQueueSize -ne $Capture.frameQueueSize -or
+        $timingData.swapchainImages -ne $Capture.swapchainImages -or
+        $timingData.requestedSwapchainImages -ne $Capture.requestedSwapchainImages -or
+        $timingData.colorImages -ne $Capture.colorImages -or
         $timingData.presentMode -ne $Capture.presentMode) { throw 'Inconsistent frame timing profile' }
 
     $medians = [ordered]@{}
@@ -104,7 +119,10 @@ function Get-FrameTiming([string]$Directory, $Capture) {
         $index = [Array]::IndexOf($timingData.cpuSections, $section)
         if ($index -lt 0) { throw "Missing CPU section $section" }
         $times = foreach ($frame in $timingData.frames) {
-            if ($frame.cpuCalls[$index] -ne 1 -or $frame.cpuNs[$index] -lt 0) {
+            $expected = 1
+            if ($Offscreen -and $section -in 'FRAME_ACQUIRE','FRAME_PRESENT') { $expected = 0 }
+            if ($section -eq 'FRAME_SUBMIT' -and $frame.segmented) { $expected += $frame.flushes.Count }
+            if ($frame.cpuCalls[$index] -ne $expected -or $frame.cpuNs[$index] -lt 0) {
                 throw "Invalid $section at frame $($frame.index)"
             }
             $frame.cpuNs[$index] / 1e6
@@ -112,6 +130,32 @@ function Get-FrameTiming([string]$Directory, $Capture) {
         $medians[$section] = Get-Median $times
         $p95[$section] = @($times | Sort-Object)[[Math]::Ceiling($Frames * 0.95) - 1]
     }
+    $fence = [Array]::IndexOf($timingData.cpuSections, 'FRAME_FENCE_WAIT')
+    $acquire = [Array]::IndexOf($timingData.cpuSections, 'FRAME_ACQUIRE')
+    $lastSubmission = @{}
+    $previousSerial = 0L
+    $waits = foreach ($frame in $timingData.frames) {
+        $slot = $frame.frameSlot
+        if ($slot -lt 0 -or $slot -ge $FrameQueueSize -or $frame.imageIndex -lt 0 -or
+            $frame.imageIndex -ge $Capture.colorImages -or $frame.submissionSerial -le $previousSerial -or
+            $frame.submitStartNs -lt $frame.start -or $frame.submitEndNs -lt $frame.submitStartNs) {
+            throw "Invalid submission at frame $($frame.index)"
+        }
+        if ($frame.retiredSubmissionSerial -ne 0 -and $lastSubmission.ContainsKey($slot) -and
+                $frame.retiredSubmissionSerial -ne $lastSubmission[$slot]) {
+            throw "Retired submission does not match slot $slot at frame $($frame.index)"
+        }
+        $lastSubmission[$slot] = $frame.submissionSerial
+        $previousSerial = $frame.submissionSerial
+        $first = if ($frame.segmented) { $frame.flushes[0] } else { $frame }
+        if ($first.acquireWait -eq $Offscreen.IsPresent -or ($first.acquireWait -and $first.waitSemaphoreCount -lt 1) -or
+            ($frame.segmented -and ($frame.acquireWait -or @($frame.flushes | Select-Object -Skip 1 | Where-Object acquireWait).Count))) {
+            throw "Invalid acquire semaphore ownership at frame $($frame.index)"
+        }
+        ($frame.cpuNs[$fence] + $frame.cpuNs[$acquire]) / 1e6
+    }
+    $medians['fencePlusAcquire'] = Get-Median $waits
+    $p95['fencePlusAcquire'] = @($waits | Sort-Object)[[Math]::Ceiling($Frames * 0.95) - 1]
     if ($timingData.timestampCapability -eq 'available') {
         foreach ($label in 'full_frame', 'main_pass') {
             $times = foreach ($frame in $timingData.frames) {
@@ -122,6 +166,13 @@ function Get-FrameTiming([string]$Directory, $Capture) {
                 $frame.gpuMs[$index]
             }
             $medians[$label] = Get-Median $times
+            $p95[$label] = @($times | Sort-Object)[[Math]::Ceiling($Frames * 0.95) - 1]
+        }
+        if ($Frames -gt 1) {
+            $intervals = @($timingData.frames | Select-Object -Skip 1 -ExpandProperty gpuGapMs | Sort-Object)
+            if ($intervals.Count -ne $Frames - 1) { throw 'Incomplete GPU gap series' }
+            $medians['gpuGap'] = Get-Median $intervals
+            $p95['gpuGap'] = $intervals[[Math]::Ceiling($intervals.Count * 0.95) - 1]
         }
         $gaps = foreach ($frame in $timingData.frames) {
             $full = [Array]::IndexOf($frame.labels, 'full_frame')
@@ -131,6 +182,10 @@ function Get-FrameTiming([string]$Directory, $Capture) {
         $medians['fullMinusMain'] = Get-Median $gaps
     }
     $result = [ordered]@{ timestampCapability = $timingData.timestampCapability; medianMs = $medians; p95Ms = $p95 }
+    $result.longGpuGaps = $timingData.gpuGapWindows.Count
+    if ($FrameSyncStress -and !($timingData.frames | Where-Object segmented | Select-Object -First 1)) {
+        throw 'Frame sync stress did not split a submission'
+    }
     if ($TerrainProfile) {
         $passTotals = [ordered]@{}
         foreach ($metric in 'PASS_BEGIN', 'PASS_END', 'MAIN_CLEAR_COMMANDS', 'OFFSCREEN_CLEAR_COMMANDS',
@@ -228,6 +283,8 @@ try {
                 "-PstaticMeshes=$($StaticMeshes.IsPresent)" "-PchestGrid=$($ChestGrid.IsPresent)" "-PqueueStress=$($QueueStress.IsPresent)" `
                 "-PgraphReuse=$($GraphReuse.IsPresent)" "-PgraphVerify=$($GraphVerify.IsPresent)" "-PgraphStress=$($GraphStress.IsPresent)" `
                 "-PframeTiming=$measureTiming" "-PbaselineFrameQueue=$FrameQueueSize" "-PbaselinePresentMode=$($PresentMode.ToLowerInvariant())" `
+                "-PbaselineSwapchainImages=$imageCount" "-PbaselineOffscreen=$($Offscreen.IsPresent)" `
+                "-PframeSyncStress=$($FrameSyncStress.IsPresent)" `
                 "-PsyncValidation=$($SyncValidation.IsPresent)" "-PbaselineDistance=$RenderDistance" "-PbaselineSweep=$($SweepCamera.IsPresent)" `
                 "-PrendererExperiment=$RendererExperiment" "-PparticlesOnly=$($ParticlesOnly.IsPresent)" `
                 "-PoverlayLifecycle=$($OverlayLifecycle.IsPresent)" runClient 2>&1 | Out-File -LiteralPath $log -Encoding UTF8
@@ -260,6 +317,13 @@ try {
         $capture = Get-Content -Raw -Encoding UTF8 -LiteralPath "$directory/capture.json" | ConvertFrom-Json
         if ($Backend -eq 'vulkan') {
             if ($capture.frameQueueSize -ne $FrameQueueSize) { throw "Unexpected frame queue size $($capture.frameQueueSize)" }
+            if ($Offscreen) {
+                if ($capture.presentMode -ne 'offscreen' -or $capture.swapchainImages -ne 0 -or
+                        $capture.colorImages -ne $FrameQueueSize) { throw 'Expected a private color target per frame slot' }
+            } elseif ($capture.requestedSwapchainImages -lt 1 -or $capture.swapchainImages -lt $capture.requestedSwapchainImages -or
+                    $capture.requestedSwapchainImages -lt $imageCount) {
+                throw "Swapchain experiment unavailable: requested $($capture.requestedSwapchainImages), actual $($capture.swapchainImages)"
+            }
             if ($PresentMode -ne 'auto' -and $capture.presentMode -ne $PresentMode) {
                 throw "Requested $PresentMode but swapchain used $($capture.presentMode)"
             }
@@ -267,6 +331,10 @@ try {
         $summaries += [ordered]@{
             run = $stage
             frameQueueSize = if ($Backend -eq 'vulkan') { $capture.frameQueueSize }
+            requestedSwapchainImages = if ($Backend -eq 'vulkan') { $capture.requestedSwapchainImages }
+            swapchainImages = if ($Backend -eq 'vulkan') { $capture.swapchainImages }
+            colorFormat = if ($Backend -eq 'vulkan') { $capture.colorFormat }
+            depthFormat = if ($Backend -eq 'vulkan') { $capture.depthFormat }
             presentMode = if ($Backend -eq 'vulkan') { $capture.presentMode }
             frameTiming = if ($measureTiming) { Get-FrameTiming $directory $capture }
             summary = $capture.summary
@@ -283,7 +351,7 @@ try {
     }
     $aggregate = [ordered]@{}
     if ($RendererExperiment -eq 'off') {
-        foreach ($metric in 'medianFrameMs', 'p95FrameMs', 'meanFrameMs', 'medianFps', 'meanAllocatedBytes') {
+        foreach ($metric in 'medianFrameMs', 'p95FrameMs', 'p99FrameMs', 'meanFrameMs', 'medianFps', 'meanAllocatedBytes') {
             $aggregate[$metric] = Get-Median @($summaries | ForEach-Object { [double]$_.summary.$metric })
         }
     }
@@ -311,7 +379,10 @@ try {
         syncValidation = $SyncValidation.IsPresent
         terrainProfile = $TerrainProfile.IsPresent
         frameTiming = $measureTiming
+        offscreen = $Offscreen.IsPresent
+        frameSyncStress = $FrameSyncStress.IsPresent
         requestedPresentMode = $PresentMode
+        swapchainImagePolicy = $SwapchainImages
         renderDistance = $RenderDistance
         sweepCamera = $SweepCamera.IsPresent
         drivers = @(Get-CimInstance Win32_VideoController | Select-Object Name,DriverVersion)

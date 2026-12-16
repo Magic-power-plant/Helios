@@ -54,6 +54,7 @@ public final class HeliosBaseline {
     private static final int FRAME_LIMIT = Integer.getInteger("helios.baseline.frameLimit", 240);
     private static final boolean SWEEP = Boolean.getBoolean("helios.baseline.sweep");
     private static final boolean QUEUE_STRESS = Boolean.getBoolean("helios.baseline.queueStress");
+    private static final boolean FRAME_SYNC_STRESS = Boolean.getBoolean("helios.baseline.frameSyncStress");
     private static final boolean CHEST_GRID = Boolean.getBoolean("helios.baseline.chestGrid");
     private static final boolean GRAPH_STRESS = Boolean.getBoolean("helios.baseline.graphStress");
     private static final boolean EXPERIMENT = System.getProperty("helios.baseline.experiment") != null;
@@ -140,6 +141,12 @@ public final class HeliosBaseline {
                 phase = Phase.MEASURE;
             }
             case MEASURE -> {
+                if (FRAME_SYNC_STRESS && frame == WARMUP + 60) {
+                    try (var image = ScreenshotUtil.takeScreenshot(Renderer.getInstance().getSwapChain())) {
+                        image.writeToFile(output.resolve("readback.png"));
+                    }
+                    Renderer.scheduleSwapChainUpdate();
+                }
                 if (QUEUE_STRESS) stressQueue(mc, frame - WARMUP);
                 if (GRAPH_STRESS) stressGraph(mc, frame - WARMUP);
                 pinCamera(mc);
@@ -309,7 +316,13 @@ public final class HeliosBaseline {
         evidence.put("backend", vulkan ? "vulkan" : "opengl");
         if (vulkan) {
             evidence.put("frameQueueSize", Renderer.getFramesNum());
-            evidence.put("presentMode", Renderer.getInstance().getSwapChain().getPresentModeName());
+            var swapchain = Renderer.getInstance().getSwapChain();
+            evidence.put("presentMode", swapchain.getPresentModeName());
+            evidence.put("requestedSwapchainImages", swapchain.getRequestedImages());
+            evidence.put("swapchainImages", PerformanceProbe.OFFSCREEN ? 0 : swapchain.getImagesNum());
+            evidence.put("colorImages", swapchain.getImagesNum());
+            evidence.put("colorFormat", swapchain.getFormat());
+            evidence.put("depthFormat", swapchain.getDepthFormat());
         }
         evidence.put("gpu", vulkan ? DeviceManager.deviceProperties.deviceNameString() : GL11.glGetString(GL11.GL_RENDERER));
         evidence.put("driver", vulkan ? Integer.toUnsignedString(DeviceManager.deviceProperties.driverVersion())
@@ -369,7 +382,8 @@ public final class HeliosBaseline {
         Arrays.sort(intervals);
         return Map.of(
                 "medianFrameMs", median(intervals),
-                "p95FrameMs", percentile95(intervals),
+                "p95FrameMs", percentile(intervals, 0.95),
+                "p99FrameMs", percentile(intervals, 0.99),
                 "meanFrameMs", Arrays.stream(intervals).average().orElseThrow(),
                 "medianFps", 1000.0 / median(intervals),
                 "meanAllocatedBytes", values.stream().mapToLong(Sample::allocatedBytes).average().orElseThrow()
@@ -381,7 +395,7 @@ public final class HeliosBaseline {
         return sorted.length % 2 == 0 ? (sorted[middle - 1] + sorted[middle]) / 2.0 : sorted[middle];
     }
 
-    private static double percentile95(double[] sorted) {
-        return sorted[(int) Math.ceil(0.95 * sorted.length) - 1];
+    private static double percentile(double[] sorted, double fraction) {
+        return sorted[(int) Math.ceil(fraction * sorted.length) - 1];
     }
 }

@@ -45,6 +45,7 @@ public final class EmbeddiumBaseline {
     private static final int WARMUP = Integer.getInteger("embeddium.baseline.warmup", 240);
     private static final int SAMPLES = Integer.getInteger("embeddium.baseline.frames", 720);
     private static final int FRAME_LIMIT = Integer.getInteger("embeddium.baseline.frameLimit", 240);
+    private static final boolean GPU_TIMING = Boolean.getBoolean("embeddium.baseline.gpuTiming");
     private static final long DEADLINE = System.nanoTime() + Duration.ofMinutes(6).toNanos();
     private static final com.sun.management.ThreadMXBean THREADS =
             (com.sun.management.ThreadMXBean) ManagementFactory.getThreadMXBean();
@@ -102,6 +103,7 @@ public final class EmbeddiumBaseline {
                 previousCpu = cpu;
                 previousAllocation = allocation;
                 frame = 0;
+                if (GPU_TIMING) GlGpuTimerProbe.start(WARMUP, SAMPLES);
                 JfrRecorder.start(ROOT, "embeddium.baseline.jfr", "opengl", WARMUP, SAMPLES);
                 phase = Phase.MEASURE;
             }
@@ -171,6 +173,7 @@ public final class EmbeddiumBaseline {
     private static void finish(Minecraft mc) throws Exception {
         phase = Phase.DONE;
         evidence.put("jfr", JfrRecorder.stop());
+        if (GPU_TIMING) evidence.put("gpuTiming", GlGpuTimerProbe.finish());
         var camera = mc.gameRenderer.getMainCamera();
         evidence.put("backend", "opengl");
         evidence.put("gpu", GL11.glGetString(GL11.GL_RENDERER));

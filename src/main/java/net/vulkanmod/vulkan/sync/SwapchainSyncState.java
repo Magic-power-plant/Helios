@@ -14,6 +14,14 @@ public final class SwapchainSyncState {
     private boolean acquireWaitPending;
 
     public void acquire(int imageIndex, long generation, int imageCount) {
+        bind(imageIndex, generation, imageCount, true);
+    }
+
+    public void bindOffscreen(int slot, long generation, int imageCount) {
+        bind(slot, generation, imageCount, false);
+    }
+
+    private void bind(int imageIndex, long generation, int imageCount, boolean waitForAcquire) {
         if (generation <= 0L) {
             throw new IllegalStateException("swapchain generation must be positive");
         }
@@ -27,7 +35,7 @@ public final class SwapchainSyncState {
         this.imageIndex = imageIndex;
         this.generation = generation;
         this.acquired = true;
-        this.acquireWaitPending = true;
+        this.acquireWaitPending = waitForAcquire;
     }
 
     /**

@@ -6,6 +6,7 @@ allprojects {
         def frameLimit = project.findProperty('embeddiumBaselineFrameLimit') ?: '240'
         def frames = project.findProperty('embeddiumBaselineFrames') ?: '720'
         def jfr = (project.findProperty('embeddiumBaselineJfr') ?: 'false').toString().toLowerCase()
+        def gpuTiming = (project.findProperty('embeddiumBaselineGpuTiming') ?: 'false').toBoolean()
         if (!(run ==~ /[A-Za-z0-9_-]+/) || !(repeat ==~ /[0-9]+/) || !(frameLimit ==~ /[0-9]+/) ||
                 !(frames ==~ /[0-9]+/) || !(jfr in ['true', 'false'])) {
             throw new GradleException('Specify embeddiumBaselineRun, embeddiumBaselineRepeat, frameLimit, frames and jfr')
@@ -43,6 +44,7 @@ allprojects {
                 'JarJarFileSystems,client-extra,fmlcore,javafmllanguage,lowcodelanguage,mclanguage,forge-'
         client.property 'mergeModules', 'jna-5.10.0.jar,jna-platform-5.10.0.jar'
         client.args.clear()
+        if (gpuTiming) client.args '--mixin.config', 'embeddium_baseline.mixins.json'
         client.args '--launchTarget', 'forgeclientuserdev', '--version', 'MOD_DEV',
                 '--assetIndex', '{asset_index}', '--assetsDir', '{assets_root}', '--gameDir', '.',
                 '--fml.forgeVersion', project.forge_version, '--fml.mcVersion', project.minecraft_version,
@@ -55,7 +57,8 @@ allprojects {
                 'embeddium.baseline.warmup': 240,
                 'embeddium.baseline.frames': frames,
                 'embeddium.baseline.frameLimit': frameLimit,
-                'embeddium.baseline.jfr': jfr
+                'embeddium.baseline.jfr': jfr,
+                'embeddium.baseline.gpuTiming': gpuTiming.toString()
         ].each { key, value -> client.property(key, value.toString()) }
 
         project.tasks.matching { it.name == 'runEmbeddiumBaseline' }.configureEach {
@@ -63,7 +66,7 @@ allprojects {
             doFirst {
                 // The root Mixin extension appends Helios configs to every run; this baseline must stay isolated.
                 for (int index = client.args.size() - 2; index >= 0; index--) {
-                    if (client.args[index] == '--mixin.config') {
+                    if (client.args[index] == '--mixin.config' && client.args[index + 1] != 'embeddium_baseline.mixins.json') {
                         client.args.remove(index + 1)
                         client.args.remove(index)
                     }

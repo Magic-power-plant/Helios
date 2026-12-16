@@ -51,7 +51,7 @@ run/helios-baseline/<Run>/
 `capture.json` 保留逐帧原始样本；`baseline.json` 汇总多次运行的中位数。主要指标：
 
 - `medianFrameMs` / `medianFps`：整帧间隔中位数与对应 FPS；
-- `p95FrameMs`：帧间隔 P95；
+- `p95FrameMs` 和 `p99FrameMs` 分别取排序后第 ⌈0.95 × 帧数⌉ 和第 ⌈0.99 × 帧数⌉ 项。
 - `meanAllocatedBytes`：每帧 Render thread 平均分配量。
 
 原始样本保留 `renderThreadCpuNs`。当前 Windows JVM 的 ThreadMXBean CPU 时间分辨率为 `15.625ms`，比较时使用整段均值。普通基线默认关闭 GPU 时间戳，Vulkan 可用 `-TerrainProfile` 开启分段测量。
@@ -68,9 +68,27 @@ run/helios-baseline/<Run>/
 
 队列长度可选 2–5，默认 2。呈现模式可选 `auto`、`immediate`、`mailbox`、`fifo`。显式指定模式会启用计时并校验实际模式，驱动回退时该轮对照失败。普通 JFR 分配对照使用默认 `auto`，单独运行 `-Jfr`。
 
-`baseline.json` 的 `runs[].frameTiming.medianMs` 汇总每轮中位数，`terrain_performance.json` 保存逐帧数据。
+交换链图像数独立于帧队列。游戏内在「其他」页选择「交换链图像数」，配置文件 `vulkanmod_settings.json` 中 `swapchainImages` 为 0 时自动选择表面最小值加一，为 4 时请求两者中的较大值。非零表面上限会限制请求。基准参数 `-SwapchainImages auto` 或 `-SwapchainImages 4` 可单独使用，记录 `requestedSwapchainImages` 和实际 `swapchainImages`。基准会拒绝将受限至三张的请求计入四张实验。
 
-- `cpuSections` 中的 `FRAME_FENCE_WAIT`、`FRAME_ACQUIRE`、`FRAME_SUBMIT`、`FRAME_PRESENT` 对应 `cpuNs` 和 `cpuCalls` 的同一索引，记录帧槽等待、获取图像、最终提交和呈现调用的墙钟耗时及次数。
+```powershell
+$trial = Get-Date -Format 'yyyyMMdd-HHmmss'
+foreach ($variant in '1-auto','1-4','2-4','2-auto','3-auto','3-4') {
+    ./tests/helios-baseline/run.ps1 -Run "$trial-$variant" -Frames 20000 -Repeats 1 -SwapchainImages ($variant.Split('-')[1])
+}
+./tests/helios-baseline/run.ps1 -Run "$trial-timing" -Frames 7200 -Repeats 1 -FrameTiming
+./tests/helios-baseline/run.ps1 -Run "$trial-timing4" -Frames 7200 -Repeats 1 -FrameTiming -SwapchainImages 4
+./tests/helios-baseline/run.ps1 -Run "$trial-offscreen" -Frames 7200 -Repeats 1 -Offscreen
+./tests/helios-baseline/run.ps1 -Run "$trial-sync" -Repeats 1 -FrameSyncStress -QueueStress -SwapchainImages 4
+```
+
+`-Offscreen` 开启帧计时，使用表面的尺寸和颜色格式，每个帧槽拥有一张私有颜色图像，复用主通道的清屏和深度附件逻辑，跳过取图和呈现。可通过 `world.png` 核对画面。`-FrameSyncStress` 开启同步验证，在采样中途回读并请求重建，采样后检查窗口缩放、资源重载和 HUD 像素。
+
+`baseline.json` 的 `runs[].frameTiming` 汇总每轮的 `medianMs` 与 `p95Ms`，其中 `fencePlusAcquire` 先逐帧求和再统计。`terrain_performance.json` 保存逐帧数据。
+
+- `cpuSections` 中的 `FRAME_FENCE_WAIT`、`FRAME_ACQUIRE`、`FRAME_SUBMIT`、`FRAME_PRESENT` 对应 `cpuNs` 和 `cpuCalls` 的同一索引，记录帧槽等待、获取图像、各次图形提交和呈现调用的耗时及次数。
+- 通过 `retiredSubmissionSerial` 匹配同一 `frameSlot` 上一次帧末 `submissionSerial`。零表示该槽没有待退休提交。每帧记录 `imageIndex`、`waitSemaphoreCount` 和 `acquireWait`，中途提交单列在 `flushes` 中。仅首次提交等待取图信号量。
+- `gpuStartTick`、`gpuEndTick` 为设备原始时间戳。`gpuGapMs` 为本帧起点减去上一帧终点，按设备有效位数处理回绕，负值表示重叠。首个样本省略此字段。`gpuGapWindows` 按帧的 `index` 标识每个超过 0.5 ms 的间隔及其前后各两帧，边界截到采样范围。
+- Windows 下可用 `processId` 和 `clockStart`、`clockEnd` 对齐 DxgKrnl 事件。以锚点前后两次纳秒读数的中点作为 CPU 参考时刻，按 `timerFrequency` 将 `submitStartNs`、`submitEndNs`、`presentStartNs`、`presentEndNs` 相对参考时刻的偏移换算成 QPC tick，再加锚点的 `timerTicks`。GPU 时间戳只在设备时钟域内求差。
 - 逐帧按 `labels` 查找 `gpuMs`。`full_frame` 覆盖整帧命令，`main_pass` 覆盖交换链首次清屏通道，重新绑定后的每个加载通道单独标为 `main_pass_load`。GPU 区间可能重叠，分别比较各自的分布。设备缺少时间戳支持时，查看 `timestampCapability` 和 CPU 结果。
 
 ## 其他渲染器与 Addon API

@@ -56,6 +56,7 @@ import java.util.List;
 import java.util.Set;
 
 import static net.vulkanmod.vulkan.Vulkan.*;
+import static org.lwjgl.opengl.GL11.GL_COLOR_BUFFER_BIT;
 import static org.lwjgl.opengl.GL11.GL_DEPTH_BUFFER_BIT;
 import static org.lwjgl.opengl.GL11.GL_STENCIL_BUFFER_BIT;
 import static org.lwjgl.system.MemoryStack.stackPush;
@@ -170,6 +171,8 @@ public class Renderer {
     public static boolean isDrawReady() {
         Renderer renderer = INSTANCE;
         if (renderer == null) return false;
+        // Includes cached and indirect draws. A rejected draw just loses a possible clear reuse.
+        if (renderer.boundRenderPass != null) renderer.boundRenderPass.clearState().invalidate();
         var state = VRenderSystem.getCompatState();
         long version = state.drawStateVersion();
         int framebufferName = state.drawFramebuffer();
@@ -352,7 +355,7 @@ public class Renderer {
 
     private void createSyncObjects() {
         createFrameSyncObjects();
-        createPresentSyncObjects();
+        if (!PerformanceProbe.OFFSCREEN) createPresentSyncObjects();
     }
 
     private void createFrameSyncObjects() {
@@ -426,8 +429,6 @@ public class Renderer {
             waitFences();
         }
         lastReset = currentFrame;
-
-        drawer.resetBuffers(currentFrame);
 
         WorldRenderer worldRenderer = WorldRenderer.getInstance();
         if (worldRenderer != null) {
@@ -527,12 +528,15 @@ public class Renderer {
             MemoryManager.getInstance().drainCompletedSubmission(frameSubmissionSerials[currentFrame]);
         }
 
-        net.vulkanmod.dev.PerformanceProbe.retire(currentFrame);
+        PerformanceProbe.retire(currentFrame, frameSubmissionSerials[currentFrame]);
+        frameSubmissionSerials[currentFrame] = 0L;
 
         p.pop();
         p.push("Begin_rendering");
 
         MemoryManager.getInstance().initFrame(currentFrame);
+        // All slot-local write cursors belong to the retired submission until its fence succeeds.
+        drawer.resetBuffers(currentFrame);
         drawer.setCurrentFrame(currentFrame);
 
         resetDescriptors();
@@ -541,6 +545,13 @@ public class Renderer {
         vkResetCommandBuffer(currentCmdBuffer, 0);
 
         try (MemoryStack stack = stackPush()) {
+            if (PerformanceProbe.OFFSCREEN) {
+                acquiredImageState.bindOffscreen(currentFrame, swapChain.getGeneration(), swapChain.getImagesNum());
+                mainPass.onImageAcquired();
+                this.beginMainRenderPass(stack);
+                p.pop();
+                return;
+            }
             IntBuffer pImageIndex = stack.mallocInt(1);
 
             long acquireStart = PerformanceProbe.startFrameSection(Cpu.FRAME_ACQUIRE);
@@ -633,6 +644,69 @@ public class Renderer {
         net.vulkanmod.dev.PerformanceProbe.cpuEnd();
     }
 
+    private void submitCommands(MemoryStack stack, VkSubmitInfo submitInfo, boolean finalSubmit) {
+        int acquiredWaitImage = acquiredImageState.consumeAcquireWait(swapChain.getGeneration());
+        boolean acquireWaitAdded = acquiredWaitImage != SwapchainSyncState.INVALID_IMAGE_INDEX;
+        if (acquireWaitAdded) {
+            Synchronization.INSTANCE.addWaitSemaphore(imageAvailableSemaphores.get(currentFrame));
+        }
+        var waitSemaphores = Synchronization.INSTANCE.getWaitSemaphores(stack);
+        int waitSemaphoreCount = waitSemaphores.limit();
+
+        submitInfo.pWaitSemaphores(waitSemaphores);
+        submitInfo.waitSemaphoreCount(waitSemaphores.limit());
+        if (waitSemaphoreCount > 0) {
+            IntBuffer waitDstStageMask = stack.mallocInt(waitSemaphoreCount);
+            for (int i = 0; i < waitSemaphoreCount; i++) {
+                waitDstStageMask.put(i, acquireWaitAdded && i == waitSemaphoreCount - 1
+                        ? VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT
+                        : VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT);
+            }
+            submitInfo.pWaitDstStageMask(waitDstStageMask);
+        }
+
+        int result;
+        long start = PerformanceProbe.startFrameSection(Cpu.FRAME_SUBMIT);
+        try {
+            result = vkQueueSubmit(DeviceManager.getGraphicsQueue().vkQueue(), submitInfo, inFlightFences.get(currentFrame));
+        } finally {
+            PerformanceProbe.stop(Cpu.FRAME_SUBMIT, start);
+        }
+        if (result != VK_SUCCESS) {
+            if (result == VkResult.VK_ERROR_DEVICE_LOST) RayTracingManager.recordDeviceLost("frame-submit");
+            throw new RuntimeException("Failed to submit draw command buffer: " + VkResult.decode(result));
+        }
+        frameSubmissionSerials[currentFrame] = submissionSerial;
+        PerformanceProbe.submitted(submissionSerial, currentFrame, acquiredImageState.imageIndex(),
+                waitSemaphoreCount, acquireWaitAdded, finalSubmit);
+    }
+
+    private void present(MemoryStack stack) {
+        VkPresentInfoKHR presentInfo = VkPresentInfoKHR.calloc(stack);
+        presentInfo.sType(VK_STRUCTURE_TYPE_PRESENT_INFO_KHR);
+
+        presentInfo.pWaitSemaphores(stack.longs(presentReadySemaphores.get(acquiredImageState.imageIndex())));
+
+        presentInfo.swapchainCount(1);
+        presentInfo.pSwapchains(stack.longs(swapChain.getId()));
+
+        presentInfo.pImageIndices(stack.ints(acquiredImageState.imageIndex()));
+
+        int vkResult;
+        long presentStart = PerformanceProbe.startFrameSection(Cpu.FRAME_PRESENT);
+        try {
+            vkResult = vkQueuePresentKHR(DeviceManager.getPresentQueue().vkQueue(), presentInfo);
+        } finally {
+            PerformanceProbe.stop(Cpu.FRAME_PRESENT, presentStart);
+        }
+
+        if (vkResult == VK_ERROR_OUT_OF_DATE_KHR || vkResult == VK_SUBOPTIMAL_KHR || swapChainUpdate) {
+            swapChainUpdate = true;
+        } else if (vkResult != VK_SUCCESS) {
+            throw new RuntimeException("Failed to present rendered frame: %s".formatted(VkResult.decode(vkResult)));
+        }
+    }
+
     private void submitFrame() {
         if (Vulkan.isShuttingDown()) {
             throw new IllegalStateException("frame submission attempted after Vulkan shutdown began");
@@ -643,74 +717,21 @@ public class Renderer {
         }
 
         try (MemoryStack stack = stackPush()) {
-            int vkResult;
-
-            VkSubmitInfo submitInfo = VkSubmitInfo.calloc(stack);
-            submitInfo.sType(VK_STRUCTURE_TYPE_SUBMIT_INFO);
-
-            int acquiredWaitImage = acquiredImageState.consumeAcquireWait(swapChain.getGeneration());
-            boolean acquireWaitAdded = acquiredWaitImage != SwapchainSyncState.INVALID_IMAGE_INDEX;
-            if (acquireWaitAdded) {
-                Synchronization.INSTANCE.addWaitSemaphore(imageAvailableSemaphores.get(currentFrame));
+            VkSubmitInfo submitInfo = VkSubmitInfo.calloc(stack).sType$Default()
+                    .pCommandBuffers(stack.pointers(currentCmdBuffer));
+            if (!PerformanceProbe.OFFSCREEN) {
+                // Reacquiring this image, not the slot fence, protects its presentation semaphore.
+                submitInfo.pSignalSemaphores(stack.longs(presentReadySemaphores.get(acquiredImageState.imageIndex())));
             }
-            var waitSemaphores = Synchronization.INSTANCE.getWaitSemaphores(stack);
-            int waitSemaphoreCount = waitSemaphores.limit();
-
-            submitInfo.pWaitSemaphores(waitSemaphores);
-            submitInfo.waitSemaphoreCount(waitSemaphores.limit());
-            if (waitSemaphoreCount > 0) {
-                IntBuffer waitDstStageMask = stack.mallocInt(waitSemaphoreCount);
-                for (int i = 0; i < waitSemaphoreCount; i++) {
-                    waitDstStageMask.put(i, acquireWaitAdded && i == waitSemaphoreCount - 1
-                            ? VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT
-                            : VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT);
-                }
-                submitInfo.pWaitDstStageMask(waitDstStageMask);
-            }
-            submitInfo.pSignalSemaphores(stack.longs(presentReadySemaphores.get(acquiredImageState.imageIndex())));
-            submitInfo.pCommandBuffers(stack.pointers(currentCmdBuffer));
-
             vkResetFences(device, inFlightFences.get(currentFrame));
-
-            long submitStart = PerformanceProbe.startFrameSection(Cpu.FRAME_SUBMIT);
-            try {
-                vkResult = vkQueueSubmit(DeviceManager.getGraphicsQueue().vkQueue(), submitInfo, inFlightFences.get(currentFrame));
-            } finally {
-                PerformanceProbe.stop(Cpu.FRAME_SUBMIT, submitStart);
-            }
-            if (vkResult != VK_SUCCESS) {
-                if (vkResult == VkResult.VK_ERROR_DEVICE_LOST) RayTracingManager.recordDeviceLost("frame-submit");
-                vkResetFences(device, inFlightFences.get(currentFrame));
-                throw new RuntimeException("Failed to submit draw command buffer: %s".formatted(VkResult.decode(vkResult)));
-            }
-            frameSubmissionSerials[currentFrame] = submissionSerial;
-
+            submitCommands(stack, submitInfo, true);
             finishSafeDevCaptureAfterSubmit(stack);
-
-            VkPresentInfoKHR presentInfo = VkPresentInfoKHR.calloc(stack);
-            presentInfo.sType(VK_STRUCTURE_TYPE_PRESENT_INFO_KHR);
-
-            presentInfo.pWaitSemaphores(stack.longs(presentReadySemaphores.get(acquiredImageState.imageIndex())));
-
-            presentInfo.swapchainCount(1);
-            presentInfo.pSwapchains(stack.longs(swapChain.getId()));
-
-            presentInfo.pImageIndices(stack.ints(acquiredImageState.imageIndex()));
-
-            long presentStart = PerformanceProbe.startFrameSection(Cpu.FRAME_PRESENT);
-            try {
-                vkResult = vkQueuePresentKHR(DeviceManager.getPresentQueue().vkQueue(), presentInfo);
-            } finally {
-                PerformanceProbe.stop(Cpu.FRAME_PRESENT, presentStart);
+            if (PerformanceProbe.OFFSCREEN) {
+                acquiredImageState.invalidate();
+            } else {
+                present(stack);
+                acquiredImageState.markPresented(swapChain.getGeneration());
             }
-
-            if (vkResult == VK_ERROR_OUT_OF_DATE_KHR || vkResult == VK_SUBOPTIMAL_KHR || swapChainUpdate) {
-                swapChainUpdate = true;
-            } else if (vkResult != VK_SUCCESS) {
-                throw new RuntimeException("Failed to present rendered frame: %s".formatted(VkResult.decode(vkResult)));
-            }
-
-            acquiredImageState.markPresented(swapChain.getGeneration());
 
             if (this.devCaptureExitAfterPresent) {
                 this.devCaptureExitAfterPresent = false;
@@ -945,8 +966,6 @@ public class Renderer {
             return;
 
         try (MemoryStack stack = stackPush()) {
-            int vkResult;
-
             this.endRenderPass(currentCmdBuffer);
             vkEndCommandBuffer(currentCmdBuffer);
 
@@ -960,31 +979,7 @@ public class Renderer {
             submitUploads();
             waitFences();
 
-            int acquiredWaitImage = acquiredImageState.consumeAcquireWait(swapChain.getGeneration());
-            boolean acquireWaitAdded = acquiredWaitImage != SwapchainSyncState.INVALID_IMAGE_INDEX;
-            if (acquireWaitAdded) {
-                Synchronization.INSTANCE.addWaitSemaphore(imageAvailableSemaphores.get(currentFrame));
-            }
-            var waitSemaphores = Synchronization.INSTANCE.getWaitSemaphores(stack);
-            int waitSemaphoreCount = waitSemaphores.limit();
-            submitInfo.pWaitSemaphores(waitSemaphores);
-            submitInfo.waitSemaphoreCount(waitSemaphoreCount);
-            if (waitSemaphoreCount > 0) {
-                IntBuffer waitDstStageMask = stack.mallocInt(waitSemaphoreCount);
-                for (int i = 0; i < waitSemaphoreCount; i++) {
-                    waitDstStageMask.put(i, acquireWaitAdded && i == waitSemaphoreCount - 1
-                            ? VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT
-                            : VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT);
-                }
-                submitInfo.pWaitDstStageMask(waitDstStageMask);
-            }
-
-            if ((vkResult = vkQueueSubmit(DeviceManager.getGraphicsQueue().vkQueue(), submitInfo, inFlightFences.get(currentFrame))) != VK_SUCCESS) {
-                if (vkResult == VkResult.VK_ERROR_DEVICE_LOST) RayTracingManager.recordDeviceLost("frame-submit");
-                vkResetFences(device, inFlightFences.get(currentFrame));
-                throw new RuntimeException("Failed to submit draw command buffer: %s".formatted(VkResult.decode(vkResult)));
-            }
-            frameSubmissionSerials[currentFrame] = submissionSerial;
+            submitCommands(stack, submitInfo, false);
 
             int frameFenceResult = vkWaitForFences(device, inFlightFences.get(currentFrame), true, VUtil.UINT64_MAX);
             if (frameFenceResult == VkResult.VK_ERROR_DEVICE_LOST) {
@@ -1189,7 +1184,7 @@ public class Renderer {
             submitUploads();
             waitFences();
             Vulkan.waitIdle();
-            PerformanceProbe.retireAfterIdle();
+            PerformanceProbe.retireAfterIdle(frameSubmissionSerials);
 
             acquiredImageState.invalidate();
             destroySyncObjects();
@@ -1261,6 +1256,7 @@ public class Renderer {
             worldRenderer.cleanUp();
         }
         destroySyncObjects();
+        PerformanceProbe.destroy();
         // Final teardown only (not swap-chain recreation): GL query names must survive a resize.
         net.vulkanmod.integration.opengl.GlQueryObjects.destroy();
         net.vulkanmod.integration.opengl.GlTexelBuffers.destroy();
@@ -1275,7 +1271,6 @@ public class Renderer {
     }
 
     private void destroySyncObjects() {
-        net.vulkanmod.dev.PerformanceProbe.destroy();
         if (inFlightFences != null) {
             for (int i = 0; i < framesNum; ++i) {
                 vkDestroyFence(device, inFlightFences.get(i), null);
@@ -1605,6 +1600,7 @@ public class Renderer {
                 }
                 rectangles.get(i).set(rectangle.get(0));
             }
+            boundRenderPass.clearState().invalidate();
             for (int i = 0; i < plan.clears().size(); i++) {
                 attachment.get(0).set(attachments.get(i));
                 rectangle.get(0).set(rectangles.get(i));
@@ -1612,6 +1608,30 @@ public class Renderer {
                 vkCmdClearAttachments(currentCmdBuffer, attachment, rectangle);
             }
             return true;
+        }
+    }
+
+    /** Full, unmasked color/depth clear on the active swapchain pass, after GL routing and conversion. */
+    public void clearMainAttachments(int mask, float r, float g, float b, float a, float depth) {
+        var state = boundRenderPass.clearState();
+        int required = state.requiredMask(mask, r, g, b, a, depth);
+        if (required == 0) return;
+
+        try (MemoryStack stack = stackPush()) {
+            var attachments = VkClearAttachment.calloc(Integer.bitCount(required), stack);
+            if ((required & GL_COLOR_BUFFER_BIT) != 0) {
+                var color = attachments.get(0).aspectMask(VK_IMAGE_ASPECT_COLOR_BIT).clearValue().color();
+                color.float32(0, r).float32(1, g).float32(2, b).float32(3, a);
+            }
+            if ((required & GL_DEPTH_BUFFER_BIT) != 0) {
+                attachments.get(attachments.limit() - 1).aspectMask(VK_IMAGE_ASPECT_DEPTH_BIT)
+                        .clearValue().depthStencil().set(depth, 0);
+            }
+            var rect = VkClearRect.calloc(1, stack);
+            rect.layerCount(1).rect().extent().set(swapChain.getWidth(), swapChain.getHeight());
+            PerformanceProbe.clearCommand(true);
+            vkCmdClearAttachments(currentCmdBuffer, attachments, rect);
+            state.record(required, r, g, b, a, depth);
         }
     }
 
@@ -1643,6 +1663,16 @@ public class Renderer {
         if (skipRendering)
             return;
 
+        if (commandBuffer == INSTANCE.currentCmdBuffer && INSTANCE.isSwapchainPassActive()
+                && (attachments & ~(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT)) == 0
+                && x == 0 && y == 0 && width == INSTANCE.swapChain.getWidth() && height == INSTANCE.swapChain.getHeight()
+                && INSTANCE.swapChain.getDepthAttachment() != null) {
+            var color = VRenderSystem.clearColor;
+            INSTANCE.clearMainAttachments(attachments, color.get(0), color.get(1), color.get(2), color.get(3),
+                    VRenderSystem.getCompatState().clearDepth());
+            return;
+        }
+        if (INSTANCE.boundRenderPass != null) INSTANCE.boundRenderPass.clearState().invalidate();
         try (MemoryStack stack = stackPush()) {
             Framebuffer framebuffer = Renderer.getInstance().boundFramebuffer;
             //ClearValues have to be different for each attachment to clear,

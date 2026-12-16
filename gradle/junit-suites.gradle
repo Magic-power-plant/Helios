@@ -67,6 +67,9 @@ isolatedJUnitSuite('renderTargetAllocation', ['**/RenderTargetAllocationScopeTes
 
 isolatedJUnitSuite('indexedScope', ['**/IndexedScopeRegressionTest.class'],
         javaTree('tests/indexed-scope/stubs') + [
+                production('src/main/java/net/vulkanmod/integration/opengl/GlSamplerBindings.java'),
+                production('src/main/java/net/vulkanmod/integration/opengl/shader/GlSamplerType.java'),
+                production('src/main/java/net/vulkanmod/integration/opengl/shader/GlSamplerReflection.java'),
                 production('src/main/java/net/vulkanmod/integration/opengl/GlCompatState.java'),
                 production('src/main/java/net/vulkanmod/integration/opengl/GlVertexAttributeConstants.java'),
                 production('src/main/java/net/vulkanmod/integration/opengl/GlSmallState.java'),
@@ -390,6 +393,7 @@ isolatedJUnitSuite('glRedirectTexture', [
 isolatedJUnitSuite('glRedirectFbo', [
         '**/FramebufferObjectRuntimeRegressionTest.class', '**/FramebufferHelperRegressionTest.class'
 ], javaTree('tests/gl-redirect/fbo-stubs') + javaTree('tests/gl-redirect/framebuffer-helper-stubs') + [
+        production('src/main/java/net/vulkanmod/vulkan/framebuffer/MainPassClearState.java'),
         production('src/main/java/net/vulkanmod/integration/opengl/GlSamplerBindings.java'),
         production('src/main/java/net/vulkanmod/integration/opengl/shader/GlSamplerType.java'),
         production('src/main/java/net/vulkanmod/integration/opengl/shader/GlSamplerReflection.java'),

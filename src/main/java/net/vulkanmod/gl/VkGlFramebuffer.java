@@ -16,6 +16,8 @@ import org.lwjgl.system.MemoryUtil;
 import java.nio.IntBuffer;
 import java.nio.FloatBuffer;
 import java.util.*;
+import static org.lwjgl.opengl.GL11.GL_COLOR_BUFFER_BIT;
+import static org.lwjgl.opengl.GL11.GL_DEPTH_BUFFER_BIT;
 import static org.lwjgl.vulkan.VK10.*;
 
 /** GL3.3 framebuffer objects. GL slots and output locations are never compacted together. */
@@ -61,12 +63,34 @@ public class VkGlFramebuffer {
         if(f!=null)f.created=true;
         drawResourceChanged();
         if(t!=READ){
-            Renderer renderer=Renderer.getInstance();if(renderer!=null)renderer.endRenderPass();
-            boundFramebuffer=f;VRenderSystem.getCompatState().bindDrawFramebuffer(name);
-            if(f==null){if(renderer!=null&&Renderer.isRecording())renderer.getMainPass().rebindMainTarget();}
-            else{if(f.needsUpdate)f.create();if(f.framebuffer!=null)beginRendering(f);}
+            Renderer renderer = Renderer.getInstance();
+            // Rebinding the current draw target still updates the read binding and viewport.
+            // Keep its active pass, including in-flight query segments, when no rebuild is due.
+            if (renderer != null && Renderer.isRecording() && f == boundFramebuffer && isActiveTarget(renderer, f)) {
+                Framebuffer current = renderer.getBoundFramebuffer();
+                Renderer.setViewportState(0, 0, current.getWidth(), current.getHeight());
+                Renderer.setScissor(0, 0, current.getWidth(), current.getHeight());
+                VRenderSystem.getCompatState().bindDrawFramebuffer(name);
+            } else {
+                if (renderer != null) renderer.endRenderPass();
+                boundFramebuffer = f;
+                VRenderSystem.getCompatState().bindDrawFramebuffer(name);
+                if (f == null) {
+                    if (renderer != null && Renderer.isRecording()) renderer.getMainPass().rebindMainTarget();
+                } else {
+                    if (f.needsUpdate) f.create();
+                    if (f.framebuffer != null) beginRendering(f);
+                }
+            }
         }
         if(t!=DRAW){readFramebuffer=f;VRenderSystem.getCompatState().bindReadFramebuffer(name);}
+    }
+    private static boolean isActiveTarget(Renderer renderer, VkGlFramebuffer target) {
+        if (target == null) return renderer.isSwapchainPassActive();
+        RenderPass pass = target.getRenderPass();
+        return !target.needsUpdate && target.apiTarget == null && target.framebuffer != null
+                && renderer.getBoundFramebuffer() == target.framebuffer && pass != null
+                && renderer.getBoundRenderPass() == pass && pass.isActive();
     }
     public static void deleteFramebuffer(int name){
         VkGlFramebuffer f=map.get(name);if(f==null)return;
@@ -485,7 +509,22 @@ public class VkGlFramebuffer {
         if((mask&~(0x4000|0x100|0x400))!=0){error(0x501);return;}
         if(!validateDrawFramebuffer())return;
         GlFramebufferPlan framebuffer=currentPlan(false, false);if(framebuffer==null){error(0x506);return;}
-        var state=VRenderSystem.getCompatState();int[] masks=new int[8];for(int i=0;i<state.maxDrawBuffers();i++)masks[i]=state.indexedColorMask(i);
+        var state = VRenderSystem.getCompatState();
+        Renderer renderer = Renderer.getInstance();
+        if (renderer == null) { error(0x502); return; }
+        if (boundFramebuffer == null && renderer.isSwapchainPassActive()
+                && !state.scissorEnabled() && (mask & ~(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT)) == 0
+                && framebuffer.width() == renderer.getBoundFramebuffer().getWidth()
+                && framebuffer.height() == renderer.getBoundFramebuffer().getHeight()
+                && defaultDraw[0] == GlFramebufferPlan.BACK_LEFT && framebuffer.colorAtLocation(0) != null
+                && framebuffer.colorAtLocation(0).category() == GlFramebufferPlan.Category.UNORM
+                && state.indexedColorMask(0) == 15) {
+            if (!state.depthWriteMask() || framebuffer.depth() == null) mask &= ~GL_DEPTH_BUFFER_BIT;
+            renderer.clearMainAttachments(mask, unorm(state.clearColorRed()), unorm(state.clearColorGreen()),
+                    unorm(state.clearColorBlue()), unorm(state.clearColorAlpha()), state.clearDepth());
+            return;
+        }
+        int[] masks=new int[8];for(int i=0;i<state.maxDrawBuffers();i++)masks[i]=state.indexedColorMask(i);
         GlClearPlan.Rect scissor=state.scissorEnabled()?new GlClearPlan.Rect(state.scissorX(),state.scissorY(),state.scissorWidth(),state.scissorHeight()):null;
         java.util.List<GlClearPlan> operations=new java.util.ArrayList<>();
         if((mask&0x4000)!=0)for(int location=0;location<state.maxDrawBuffers();location++){
@@ -500,7 +539,6 @@ public class VkGlFramebuffer {
             var result=GlClearPlan.prepare(framebuffer,buffer,0,value,masks,state.depthWriteMask(),state.frontStencil().writeMask(),scissor);
             if(!result.ok()){error(result.error()!=0?result.error():0x502);return;}if(!result.plan().empty())operations.add(result.plan());
         }
-        Renderer renderer=Renderer.getInstance();if(renderer==null){error(0x502);return;}
         for (int i = 0; i < operations.size(); i++) {
             if (!renderer.executeCompatClear(operations.get(i))) { error(0x502); return; }
         }
@@ -509,6 +547,10 @@ public class VkGlFramebuffer {
                 && renderer.getBoundFramebuffer() == boundFramebuffer.framebuffer) {
             boundFramebuffer.fullClearSerial++;
         }
+    }
+
+    private static float unorm(float value) {
+        return Math.max(0, Math.min(1, value));
     }
 
     private long fullClearSerial;

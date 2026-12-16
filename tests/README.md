@@ -63,4 +63,4 @@
 
 `tests/helios-baseline` 是隔离的原版 + Helios 性能基线，可切换 Vulkan/OpenGL 后端；`tests/embeddium-baseline` 是独立的原版 + Embeddium 性能基线，不加载 Helios。两者使用相同场景和指标，执行方式分别见 [tests/helios-baseline/README.md](helios-baseline/README.md) 与 [tests/embeddium-baseline/README.md](embeddium-baseline/README.md)。
 
-两套基线均支持 `-Jfr`，共用 [tests/jfr](jfr/README.md) 中的采样配置与离线分析器。2026-12-16 当前提交 `adc08af` 的 Helios Vulkan 与 Embeddium 对照报告见 [COMPARISON-2026-12-16-adc08af.md](jfr/COMPARISON-2026-12-16-adc08af.md)，早期提交报告见 [COMPARISON-2026-12-16.md](jfr/COMPARISON-2026-12-16.md)，2026-12-15 的历史报告见 [COMPARISON-2026-12-15.md](jfr/COMPARISON-2026-12-15.md)。
+两套基线均支持 `-Jfr`，共用 [tests/jfr](jfr/README.md) 中的采样配置与离线分析器。2026-12-16 当前提交 `2b3bc14` 的 Helios Vulkan 与 Embeddium JFR/GPU 对照报告见 [COMPARISON-2026-12-16-2b3bc14.md](jfr/COMPARISON-2026-12-16-2b3bc14.md)，`adc08af` 报告见 [COMPARISON-2026-12-16-adc08af.md](jfr/COMPARISON-2026-12-16-adc08af.md)，早期提交报告见 [COMPARISON-2026-12-16.md](jfr/COMPARISON-2026-12-16.md)，2026-12-15 的历史报告见 [COMPARISON-2026-12-15.md](jfr/COMPARISON-2026-12-15.md)。

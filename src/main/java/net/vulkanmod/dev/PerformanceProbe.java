@@ -17,6 +17,7 @@ import static org.lwjgl.vulkan.VK10.*;
 /** Opt-in instrumentation. Query results are read only after the existing slot fence. */
 public final class PerformanceProbe {
     public static final boolean ENABLED = Boolean.getBoolean("vulkanmod.devMode") && Boolean.getBoolean("vulkanmod.performance");
+    public static final boolean OFFSCREEN = ENABLED && Boolean.getBoolean("vulkanmod.performance.offscreen");
     public enum Cpu { PROGRAM, PIPELINE, DESCRIPTORS, DESCRIPTOR_CHECK, UNIFORMS, TEXTURES, SAMPLERS, SECTION_GRAPH, SECTION_GRAPH_NODE,
         TARGETS, FLIPS, ORCHESTRATION, TRANSITIONS, ENTITY_SETUP, TERRAIN_SETUP, CHUNK_CULLING, COPY_SETUP, MATRICES, MATERIALS,
         UNIFORM_EVALUATION, DESCRIPTOR_PREPARE, DESCRIPTOR_UPDATE, DESCRIPTOR_BIND, CUSTOM_EVALUATION, SKY_COLOR, BIOME, UNIFORM_COPY, COMMAND_PIPELINE, COMMAND_PUSH, COMMAND_VIEWPORT, COMMAND_SCISSOR, COMMAND_DRAW, COMMAND_BARRIER, DIMENSION_STATE, ENTITY_ROUTE, ENTITY_MATRIX, ENTITY_OVERLAY, ENTITY_MATERIAL, DESCRIPTOR_WRITES_ALLOC, DESCRIPTOR_BUFFER_INFO, DESCRIPTOR_IMAGE_INFO, ENTITY_PROGRAM, ENTITY_PIPELINE, ENTITY_DRAW, POST_DEBUG_METADATA,
@@ -150,7 +151,15 @@ public final class PerformanceProbe {
     }
     public static void stop(Cpu section, long start) {
         if (start == 0) return;
-        long elapsed = System.nanoTime() - start;
+        long end = System.nanoTime();
+        long elapsed = end - start;
+        if (section == Cpu.FRAME_SUBMIT) {
+            current.submitStartNs = start;
+            current.submitEndNs = end;
+        } else if (section == Cpu.FRAME_PRESENT) {
+            current.presentStartNs = start;
+            current.presentEndNs = end;
+        }
         int depth = --cpuDepth;
         if (cpuStack[depth] != section.ordinal()) throw new IllegalStateException("Unbalanced performance scope");
         current.cpuNs[section.ordinal()] += elapsed;
@@ -195,6 +204,13 @@ public final class PerformanceProbe {
     }
     public static final class Frame {
         public int index, used=2;
+        public int frameSlot, imageIndex, waitSemaphoreCount;
+        public boolean acquireWait;
+        public long submissionSerial, retiredSubmissionSerial;
+        public long submitStartNs, submitEndNs, presentStartNs, presentEndNs;
+        public long gpuStartTick, gpuEndTick;
+        public Double gpuGapMs;
+        public List<Flush> flushes;
         public long start, intervalNs, cpuWallNs, threadCpuNs, allocatedBytes;
         private long cpuStart, allocStart;
         private transient RenderInterval event;
@@ -210,6 +226,32 @@ public final class PerformanceProbe {
         public String[] labels=new String[QUERIES/2];
         public double[] gpuMs=new double[QUERIES/2];
     }
+    private record Flush(long submissionSerial, long submitStartNs, long submitEndNs,
+                         int waitSemaphoreCount, boolean acquireWait) {}
+
+    public static void submitted(long serial, int slot, int imageIndex, int waits, boolean acquireWait, boolean finalSubmit) {
+        if (!active()) return;
+        if (!finalSubmit) {
+            if (current.flushes == null) current.flushes = new ArrayList<>();
+            current.flushes.add(new Flush(serial, current.submitStartNs, current.submitEndNs, waits, acquireWait));
+            current.segmented = true;
+            return;
+        }
+        current.submissionSerial = serial;
+        current.frameSlot = slot;
+        current.imageIndex = imageIndex;
+        current.waitSemaphoreCount = waits;
+        current.acquireWait = acquireWait;
+    }
+
+    // On Windows GLFW's raw timer is QPC. Bracket the read to bound CPU time-line alignment error.
+    private record ClockAnchor(long nanoBefore, long timerTicks, long nanoAfter) {
+        static ClockAnchor capture() {
+            return new ClockAnchor(System.nanoTime(), org.lwjgl.glfw.GLFW.glfwGetTimerValue(), System.nanoTime());
+        }
+    }
+    private static ClockAnchor clockStart;
+
     public static void arm(String step) {
         if(!ENABLED || name.equals(step))return;
         PerformanceScene.settle();
@@ -220,6 +262,7 @@ public final class PerformanceProbe {
         if(pool==0)initialize();
         if(slots!=null)Arrays.fill(slots,null);
         gcCount=gc(false);gcTime=gc(true);armed=true;
+        clockStart = ClockAnchor.capture();
         Initializer.LOGGER.info("PERFORMANCE_ARM scene={} warmup={} frames={} device={} periodNs={}",name,WARMUP,SAMPLES,DeviceManager.deviceProperties.deviceNameString(),period);
     }
     private static long gc(boolean time) { long n=0;for(var b:ManagementFactory.getGarbageCollectorMXBeans())n+=time?b.getCollectionTime():b.getCollectionCount();return n; }
@@ -296,21 +339,56 @@ public final class PerformanceProbe {
         stage=previousStages[q];
         vkCmdWriteTimestamp(Renderer.getCommandBuffer(),VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,pool,Renderer.getCurrentFrame()*QUERIES+q+1);
     }
-    public static void retire(int slot) {
-        if(!ENABLED || pool==0 || slots==null || slots[slot]==null)return;
+    public static void retire(int slot, long completedSerial) {
+        if (!ENABLED) return;
+        if (active()) current.retiredSubmissionSerial = completedSerial;
+        readTimestamps(slot, completedSerial);
+    }
+
+    private static void readTimestamps(int slot, long completedSerial) {
+        if (pool == 0 || slots == null || slots[slot] == null) return;
         Frame f=slots[slot];slots[slot]=null;
+        if (f.submissionSerial != completedSerial || f.frameSlot != slot || completedSerial == 0)
+            throw new IllegalStateException("Timestamp slot does not match retired submission " + completedSerial);
         try(var stack=MemoryStack.stackPush()) {
             var data=stack.callocLong(f.used*2);
             int status=vkGetQueryPoolResults(DeviceManager.vkDevice,pool,slot*QUERIES,f.used,data,16,VK_QUERY_RESULT_64_BIT|VK_QUERY_RESULT_WITH_AVAILABILITY_BIT);
             if(status!=VK_SUCCESS)throw new IllegalStateException("Retired timestamp unavailable: "+status);
-            for(int q=0;q<f.used;q+=2){if(data.get(q*2+1)==0 || data.get(q*2+3)==0)throw new IllegalStateException("Missing timestamp");long ticks=data.get(q*2+2)-data.get(q*2);if(bits<64)ticks&=(1L<<bits)-1;f.gpuMs[q/2]=ticks*period/1e6;}
+            f.gpuStartTick = data.get(0);
+            f.gpuEndTick = data.get(2);
+            for (int q = 0; q < f.used; q += 2) {
+                if (data.get(q * 2 + 1) == 0 || data.get(q * 2 + 3) == 0)
+                    throw new IllegalStateException("Missing timestamp");
+                long ticks = data.get(q * 2 + 2) - data.get(q * 2);
+                if (bits < 64) ticks &= (1L << bits) - 1;
+                f.gpuMs[q / 2] = ticks * period / 1e6;
+            }
             f.gpuComplete=true;
         }
     }
     /** Called after the existing device idle, before swapchain recreation can remove frame slots. */
-    public static void retireAfterIdle() {
+    public static void retireAfterIdle(long[] submissions) {
         if (slots == null) return;
-        for (int slot = 0; slot < slots.length; slot++) retire(slot);
+        for (int slot = 0; slot < submissions.length; slot++) readTimestamps(slot, submissions[slot]);
+    }
+
+    private record GapWindow(int index, int firstIndex, int lastIndex) {}
+
+    /** Work in recording order. Slots may retire out of order at resize. */
+    private static List<GapWindow> gapWindows() {
+        List<GapWindow> windows = new ArrayList<>();
+        for (int i = WARMUP + 1; i < frames.length; i++) {
+            Frame frame = frames[i];
+            Frame previous = frames[i - 1];
+            if (!frame.gpuComplete || !previous.gpuComplete) continue;
+            // Sign-extend the modular delta: adjacent submissions can overlap on the GPU.
+            int shift = Long.SIZE - bits;
+            long ticks = (frame.gpuStartTick - previous.gpuEndTick) << shift >> shift;
+            frame.gpuGapMs = ticks * period / 1e6;
+            if (frame.gpuGapMs > 0.5)
+                windows.add(new GapWindow(i, Math.max(WARMUP, i - 2), Math.min(frames.length - 1, i + 2)));
+        }
+        return windows;
     }
     public static boolean complete() {
         if(!ENABLED)return true;
@@ -322,7 +400,16 @@ public final class PerformanceProbe {
             var swapChain = Renderer.getInstance().getSwapChain();
             result.put("frameQueueSize", Renderer.getFramesNum());
             result.put("presentMode", swapChain.getPresentModeName());
-            result.put("swapchainImages", swapChain.getImagesNum());
+            result.put("requestedSwapchainImages", swapChain.getRequestedImages());
+            result.put("swapchainImages", OFFSCREEN ? 0 : swapChain.getImagesNum());
+            result.put("colorImages", swapChain.getImagesNum());
+            result.put("colorFormat", swapChain.getFormat());
+            result.put("depthFormat", swapChain.getDepthFormat());
+            result.put("processId", ProcessHandle.current().pid());
+            result.put("timerFrequency", org.lwjgl.glfw.GLFW.glfwGetTimerFrequency());
+            result.put("clockStart", clockStart);
+            result.put("clockEnd", ClockAnchor.capture());
+            result.put("gpuGapWindows", gapWindows());
             result.put("timestampValidBits", bits);
             result.put("timestampPeriodNs", period);
             result.put("uniformNames", uniformIds); if (Phase4Uniforms.ENABLED) result.put("uniformCensus", Phase4Uniforms.snapshot()); if (Phase4Chunks.ENABLED) { result.put("chunkScopes", Phase4Chunks.Scope.values()); result.put("chunkDetail", Phase4Chunks.snapshot()); } result.put("bindingProgramCosts", programCosts); if (Phase4Commands.ENABLED) result.put("commandCensus", Phase4Commands.snapshot());
