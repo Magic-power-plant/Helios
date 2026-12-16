@@ -12,6 +12,7 @@ import net.vulkanmod.render.chunk.buffer.AreaBuffer;
 import net.vulkanmod.render.chunk.WorldRenderer;
 import net.vulkanmod.render.chunk.buffer.DrawBuffers;
 import net.vulkanmod.render.chunk.build.UploadBuffer;
+import net.vulkanmod.render.vertex.TerrainGeometryEncoding;
 import net.vulkanmod.render.vertex.TerrainRenderType;
 import net.vulkanmod.vulkan.Renderer;
 import java.nio.file.*;
@@ -250,7 +251,7 @@ public final class IceWaterProbe {
                 String.format(Locale.ROOT, "%02x", section.sourceDirs & 0xff), section.mainDir & 0xff,
                 section.steps & 0xff, section.directionChanges & 0xff, section.adjDirs & 0xff,
                 vertexBuffer == null ? 0 : vertexBuffer.getId(),
-                params.getVertexOffset() < 0 ? -1 : params.getVertexOffset() * PipelineManager.terrainVertexFormat.getVertexSize(),
+                params.getVertexOffset() < 0 ? -1 : params.getVertexOffset() * PipelineManager.terrainEncoding().vertexStride(),
                 indexBuffer == null ? 0 : indexBuffer.getId(), params.getIndexCount(), params.getFirstIndex(),
                 params.getFirstIndex() < 0 ? -1 : params.getFirstIndex() * DrawBuffers.INDEX_SIZE,
                 params.getVertexOffset(), params.getVertexOffset(), params.getBaseInstance(),
@@ -293,50 +294,51 @@ public final class IceWaterProbe {
             }
             while(data.remaining()>=2){int value=Short.toUnsignedInt(data.getShort());min=Math.min(min,value);max=Math.max(max,value);}
         }
-        int vertexCount=PipelineManager.terrainVertexFormat.getVertexSize()==0 ? 0 : bytes/PipelineManager.terrainVertexFormat.getVertexSize();
+        int stride = buffer.vertexSize();
+        int vertexCount = bytes / stride;
         boolean indicesInRange=buffer.indexOnly || buffer.autoIndices || max < vertexCount;
         Initializer.LOGGER.info("ICE_UPLOAD step={} section={},{},{} layer={} vertexBytes={} stride={} vertices={} indexCount={} autoIndices={} indexOnly={} indexMin={} indexMax={}",
-                step,section.xOffset()>>4,section.yOffset()>>4,section.zOffset()>>4,layer,bytes,PipelineManager.terrainVertexFormat.getVertexSize(),vertexCount,buffer.indexCount(),buffer.autoIndices,buffer.indexOnly,min,max);
+                step,section.xOffset()>>4,section.yOffset()>>4,section.zOffset()>>4,layer,bytes,stride,vertexCount,buffer.indexCount(),buffer.autoIndices,buffer.indexOnly,min,max);
         Initializer.LOGGER.info("ICE_INDEX_AUDIT step={} section={},{},{} layer={} hash={} indicesInWaterVertexRange={} vertexCount={}",
                 step,section.xOffset()>>4,section.yOffset()>>4,section.zOffset()>>4,layer,indexHash,indicesInRange,vertexCount);
         String auditKey=step+":"+section.xOffset()+":"+section.yOffset()+":"+section.zOffset()+":"+layer;
-        if(layer==TerrainRenderType.TRANSLUCENT && vertexCount>0 && VERTEX_AUDITS.add(auditKey)
+        if(vertexCount>0 && VERTEX_AUDITS.add(auditKey)
                 && buffer.getVertexBuffers()!=null) {
             int vertex=0;
             for(var vertices:buffer.getVertexBuffers()) {
                 if(vertices==null) continue;
                 var data=vertices.duplicate().order(java.nio.ByteOrder.LITTLE_ENDIAN);
-                while(data.remaining()>=36 && vertex<32) {
-                    int p=data.position();
-                    int px=data.getShort(p)&0xffff;
-                    int py=data.getShort(p+2)&0xffff;
-                    int pz=data.getShort(p+4)&0xffff;
-                    int light=Short.toUnsignedInt(data.getShort(p+6));
-                    int u=Short.toUnsignedInt(data.getShort(p+8));
-                    int v=Short.toUnsignedInt(data.getShort(p+10));
-                    int color=data.getInt(p+12);
-                    int material=data.getInt(p+16);
-                    int normal=data.getInt(p+20);
-                    int midUv=data.getInt(p+24);
-                    int tangent=data.getInt(p+28);
-                    int midBlock=data.getInt(p+32);
-                    Initializer.LOGGER.info("ICE_VERTEX_AUDIT step={} section={},{},{} vertex={} posShort=({},{},{}) light=0x{} uv=({}, {}) color=0x{} material=0x{} normal=0x{} midUv=0x{} tangent=0x{} midBlock=0x{}",
-                            step,section.xOffset()>>4,section.yOffset()>>4,section.zOffset()>>4,vertex,
-                            (short)px,(short)py,(short)pz,String.format(Locale.ROOT,"%04x",light),u,v,
-                            String.format(Locale.ROOT,"%08x",color),String.format(Locale.ROOT,"%08x",material),
-                            String.format(Locale.ROOT,"%08x",normal),String.format(Locale.ROOT,"%08x",midUv),
-                            String.format(Locale.ROOT,"%08x",tangent),String.format(Locale.ROOT,"%08x",midBlock));
-                    data.position(p+36);
+                while (data.remaining() >= stride && vertex < 32) {
+                    Initializer.LOGGER.info("ICE_VERTEX_AUDIT step={} section={},{},{} vertex={} {} layer={}",
+                            step, section.xOffset() >> 4, section.yOffset() >> 4, section.zOffset() >> 4,
+                            vertex, describeVertex(data, buffer.geometryEncoding()), layer);
+                    data.position(data.position() + stride);
                     vertex++;
                 }
             }
         }
     }
+    static String describeVertex(java.nio.ByteBuffer data, TerrainGeometryEncoding encoding) {
+        int p = data.position();
+        if (!encoding.compressed()) {
+            return String.format(Locale.ROOT, "pos=(%f,%f,%f) light=0x%08x uv=(%f, %f) color=0x%08x normal=0x%08x",
+                    data.getFloat(p), data.getFloat(p + 4), data.getFloat(p + 8), data.getInt(p + 24),
+                    data.getFloat(p + 16), data.getFloat(p + 20), data.getInt(p + 12), data.getInt(p + 28));
+        }
+        String fields = String.format(Locale.ROOT, "posShort=(%d,%d,%d) light=0x%04x uv=(%d, %d) color=0x%08x",
+                data.getShort(p), data.getShort(p + 2), data.getShort(p + 4), Short.toUnsignedInt(data.getShort(p + 6)),
+                Short.toUnsignedInt(data.getShort(p + 8)), Short.toUnsignedInt(data.getShort(p + 10)), data.getInt(p + 12));
+        if (encoding == TerrainGeometryEncoding.COMPRESSED_SHORT_XYZ) {
+            fields += String.format(Locale.ROOT, " material=0x%08x normal=0x%08x", data.getInt(p + 16), data.getInt(p + 20));
+        }
+        return fields;
+    }
+
     public static void capture(Path directory,String name) throws java.io.IOException {
         var root=new JsonObject();
         root.addProperty("ice",ice.toShortString());
         root.addProperty("iceState",Minecraft.getInstance().level.getBlockState(ice).toString());
-        root.addProperty("stride",PipelineManager.terrainVertexFormat.getVertexSize());
+        root.addProperty("stride",PipelineManager.terrainEncoding().vertexStride());
         var rows=new JsonArray();
         var grid=WorldRenderer.getInstance().getSectionGrid();
         for(int dx=-5;dx<=4;dx++) for(int dz=-5;dz<=4;dz++) {
@@ -383,7 +385,7 @@ public final class IceWaterProbe {
             var row=new JsonObject();row.addProperty("material",state.toString());row.addProperty("minecraftRenderType",render.toString());
             row.addProperty("layer",layer.name());
             row.addProperty("shaderProgram",PipelineManager.getTerrainShader(layer).name);
-            row.addProperty("vertexFormat",PipelineManager.terrainVertexFormat.toString());
+            row.addProperty("vertexFormat",PipelineManager.terrainEncoding().format().toString());
             row.add("drawTargets",GSON.toJsonTree(new int[] {0}));materials.add(row);
         }
         root.add("materials",materials);

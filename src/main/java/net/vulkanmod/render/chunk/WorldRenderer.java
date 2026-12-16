@@ -468,6 +468,9 @@ public class WorldRenderer {
         }
 
         GraphicsPipeline pipeline = shaderGetter.apply(renderType);
+        if (!PipelineManager.terrainEncoding().format().equals(pipeline.getVertexFormat())) {
+            throw new IllegalStateException("Terrain pipeline input differs from the startup layout");
+        }
         VRenderSystem.enableCull();
         VRenderSystem.depthFunc(GL11.GL_LEQUAL);
 

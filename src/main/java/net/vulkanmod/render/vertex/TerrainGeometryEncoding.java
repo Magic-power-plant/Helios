@@ -1,38 +1,63 @@
 package net.vulkanmod.render.vertex;
 
+import com.mojang.blaze3d.vertex.DefaultVertexFormat;
+import com.mojang.blaze3d.vertex.VertexFormat;
+
 import java.nio.ByteBuffer;
 import java.util.Objects;
+import java.util.function.Supplier;
 
-/** Immutable position encoding for one terrain vertex builder. */
+/** Couples each terrain pipeline input with its writer and CPU position decoder. */
 public enum TerrainGeometryEncoding {
-    COMPRESSED_SHORT_XYZ(24, true, Short.BYTES, 1.0f / 2048.0f, 4.0f),
-    DEFAULT_FLOAT_XYZ(32, false, Float.BYTES, 1.0f, 0.0f);
+    COMPACT_SHORT_XYZ(16, true, () -> CustomVertexFormat.COMPACT_TERRAIN, VertexBuilder.CompactVertexBuilder::new),
+    COMPRESSED_SHORT_XYZ(24, true, () -> CustomVertexFormat.COMPRESSED_TERRAIN, VertexBuilder.CompressedVertexBuilder::new),
+    DEFAULT_FLOAT_XYZ(32, false, () -> DefaultVertexFormat.BLOCK, VertexBuilder.DefaultVertexBuilder::new);
 
     private final int vertexStride;
     private final boolean compressed;
-    private final int positionComponentBytes;
-    private final float positionScale;
-    private final float positionOffset;
+    private final Supplier<VertexFormat> format;
+    private final Supplier<VertexBuilder> writer;
 
     TerrainGeometryEncoding(int vertexStride, boolean compressed,
-                             int positionComponentBytes, float positionScale, float positionOffset) {
+                            Supplier<VertexFormat> format, Supplier<VertexBuilder> writer) {
         this.vertexStride = vertexStride;
         this.compressed = compressed;
-        this.positionComponentBytes = positionComponentBytes;
-        this.positionScale = positionScale;
-        this.positionOffset = positionOffset;
+        this.format = format;
+        this.writer = writer;
+    }
+
+    public VertexFormat format() {
+        VertexFormat input = format.get();
+        if (input.getVertexSize() != vertexStride) {
+            throw new IllegalStateException("Invalid terrain input stride for " + this);
+        }
+        return input;
+    }
+
+    public VertexBuilder newWriter() {
+        return writer.get();
+    }
+
+    public static TerrainGeometryEncoding select(VertexFormat requested, boolean customShader, boolean customBuilder) {
+        if (customShader && DefaultVertexFormat.BLOCK.equals(requested)) {
+            return DEFAULT_FLOAT_XYZ;
+        }
+        if (customShader || customBuilder || (requested != null && !CustomVertexFormat.COMPACT_TERRAIN.equals(requested))) {
+            return COMPRESSED_SHORT_XYZ;
+        }
+        return COMPACT_SHORT_XYZ;
     }
 
     public static TerrainGeometryEncoding forBuilder(VertexBuilder vertexBuilder) {
         Objects.requireNonNull(vertexBuilder, "vertexBuilder cannot be null");
-        if (vertexBuilder instanceof VertexBuilder.CompressedVertexBuilder) {
-            return COMPRESSED_SHORT_XYZ;
+        if (vertexBuilder instanceof VertexBuilder.CompactVertexBuilder) {
+            return COMPACT_SHORT_XYZ;
         }
         if (vertexBuilder instanceof VertexBuilder.DefaultVertexBuilder) {
             return DEFAULT_FLOAT_XYZ;
         }
-        throw new IllegalArgumentException("Unsupported terrain vertex builder: "
-                + vertexBuilder.getClass().getName());
+        // External writers implement the original material + normal contract.
+        return COMPRESSED_SHORT_XYZ;
     }
 
     public int vertexStride() {
@@ -40,19 +65,21 @@ public enum TerrainGeometryEncoding {
     }
 
     public int positionComponentBytes() {
-        return positionComponentBytes;
+        return compressed ? Short.BYTES : Float.BYTES;
+    }
+
+    public boolean compressed() {
+        return compressed;
     }
 
     public float decodePosition(ByteBuffer input, int offset) {
-        float value = compressed ? input.getShort(offset) : input.getFloat(offset);
-        return value * positionScale + positionOffset;
+        return compressed ? decodeCompressedPosition(input.getShort(offset)) : input.getFloat(offset);
     }
 
-    /** Internal decoder used by the canonical geometry contract tests. */
     public float decodeCompressedPosition(short packed) {
         if (!compressed) {
             throw new IllegalStateException("Terrain encoding does not use compressed positions: " + this);
         }
-        return packed * positionScale + positionOffset;
+        return packed / VertexBuilder.PackedVertexBuilder.POS_CONV_MUL - VertexBuilder.PackedVertexBuilder.POS_OFFSET;
     }
 }

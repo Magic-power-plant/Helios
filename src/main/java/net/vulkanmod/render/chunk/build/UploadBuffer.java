@@ -23,7 +23,7 @@ public class UploadBuffer {
         this.indexOnly = drawState.indexOnly();
         this.vertexSize = drawState.vertexSize();
         this.geometryEncoding = drawState.geometryEncoding();
-        if (this.vertexSize != this.geometryEncoding.vertexStride()) {
+        if (!matches(terrainBuilder.geometryEncoding())) {
             throw new IllegalArgumentException("Upload vertex stride does not match geometry encoding");
         }
 
@@ -60,6 +60,10 @@ public class UploadBuffer {
 
     public TerrainGeometryEncoding geometryEncoding() {
         return geometryEncoding;
+    }
+
+    public boolean matches(TerrainGeometryEncoding expected) {
+        return geometryEncoding == expected && vertexSize == expected.vertexStride();
     }
 
     public boolean hasGeometry() {

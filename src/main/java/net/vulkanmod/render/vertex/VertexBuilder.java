@@ -22,7 +22,6 @@ public interface VertexBuilder {
     int getStride();
 
     class DefaultVertexBuilder implements VertexBuilder {
-        private static final int VERTEX_SIZE = 32;
 
         @Override
         public void vertex(long ptr, float x, float y, float z, int color, float u, float v, int light, int packedNormal) {
@@ -73,12 +72,11 @@ public interface VertexBuilder {
 
         @Override
         public int getStride() {
-            return VERTEX_SIZE;
+            return TerrainGeometryEncoding.DEFAULT_FLOAT_XYZ.vertexStride();
         }
     }
 
-    class CompressedVertexBuilder implements VertexBuilder {
-        private static final int VERTEX_SIZE = 24;
+    abstract class PackedVertexBuilder implements VertexBuilder {
         public static final float POS_CONV_MUL = 2048.0f;
         public static final float POS_OFFSET = -4.0f;
         public static final float POS_OFFSET_CONV = POS_OFFSET * POS_CONV_MUL;
@@ -118,7 +116,26 @@ public interface VertexBuilder {
         public void light(long ptr, int light) {
             MemoryUtil.memPutShort(ptr + 6, (short) (((light >>> 8) & 0xFF00) | (light & 0xFF)));
         }
+    }
 
+    final class CompactVertexBuilder extends PackedVertexBuilder {
+        @Override
+        public void normal(long ptr, int normal) {
+            // The built-in terrain shader consumes only the packed prefix.
+        }
+
+        @Override
+        public void material(long ptr, float x, float y, float z, int materialId, int renderTypeId,
+                             int blockEmission, int localPosX, int localPosY, int localPosZ) {
+        }
+
+        @Override
+        public int getStride() {
+            return TerrainGeometryEncoding.COMPACT_SHORT_XYZ.vertexStride();
+        }
+    }
+
+    class CompressedVertexBuilder extends PackedVertexBuilder {
         @Override
         public void normal(long ptr, int normal) {
             MemoryUtil.memPutInt(ptr + 20, normal);
@@ -132,7 +149,7 @@ public interface VertexBuilder {
 
         @Override
         public int getStride() {
-            return VERTEX_SIZE;
+            return TerrainGeometryEncoding.COMPRESSED_SHORT_XYZ.vertexStride();
         }
     }
 }

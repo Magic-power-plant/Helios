@@ -11,6 +11,7 @@ import net.vulkanmod.render.chunk.cull.QuadFacing;
 import net.vulkanmod.render.chunk.cull.ChunkCullingProtocol;
 import net.vulkanmod.render.chunk.util.StaticQueue;
 import net.vulkanmod.render.vertex.CustomVertexFormat;
+import net.vulkanmod.render.vertex.TerrainGeometryEncoding;
 import net.vulkanmod.render.vertex.TerrainRenderType;
 import net.vulkanmod.vulkan.Renderer;
 import net.vulkanmod.vulkan.device.DeviceManager;
@@ -46,6 +47,7 @@ public class DrawBuffers {
 
     private final Vector3i origin;
     private final int minHeight;
+    private final TerrainGeometryEncoding encoding = PipelineManager.terrainEncoding();
 
     private int pendingTransfers;
     private long boundVertex, boundIndex, boundIndexOffset;
@@ -59,8 +61,15 @@ public class DrawBuffers {
         this.minHeight = minHeight;
     }
 
+    public TerrainGeometryEncoding geometryEncoding() {
+        return encoding;
+    }
+
     public void upload(RenderSection section, UploadBuffer buffer, TerrainRenderType renderType) {
         try {
+            if (!buffer.matches(encoding)) {
+                throw new IllegalArgumentException("Incompatible terrain upload for " + renderType);
+            }
             recordUpload(section, buffer, renderType);
         } finally {
             buffer.release();
@@ -99,6 +108,9 @@ public class DrawBuffers {
 
             var vertexBuffer = vertexBuffers[i];
             if (vertexBuffer != null) {
+                if (vertexBuffer.remaining() % (4 * buffer.vertexSize()) != 0) {
+                    throw new IllegalArgumentException("Terrain upload is not quad-aligned");
+                }
                 totalSize += vertexBuffer.remaining();
             }
         }
@@ -137,10 +149,10 @@ public class DrawBuffers {
 
             if (vertexBuffer != null) {
                 areaBuffer.upload(sharedSegment, vertexBuffer, uploadOffset);
-                vertexOffset = (sharedSegment.offset + uploadOffset) / vertexSize();
+                vertexOffset = (sharedSegment.offset + uploadOffset) / buffer.vertexSize();
                 uploadOffset += vertexBuffer.remaining();
 
-                indexCount = vertexBuffer.limit() / vertexSize() * 6 / 4;
+                indexCount = vertexBuffer.remaining() / buffer.vertexSize() / 4 * 6;
             }
 
             if (i == UNDEFINED_FACING_IDX && !buffer.autoIndices) {
@@ -152,7 +164,7 @@ public class DrawBuffers {
                 AreaBuffer.Segment segment = this.indexBuffer.upload(buffer.getIndexBuffer(), oldIndexOffset, drawParameters);
                 firstIndex = segment.offset / INDEX_SIZE;
             } else if (vertexBuffer != null) {
-                Renderer.getDrawer().getQuadsIndexBuffer().checkCapacity(vertexBuffer.limit() / vertexSize());
+                Renderer.getDrawer().getQuadsIndexBuffer().checkCapacity(vertexBuffer.remaining() / buffer.vertexSize());
             }
 
             int committedFirstIndex = firstIndex;
@@ -185,7 +197,7 @@ public class DrawBuffers {
         };
 
         return this.vertexBuffers.computeIfAbsent(
-                renderType, key -> new AreaBuffer(AreaBuffer.Usage.VERTEX, initialSize, vertexSize())
+                renderType, key -> new AreaBuffer(AreaBuffer.Usage.VERTEX, initialSize, encoding.vertexStride())
         );
     }
 
@@ -420,10 +432,6 @@ public class DrawBuffers {
                 drawCount++;
             }
         }
-    }
-
-    private static int vertexSize() {
-        return PipelineManager.terrainVertexFormat.getVertexSize();
     }
 
     private int getMask(Vec3 camera, RenderSection section) {

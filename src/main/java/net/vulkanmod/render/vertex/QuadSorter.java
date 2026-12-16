@@ -14,7 +14,6 @@ public class QuadSorter {
     private float sortZ = Float.NaN;
     private boolean indexOnly;
 
-    private VertexFormat format;
     private int vertexCount;
     private int indexCount;
 
@@ -40,19 +39,16 @@ public class QuadSorter {
         this.indexOnly = true;
     }
 
-    public void setupQuadSortingPoints(long bufferPtr, int vertexCount, VertexFormat format) {
+    public void setupQuadSortingPoints(long bufferPtr, int vertexCount, TerrainGeometryEncoding encoding) {
         this.vertexCount = vertexCount;
         int pointCount = vertexCount / 4;
         Vector3f[] sortingPoints = new Vector3f[pointCount];
 
-        int vertexSize = format.getVertexSize();
+        int vertexSize = encoding.vertexStride();
         int quadStride = vertexSize * 4;
         int offset = vertexSize * 2;
 
-        if (format == CustomVertexFormat.COMPRESSED_TERRAIN) {
-            final float invConv = 1.0f / VertexBuilder.CompressedVertexBuilder.POS_CONV_MUL;
-            final float convOffset = -VertexBuilder.CompressedVertexBuilder.POS_OFFSET;
-
+        if (encoding.compressed()) {
             for (int m = 0; m < pointCount; ++m) {
                 long ptr = bufferPtr + (long) m * quadStride;
 
@@ -63,9 +59,9 @@ public class QuadSorter {
                 short y2 = MemoryUtil.memGetShort(ptr + offset + 2);
                 short z2 = MemoryUtil.memGetShort(ptr + offset + 4);
 
-                float xa = (x0 + x2) * invConv * 0.5f + convOffset;
-                float ya = (y0 + y2) * invConv * 0.5f + convOffset;
-                float za = (z0 + z2) * invConv * 0.5f + convOffset;
+                float xa = (encoding.decodeCompressedPosition(x0) + encoding.decodeCompressedPosition(x2)) * 0.5f;
+                float ya = (encoding.decodeCompressedPosition(y0) + encoding.decodeCompressedPosition(y2)) * 0.5f;
+                float za = (encoding.decodeCompressedPosition(z0) + encoding.decodeCompressedPosition(z2)) * 0.5f;
                 sortingPoints[m] = new Vector3f(xa, ya, za);
             }
         } else {

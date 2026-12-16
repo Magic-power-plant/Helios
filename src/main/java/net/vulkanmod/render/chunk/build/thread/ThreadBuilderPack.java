@@ -2,47 +2,57 @@ package net.vulkanmod.render.chunk.build.thread;
 
 import com.mojang.blaze3d.vertex.DefaultVertexFormat;
 import net.vulkanmod.render.PipelineManager;
-import net.vulkanmod.render.vertex.CustomVertexFormat;
+import net.vulkanmod.render.vertex.TerrainGeometryEncoding;
 import net.vulkanmod.render.vertex.TerrainBuilder;
 import net.vulkanmod.render.vertex.TerrainRenderType;
-import net.vulkanmod.render.vertex.VertexBuilder;
 
-import java.util.Arrays;
 import java.util.EnumMap;
 import java.util.Map;
 import java.util.function.Function;
 
 public class ThreadBuilderPack {
-    private static Function<TerrainRenderType, TerrainBuilder> terrainBuilderConstructor;
+    private static volatile Function<TerrainRenderType, TerrainBuilder> terrainBuilderConstructor;
 
     public static void defaultTerrainBuilderConstructor() {
-        terrainBuilderConstructor = renderType -> {
-            int size = TerrainRenderType.getLayer(renderType)
-                                        .renderType().bufferSize() / DefaultVertexFormat.BLOCK.getVertexSize();
+        terrainBuilderConstructor = null;
+    }
 
-            VertexBuilder vertexBuilder;
-            if (PipelineManager.terrainVertexFormat == CustomVertexFormat.COMPRESSED_TERRAIN) {
-                vertexBuilder = new VertexBuilder.CompressedVertexBuilder();
-            } else {
-                vertexBuilder = new VertexBuilder.DefaultVertexBuilder();
-            }
-            return new TerrainBuilder(size, vertexBuilder, renderType);
-        };
+    public static boolean hasCustomConstructor() {
+        return terrainBuilderConstructor != null;
     }
 
     public static void setTerrainBuilderConstructor(Function<TerrainRenderType, TerrainBuilder> constructor) {
-        terrainBuilderConstructor = constructor;
+        synchronized (PipelineManager.class) {
+            PipelineManager.requireFullTerrainLayout();
+            terrainBuilderConstructor = constructor;
+        }
     }
 
     private final Map<TerrainRenderType, TerrainBuilder> builders;
 
     public ThreadBuilderPack() {
-        var map = new EnumMap<TerrainRenderType, TerrainBuilder>(TerrainRenderType.class);
-        Arrays.stream(TerrainRenderType.values()).forEach(
-                terrainRenderType -> map.put(terrainRenderType,
-                        terrainBuilderConstructor.apply(terrainRenderType))
-        );
-        builders = map;
+        TerrainGeometryEncoding encoding = PipelineManager.terrainEncoding();
+        var custom = terrainBuilderConstructor;
+        builders = new EnumMap<>(TerrainRenderType.class);
+        try {
+            for (TerrainRenderType layer : TerrainRenderType.VALUES) {
+                TerrainBuilder builder;
+                if (custom == null) {
+                    int size = TerrainRenderType.getLayer(layer).renderType().bufferSize()
+                            / DefaultVertexFormat.BLOCK.getVertexSize();
+                    builder = new TerrainBuilder(size, encoding.newWriter(), layer);
+                } else {
+                    builder = custom.apply(layer);
+                }
+                builders.put(layer, builder);
+                if (builder.geometryEncoding() != encoding) {
+                    throw new IllegalArgumentException("Terrain builder layout mismatch for " + layer);
+                }
+            }
+        } catch (RuntimeException | Error failure) {
+            freeAll();
+            throw failure;
+        }
     }
 
     public TerrainBuilder builder(TerrainRenderType renderType) {

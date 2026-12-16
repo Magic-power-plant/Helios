@@ -24,11 +24,16 @@ public class CustomVertexFormat {
     public static final VertexFormatElement ELEMENT_MID_BLOCK =
             new VertexFormatElement(3, VertexFormatElement.Type.BYTE, VertexFormatElement.Usage.UV, 4);
 
-    public static final VertexFormat COMPRESSED_TERRAIN =
-            new VertexFormat(ImmutableMap.<String, VertexFormatElement>builder()
+    private static final ImmutableMap<String, VertexFormatElement> TERRAIN_PREFIX =
+            ImmutableMap.<String, VertexFormatElement>builder()
                     .put("Position", ELEMENT_POSITION)
                     .put("UV0", ELEMENT_UV0)
                     .put("Color", ELEMENT_COLOR)
+                    .build();
+    public static final VertexFormat COMPACT_TERRAIN = new VertexFormat(TERRAIN_PREFIX);
+    public static final VertexFormat COMPRESSED_TERRAIN =
+            new VertexFormat(ImmutableMap.<String, VertexFormatElement>builder()
+                    .putAll(TERRAIN_PREFIX)
                     .put("MaterialId", ELEMENT_MATERIAL_ID)
                     .put("Normal", ELEMENT_NORMAL)
                     .build());

@@ -8,6 +8,7 @@ import net.vulkanmod.Initializer;
 import net.vulkanmod.render.chunk.build.thread.ThreadBuilderPack;
 import net.vulkanmod.render.shader.ShaderLoadUtil;
 import net.vulkanmod.render.vertex.CustomVertexFormat;
+import net.vulkanmod.render.vertex.TerrainGeometryEncoding;
 import net.vulkanmod.render.vertex.TerrainRenderType;
 import net.vulkanmod.vulkan.shader.GraphicsPipeline;
 import net.vulkanmod.vulkan.shader.Pipeline;
@@ -16,10 +17,30 @@ import net.vulkanmod.vulkan.memory.buffer.StorageBuffer;
 import java.util.function.Function;
 
 public abstract class PipelineManager {
+    /** Legacy startup request and readback. Live buffers use the frozen encoding. */
+    @Deprecated
     public static VertexFormat terrainVertexFormat;
+    private static volatile TerrainGeometryEncoding terrainEncoding;
 
-    public static void setTerrainVertexFormat(VertexFormat format) {
+    public static synchronized void setTerrainVertexFormat(VertexFormat format) {
+        if (terrainEncoding != null && !terrainEncoding.format().equals(format)) {
+            throw new IllegalStateException("Terrain format is fixed at renderer startup");
+        }
         terrainVertexFormat = format;
+    }
+
+    public static TerrainGeometryEncoding terrainEncoding() {
+        TerrainGeometryEncoding encoding = terrainEncoding;
+        if (encoding == null) {
+            throw new IllegalStateException("Terrain layout has not been initialized");
+        }
+        return encoding;
+    }
+
+    public static void requireFullTerrainLayout() {
+        if (terrainEncoding == TerrainGeometryEncoding.COMPACT_SHORT_XYZ) {
+            throw new IllegalStateException("Register custom terrain providers before renderer startup or start with -Dvulkanmod.fullTerrain=true");
+        }
     }
 
     static GraphicsPipeline
@@ -33,22 +54,28 @@ public abstract class PipelineManager {
 
     private static Function<TerrainRenderType, GraphicsPipeline> shaderGetter;
 
-    public static void init() {
-        setTerrainVertexFormat(CustomVertexFormat.COMPRESSED_TERRAIN);
+    public static synchronized void init() {
+        if (terrainEncoding == null) {
+            VertexFormat requested = Boolean.getBoolean("vulkanmod.fullTerrain")
+                    ? CustomVertexFormat.COMPRESSED_TERRAIN : terrainVertexFormat;
+            TerrainGeometryEncoding encoding = TerrainGeometryEncoding.select(requested,
+                    shaderGetter != null, ThreadBuilderPack.hasCustomConstructor());
+            terrainVertexFormat = encoding.format();
+            terrainEncoding = encoding;
+            Initializer.LOGGER.info("Terrain vertex layout: {} ({} bytes)", encoding, encoding.vertexStride());
+        }
         createBasicPipelines();
-        setDefaultShader();
-        ThreadBuilderPack.defaultTerrainBuilderConstructor();
     }
 
     public static void setDefaultShader() {
-        setShaderGetter(
-                renderType -> (renderType == TerrainRenderType.TRANSLUCENT || renderType == TerrainRenderType.WATER)
-                        ? terrainShaderEarlyZ : terrainShader);
+        shaderGetter = null;
     }
 
     private static void createBasicPipelines() {
-        terrainShaderEarlyZ = createPipeline("terrain_earlyZ", terrainVertexFormat);
-        terrainShader = createPipeline("terrain", terrainVertexFormat);
+        VertexFormat terrainInput = terrainEncoding.compressed()
+                ? terrainEncoding.format() : CustomVertexFormat.COMPRESSED_TERRAIN;
+        terrainShaderEarlyZ = createPipeline("terrain_earlyZ", terrainInput);
+        terrainShader = createPipeline("terrain", terrainInput);
         fastBlitPipeline = createPipeline("blit", CustomVertexFormat.NONE);
         targetBlitPipeline = createPipeline("blit_target", CustomVertexFormat.NONE);
         cloudsPipeline = createPipeline("clouds", DefaultVertexFormat.POSITION_COLOR);
@@ -108,10 +135,13 @@ public abstract class PipelineManager {
     }
 
     public static GraphicsPipeline getTerrainShader(TerrainRenderType renderType) {
-        return shaderGetter.apply(renderType);
+        if (shaderGetter != null) return shaderGetter.apply(renderType);
+        return renderType == TerrainRenderType.TRANSLUCENT || renderType == TerrainRenderType.WATER
+                ? terrainShaderEarlyZ : terrainShader;
     }
 
-    public static void setShaderGetter(Function<TerrainRenderType, GraphicsPipeline> consumer) {
+    public static synchronized void setShaderGetter(Function<TerrainRenderType, GraphicsPipeline> consumer) {
+        requireFullTerrainLayout();
         shaderGetter = consumer;
     }
 

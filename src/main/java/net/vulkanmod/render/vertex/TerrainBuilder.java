@@ -4,7 +4,6 @@ import com.mojang.blaze3d.vertex.VertexFormat;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.level.block.state.BlockState;
 import net.vulkanmod.Initializer;
-import net.vulkanmod.render.PipelineManager;
 import net.vulkanmod.render.chunk.cull.QuadFacing;
 import org.apache.logging.log4j.Logger;
 import org.lwjgl.system.MemoryUtil;
@@ -18,7 +17,6 @@ public class TerrainBuilder {
 
     private int indexBufferCapacity;
 
-    private final VertexFormat format;
     private final TerrainGeometryEncoding geometryEncoding;
 
     private boolean building;
@@ -40,24 +38,27 @@ public class TerrainBuilder {
     }
 
     public TerrainBuilder(int size, VertexBuilder vertexBuilder, TerrainRenderType renderType) {
+        this.geometryEncoding = TerrainGeometryEncoding.forBuilder(vertexBuilder);
+        if (vertexBuilder.getStride() != geometryEncoding.vertexStride()) {
+            throw new IllegalArgumentException("Terrain writer stride does not match builder encoding");
+        }
         // NOTE: the same size is currently used for both index and vertex buffers
         this.indexBufferCapacity = size;
         this.indexBufferPtr = ALLOCATOR.malloc(this.indexBufferCapacity);
 
-        this.format = PipelineManager.terrainVertexFormat;
-        this.geometryEncoding = TerrainGeometryEncoding.forBuilder(vertexBuilder);
-        if (this.format == null || this.format.getVertexSize() != this.geometryEncoding.vertexStride()) {
-            throw new IllegalArgumentException("Terrain vertex format stride does not match builder encoding");
-        }
         this.vertexBuilder = vertexBuilder;
         this.renderType = renderType;
 
         var bufferBuilders = new TerrainBufferBuilder[QuadFacing.COUNT];
         for (int i = 0; i < QuadFacing.COUNT; i++) {
-            bufferBuilders[i] = new TerrainBufferBuilder(size, this.format.getVertexSize(), this.vertexBuilder);
+            bufferBuilders[i] = new TerrainBufferBuilder(size, geometryEncoding.vertexStride(), this.vertexBuilder);
         }
 
         this.bufferBuilders = bufferBuilders;
+    }
+
+    public TerrainGeometryEncoding geometryEncoding() {
+        return geometryEncoding;
     }
 
     public TerrainBufferBuilder getBufferBuilder(int i) {
@@ -114,7 +115,7 @@ public class TerrainBuilder {
         long bufferPtr = bufferBuilder.getPtr();
         int vertexCount = bufferBuilder.getVertices();
 
-        this.quadSorter.setupQuadSortingPoints(bufferPtr, vertexCount, this.format);
+        this.quadSorter.setupQuadSortingPoints(bufferPtr, vertexCount, this.geometryEncoding);
     }
 
     public DrawState endDrawing() {
@@ -143,7 +144,7 @@ public class TerrainBuilder {
             sequentialIndexing = true;
         }
 
-        return new DrawState(this.format.getVertexSize(), this.geometryEncoding,
+        return new DrawState(this.geometryEncoding.vertexStride(), this.geometryEncoding,
                 indexCount, indexType, this.indexOnly, sequentialIndexing);
     }
 

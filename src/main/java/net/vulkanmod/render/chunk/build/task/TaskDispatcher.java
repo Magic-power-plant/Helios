@@ -321,6 +321,13 @@ public class TaskDispatcher {
             return false;
         }
 
+        // Reject the whole result before publishing any layer, including index-only re-sorts.
+        for (UploadBuffer upload : compileResult.renderedLayers.values()) {
+            if (!upload.matches(drawBuffers.geometryEncoding())) {
+                return false;
+            }
+        }
+
         SceneSectionSnapshot sceneSnapshot = null;
         if (compileResult.fullUpdate && SceneManager.INSTANCE.hasSubscribers()) {
             try {
