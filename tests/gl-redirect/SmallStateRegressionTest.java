@@ -91,8 +91,10 @@ public final class SmallStateRegressionTest {
         var isolated=new GlSmallState(errors::add);check(Arrays.equals(isolated.blendColor(),new float[4])&&isolated.sampleMask(0)==-1);
         state.setBlendColor(.2f,.4f,.6f,.8f);state.setDepthRange(.75,.25);
         List<String> calls=new ArrayList<>();
+        float[] scratch = new float[4];
         var sink=new GlSmallStateDescription.DynamicCommands(){
-            public void blendConstants(float[] values){calls.add("blend");check(Arrays.equals(values,new float[]{.2f,.4f,.6f,.8f}));values[0]=9;}
+            public float[] blendScratch(){return scratch;}
+            public void blendConstants(float[] values){calls.add("blend");check(values==scratch);check(Arrays.equals(values,new float[]{.2f,.4f,.6f,.8f}));values[0]=9;}
             public void lineWidth(float width){calls.add("lineWidth");same(width,1);}
             public void viewport(VkViewport.Buffer viewport){calls.add("viewport");
                 check(viewport.remaining()==1);same(viewport.x(),4);same(viewport.y(),38);same(viewport.width(),16);same(viewport.height(),-32);

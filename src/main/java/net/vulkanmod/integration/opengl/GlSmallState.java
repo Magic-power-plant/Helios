@@ -42,6 +42,9 @@ public final class GlSmallState {
         blendColor[0]=r;blendColor[1]=g;blendColor[2]=b;blendColor[3]=a;onChange.run();return true;
     }
     public float[] blendColor(){return blendColor.clone();}
+    public void copyBlendColor(float[] destination) {
+        System.arraycopy(blendColor, 0, destination, 0, blendColor.length);
+    }
     public boolean setDepthRange(double near,double far){
         if(Double.isNaN(near)||Double.isNaN(far))return error(0x502);
         near=clamp(near);far=clamp(far);

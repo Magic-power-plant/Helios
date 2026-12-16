@@ -104,9 +104,17 @@ public final class SamplerBindingRegressionTest {
         VTextureSelector.bindTexture(3,image);
         var entry=VTextureSelector.captureBinding(3);
         check(entry.source().glUnit()==3&&!entry.source().compatibilityProgram(),"MC source unit");
+        VTextureSelector.bindTexture(3, otherImage);
+        check(entry.source() == VTextureSelector.getSamplingSource(3), "legacy source reused across images");
+        int lastSlot = VTextureSelector.SIZE - 1;
+        VTextureSelector.bindTexture(lastSlot, image);
+        check(VTextureSelector.getSamplingSource(lastSlot).glUnit() == -1, "high descriptor has no inferred GL unit");
+        VTextureSelector.bindImage(3, image, 1);
+        check(VTextureSelector.getSamplingSource(3) == VTextureSelector.getSamplingSource(lastSlot), "shared unmapped source");
         VTextureSelector.bindTextureFromUnit(3,7,otherImage);
         VTextureSelector.bindTextureFromUnit(11,7,image);
         VTextureSelector.bindTextureFromUnit(12,7,otherImage);
+        check(VTextureSelector.getSamplingSource(11) == VTextureSelector.getSamplingSource(12), "program source reused by GL unit");
         check(VTextureSelector.getSamplingSource(11).glUnit()==7 && VTextureSelector.getSamplingSource(12).glUnit()==7,
                 "real selector multiple slots preserve one GL unit");
         check(VTextureSelector.getImage(11)==image && VTextureSelector.getImage(12)==otherImage,

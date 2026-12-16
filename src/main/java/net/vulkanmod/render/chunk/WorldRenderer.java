@@ -230,6 +230,7 @@ public class WorldRenderer {
                 this.sectionGraph.update(camera, frustum, spectator);
                 this.directDrawFrames = Math.max(this.directDrawFrames, 3);
             }
+            this.sectionGraph.resumeReadyRebuilds();
         }
 
         this.indirectBuffers[Renderer.getCurrentFrame()].reset();
@@ -283,6 +284,7 @@ public class WorldRenderer {
             this.directDrawFrames = Math.max(this.directDrawFrames, 3);
 
             this.renderDistance = this.minecraft.options.getEffectiveRenderDistance();
+            ChunkStatusMap.INSTANCE.updateDistance(this.renderDistance);
             if (this.sectionGrid != null) {
                 for (RenderSection section : this.sectionGrid.sections) {
                     SceneManager.INSTANCE.invalidate(section.sceneKey(), section.sceneGeneration());
@@ -348,6 +350,7 @@ public class WorldRenderer {
                 }
                 this.sectionGrid.freeAllBuffers();
                 this.sectionGrid = null;
+                this.sectionGraph = null;
             }
 
             this.graphNeedsUpdate = true;
@@ -792,7 +795,7 @@ public class WorldRenderer {
     }
 
     public int getVisibleSectionsCount() {
-        return this.sectionGraph.getSectionQueue().size();
+        return this.sectionGraph == null ? 0 : this.sectionGraph.getSectionQueue().size();
     }
 
     public void setSectionDirty(int x, int y, int z, boolean flag) {

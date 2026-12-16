@@ -223,6 +223,10 @@ public final class HeliosBaseline {
         var camera = mc.gameRenderer.getMainCamera();
         boolean vulkan = BackendSelection.isVulkan();
         evidence.put("backend", vulkan ? "vulkan" : "opengl");
+        if (vulkan) {
+            evidence.put("frameQueueSize", Renderer.getFramesNum());
+            evidence.put("presentMode", Renderer.getInstance().getSwapChain().getPresentModeName());
+        }
         evidence.put("gpu", vulkan ? DeviceManager.deviceProperties.deviceNameString() : GL11.glGetString(GL11.GL_RENDERER));
         evidence.put("driver", vulkan ? Integer.toUnsignedString(DeviceManager.deviceProperties.driverVersion())
                 : GL11.glGetString(GL11.GL_VERSION));

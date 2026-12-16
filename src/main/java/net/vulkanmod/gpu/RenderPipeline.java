@@ -152,7 +152,7 @@ public record RenderPipeline(
         var names = this.samplers.stream().filter(sampler -> numberedSamplerSlot(sampler) == -1).sorted().toList();
         int remaining = names.indexOf(name);
         for (int i = 0; i < 12; i++) {
-            if (!this.samplers.contains("Sampler" + i) && remaining-- == 0) {
+            if (!this.samplers.contains(VanillaShaders.samplerName(i)) && remaining-- == 0) {
                 return i;
             }
         }

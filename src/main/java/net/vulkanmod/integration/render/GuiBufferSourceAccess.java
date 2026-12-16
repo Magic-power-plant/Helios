@@ -7,6 +7,10 @@ import net.minecraft.client.renderer.RenderType;
 public interface GuiBufferSourceAccess {
     GuiRenderBatchState vulkanmod$guiBatches();
 
+    boolean vulkanmod$isIdle();
+
+    void vulkanmod$discardBatch(RenderType type);
+
     boolean vulkanmod$isBatchLive(RenderType type, BufferBuilder builder);
 
     void vulkanmod$discardBatch(RenderType type, BufferBuilder builder);

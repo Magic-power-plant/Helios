@@ -9,6 +9,7 @@ import static org.lwjgl.vulkan.VK10.*;
 /** Actual command/struct descriptions shared by production and context-free regressions. */
 public final class GlSmallStateDescription {
     public interface DynamicCommands {
+        default float[] blendScratch() { return new float[4]; }
         void blendConstants(float[] values);
         void lineWidth(float width);
         void viewport(VkViewport.Buffer viewport);
@@ -26,7 +27,9 @@ public final class GlSmallStateDescription {
         recordDynamic(state,knownViewport,x,y,width,height,1.0f,commands);
     }
     public static void recordDynamic(GlSmallState state,boolean knownViewport,float x,float y,float width,float height,float lineWidth,DynamicCommands commands) {
-        commands.blendConstants(state.blendColor());
+        float[] constants = commands.blendScratch();
+        state.copyBlendColor(constants);
+        commands.blendConstants(constants);
         commands.lineWidth(lineWidth);
         if(knownViewport)try(MemoryStack stack=MemoryStack.stackPush()) {
             VkViewport.Buffer viewport=VkViewport.calloc(1,stack);

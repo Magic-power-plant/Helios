@@ -16,6 +16,7 @@ public final class GuiRenderBatchState {
     private int flushDepth;
     private int restoringFlushDepth;
     private Lookup internalLookup;
+    private Flush available;
     private static int itemBatches;
     private static int entityBatches;
     private static int totalFlushDepth;
@@ -93,15 +94,47 @@ public final class GuiRenderBatchState {
         }
     }
 
-    /** Each invocation owns a token, even when the same source/method reenters. */
+    /** Only scoped tokens can be recycled. A caller holding a public token may close it again. */
+    public void flush(RenderType type, Runnable draw) {
+        Flush token = available;
+        if (token == null) {
+            token = new Flush();
+        } else {
+            available = token.next;
+            token.next = null;
+        }
+        try (Flush active = beginFlush(type, token)) {
+            try {
+                draw.run();
+            } catch (RuntimeException | Error failure) {
+                active.failed();
+                throw failure;
+            }
+        } finally {
+            // Restore and tracing can themselves reenter. Publish only after close has returned.
+            token.type = null;
+            token.caller = null;
+            token.consumed = null;
+            token.next = available;
+            available = token;
+        }
+    }
+
     public Flush beginFlush(RenderType type) {
+        return beginFlush(type, new Flush());
+    }
+
+    private Flush beginFlush(RenderType type, Flush token) {
         RenderSystem.assertOnRenderThread();
         // Snapshot only when this flush can consume managed GUI state. A nested flush
         // still saves the outer draw state even when its RenderType has no pending batch.
         boolean consumesManagedState = type == null ? !batches.isEmpty() : batches.containsKey(type);
         RenderStateSnapshot caller = consumesManagedState || restoringFlushDepth > 0
                 ? RenderStateSnapshot.capture() : null;
-        Flush token = new Flush(type, caller);
+        token.type = type;
+        token.caller = caller;
+        token.closed = false;
+        token.failed = false;
         flushDepth++;
         totalFlushDepth++;
         if (caller != null) restoringFlushDepth++;
@@ -126,6 +159,7 @@ public final class GuiRenderBatchState {
     }
 
     public void discardAll() {
+        if (batches.isEmpty()) return;
         for (RenderType type : batches.keySet().toArray(RenderType[]::new)) {
             Batch batch = remove(type);
             source.vulkanmod$discardBatch(type, batch.builder);
@@ -154,16 +188,14 @@ public final class GuiRenderBatchState {
     public static int totalFlushDepth() { return totalFlushDepth; }
 
     public final class Flush implements AutoCloseable {
-        private final RenderType type;
-        private final RenderStateSnapshot caller;
+        private Flush next;
+        private RenderType type;
+        private RenderStateSnapshot caller;
         private Batch consumed;
         private boolean failed;
         private boolean closed;
 
-        private Flush(RenderType type, RenderStateSnapshot caller) {
-            this.type = type;
-            this.caller = caller;
-        }
+        private Flush() {}
 
         public void failed() { failed = true; }
 

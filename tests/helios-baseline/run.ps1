@@ -12,6 +12,11 @@ param(
     [int]$Frames = 0,
     [switch]$Jfr,
     [switch]$TerrainProfile,
+    [switch]$FrameTiming,
+    [ValidateRange(2, 5)]
+    [int]$FrameQueueSize = 2,
+    [ValidateSet('auto', 'immediate', 'mailbox', 'fifo')]
+    [string]$PresentMode = 'auto',
     [switch]$GpuChunkCulling,
     [switch]$SyncValidation,
     [switch]$SweepCamera,
@@ -42,6 +47,10 @@ if ($RendererExperiment -ne 'off') {
     if ($Frames -eq 0) { $Frames = 720 }
 }
 if ($Frames -eq 0) { $Frames = if ($Jfr) { 20000 } else { 720 } }
+$measureTiming = $FrameTiming -or $TerrainProfile -or $PresentMode -ne 'auto'
+if ($Backend -ne 'vulkan' -and ($measureTiming -or $PSBoundParameters.ContainsKey('FrameQueueSize'))) {
+    throw 'Frame timing, present mode and frame queue experiments require Vulkan'
+}
 
 function Get-SaveManifest([string]$Directory) {
     Get-ChildItem -LiteralPath $Directory -File -Recurse | Sort-Object FullName | ForEach-Object {
@@ -55,6 +64,38 @@ function Get-Median([double[]]$Values) {
     $middle = [Math]::Floor($sorted.Count / 2)
     if ($sorted.Count % 2 -eq 0) { return ($sorted[$middle - 1] + $sorted[$middle]) / 2 }
     return $sorted[$middle]
+}
+
+function Get-FrameTiming([string]$Directory, $Capture) {
+    $timingData = Get-Content -Raw -Encoding UTF8 -LiteralPath "$Directory/terrain_performance.json" | ConvertFrom-Json
+    if ($timingData.frames.Count -ne $Frames -or $timingData.frameQueueSize -ne $Capture.frameQueueSize -or
+        $timingData.presentMode -ne $Capture.presentMode) { throw 'Inconsistent frame timing profile' }
+
+    $medians = [ordered]@{}
+    foreach ($section in 'FRAME_FENCE_WAIT', 'FRAME_ACQUIRE', 'FRAME_SUBMIT', 'FRAME_PRESENT') {
+        $index = [Array]::IndexOf($timingData.cpuSections, $section)
+        if ($index -lt 0) { throw "Missing CPU section $section" }
+        $times = foreach ($frame in $timingData.frames) {
+            if ($frame.cpuCalls[$index] -ne 1 -or $frame.cpuNs[$index] -lt 0) {
+                throw "Invalid $section at frame $($frame.index)"
+            }
+            $frame.cpuNs[$index] / 1e6
+        }
+        $medians[$section] = Get-Median $times
+    }
+    if ($timingData.timestampCapability -eq 'available') {
+        foreach ($label in 'full_frame', 'main_pass') {
+            $times = foreach ($frame in $timingData.frames) {
+                $index = [Array]::IndexOf($frame.labels, $label)
+                if (!$frame.gpuComplete -or $index -lt 0 -or $frame.gpuMs[$index] -lt 0) {
+                    throw "Invalid $label at frame $($frame.index)"
+                }
+                $frame.gpuMs[$index]
+            }
+            $medians[$label] = Get-Median $times
+        }
+    }
+    return [ordered]@{ timestampCapability = $timingData.timestampCapability; medianMs = $medians }
 }
 
 $snapshot = $null
@@ -91,6 +132,7 @@ try {
                 "-PheliosBaselineBackend=$Backend" "-PheliosBaselineFrameLimit=$FrameLimit" `
                 "-PheliosBaselineFrames=$Frames" "-PheliosBaselineJfr=$($Jfr.IsPresent)" `
                 "-PterrainProfile=$($TerrainProfile.IsPresent)" "-PgpuChunkCulling=$($GpuChunkCulling.IsPresent)" `
+                "-PframeTiming=$measureTiming" "-PbaselineFrameQueue=$FrameQueueSize" "-PbaselinePresentMode=$($PresentMode.ToLowerInvariant())" `
                 "-PsyncValidation=$($SyncValidation.IsPresent)" "-PbaselineDistance=$RenderDistance" "-PbaselineSweep=$($SweepCamera.IsPresent)" `
                 "-PrendererExperiment=$RendererExperiment" "-PoverlayLifecycle=$($OverlayLifecycle.IsPresent)" runClient 2>&1 | Out-File -LiteralPath $log -Encoding UTF8
             $exitCode = $LASTEXITCODE
@@ -117,11 +159,19 @@ try {
             continue
         }
         & "$PSScriptRoot/verify.ps1" -Root $directory -Backend $Backend -FrameLimit $FrameLimit -Frames $Frames -Jfr $($Jfr.IsPresent) -RenderDistance $RenderDistance
-        if ($TerrainProfile -and !(Test-Path "$directory/terrain_performance.json")) { throw 'Missing terrain profile' }
         if ($GpuChunkCulling -and !(Select-String -Path $log -Encoding UTF8 -SimpleMatch 'GPU_CHUNK_CULLING final state=ACTIVE' -Quiet)) { throw 'GPU culling failed verification' }
         $capture = Get-Content -Raw -Encoding UTF8 -LiteralPath "$directory/capture.json" | ConvertFrom-Json
+        if ($Backend -eq 'vulkan') {
+            if ($capture.frameQueueSize -ne $FrameQueueSize) { throw "Unexpected frame queue size $($capture.frameQueueSize)" }
+            if ($PresentMode -ne 'auto' -and $capture.presentMode -ne $PresentMode) {
+                throw "Requested $PresentMode but swapchain used $($capture.presentMode)"
+            }
+        }
         $summaries += [ordered]@{
             run = $stage
+            frameQueueSize = if ($Backend -eq 'vulkan') { $capture.frameQueueSize }
+            presentMode = if ($Backend -eq 'vulkan') { $capture.presentMode }
+            frameTiming = if ($measureTiming) { Get-FrameTiming $directory $capture }
             summary = $capture.summary
             gpu = $capture.gpu
             driver = $capture.driver
@@ -154,6 +204,8 @@ try {
         gpuChunkCulling = $GpuChunkCulling.IsPresent
         syncValidation = $SyncValidation.IsPresent
         terrainProfile = $TerrainProfile.IsPresent
+        frameTiming = $measureTiming
+        requestedPresentMode = $PresentMode
         renderDistance = $RenderDistance
         sweepCamera = $SweepCamera.IsPresent
         drivers = @(Get-CimInstance Win32_VideoController | Select-Object Name,DriverVersion)

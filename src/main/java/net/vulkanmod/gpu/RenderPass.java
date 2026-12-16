@@ -83,7 +83,7 @@ public final class RenderPass implements AutoCloseable {
         this.pipeline = Objects.requireNonNull(pipeline, "pipeline");
         this.backend.setPipeline(pipeline);
         for (int slot = 0; slot < this.samplerNames.length; slot++) {
-            this.samplerNames[slot] = "Sampler" + slot;
+            this.samplerNames[slot] = VanillaShaders.samplerName(slot);
         }
         if (pipeline.isCustom()) {
             for (String sampler : pipeline.samplers()) {

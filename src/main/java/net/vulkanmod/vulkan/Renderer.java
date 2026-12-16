@@ -9,6 +9,8 @@ import it.unimi.dsi.fastutil.objects.ObjectOpenHashSet;
 import net.minecraft.client.Minecraft;
 import com.mojang.blaze3d.platform.NativeImage;
 import net.vulkanmod.Initializer;
+import net.vulkanmod.dev.PerformanceProbe;
+import net.vulkanmod.dev.PerformanceProbe.Cpu;
 import net.vulkanmod.gl.VkGlFramebuffer;
 import net.vulkanmod.mixin.window.WindowAccessor;
 import net.vulkanmod.render.PipelineManager;
@@ -490,7 +492,6 @@ public class Renderer {
             return;
         }
 
-        net.vulkanmod.dev.PerformanceProbe.cpuBegin();
         this.recursion++;
 
         // In case this is a recursive call end prev frame
@@ -498,13 +499,20 @@ public class Renderer {
             this.endFrame();
         }
 
+        PerformanceProbe.cpuBegin();
         this.preInitFrame();
 
         Profiler p = Profiler.getMainProfiler();
         p.pop();
         p.push("Frame_fence");
 
-        int frameFenceResult = vkWaitForFences(device, inFlightFences.get(currentFrame), true, VUtil.UINT64_MAX);
+        long fenceStart = PerformanceProbe.startFrameSection(Cpu.FRAME_FENCE_WAIT);
+        int frameFenceResult;
+        try {
+            frameFenceResult = vkWaitForFences(device, inFlightFences.get(currentFrame), true, VUtil.UINT64_MAX);
+        } finally {
+            PerformanceProbe.stop(Cpu.FRAME_FENCE_WAIT, fenceStart);
+        }
         if (frameFenceResult == VkResult.VK_ERROR_DEVICE_LOST) {
             RayTracingManager.recordDeviceLost("frame-fence-wait");
             throw new RuntimeException("Frame fence wait failed: VK_ERROR_DEVICE_LOST");
@@ -535,10 +543,19 @@ public class Renderer {
         try (MemoryStack stack = stackPush()) {
             IntBuffer pImageIndex = stack.mallocInt(1);
 
-            int vkResult = vkAcquireNextImageKHR(device, swapChain.getId(), VUtil.UINT64_MAX,
-                                                 imageAvailableSemaphores.get(currentFrame), VK_NULL_HANDLE, pImageIndex);
+            long acquireStart = PerformanceProbe.startFrameSection(Cpu.FRAME_ACQUIRE);
+            int vkResult;
+            try {
+                vkResult = vkAcquireNextImageKHR(device, swapChain.getId(), VUtil.UINT64_MAX,
+                        imageAvailableSemaphores.get(currentFrame), VK_NULL_HANDLE, pImageIndex);
+            } finally {
+                PerformanceProbe.stop(Cpu.FRAME_ACQUIRE, acquireStart);
+            }
 
             if (vkResult == VK_ERROR_OUT_OF_DATE_KHR) {
+                PerformanceProbe.cancelAcquire();
+                this.recursion--;
+                p.pop();
                 swapChainUpdate = true;
                 skipRendering = true;
                 return;
@@ -655,7 +672,13 @@ public class Renderer {
 
             vkResetFences(device, inFlightFences.get(currentFrame));
 
-            if ((vkResult = vkQueueSubmit(DeviceManager.getGraphicsQueue().vkQueue(), submitInfo, inFlightFences.get(currentFrame))) != VK_SUCCESS) {
+            long submitStart = PerformanceProbe.startFrameSection(Cpu.FRAME_SUBMIT);
+            try {
+                vkResult = vkQueueSubmit(DeviceManager.getGraphicsQueue().vkQueue(), submitInfo, inFlightFences.get(currentFrame));
+            } finally {
+                PerformanceProbe.stop(Cpu.FRAME_SUBMIT, submitStart);
+            }
+            if (vkResult != VK_SUCCESS) {
                 if (vkResult == VkResult.VK_ERROR_DEVICE_LOST) RayTracingManager.recordDeviceLost("frame-submit");
                 vkResetFences(device, inFlightFences.get(currentFrame));
                 throw new RuntimeException("Failed to submit draw command buffer: %s".formatted(VkResult.decode(vkResult)));
@@ -674,7 +697,12 @@ public class Renderer {
 
             presentInfo.pImageIndices(stack.ints(acquiredImageState.imageIndex()));
 
-            vkResult = vkQueuePresentKHR(DeviceManager.getPresentQueue().vkQueue(), presentInfo);
+            long presentStart = PerformanceProbe.startFrameSection(Cpu.FRAME_PRESENT);
+            try {
+                vkResult = vkQueuePresentKHR(DeviceManager.getPresentQueue().vkQueue(), presentInfo);
+            } finally {
+                PerformanceProbe.stop(Cpu.FRAME_PRESENT, presentStart);
+            }
 
             if (vkResult == VK_ERROR_OUT_OF_DATE_KHR || vkResult == VK_SUBOPTIMAL_KHR || swapChainUpdate) {
                 swapChainUpdate = true;
@@ -1161,6 +1189,7 @@ public class Renderer {
             submitUploads();
             waitFences();
             Vulkan.waitIdle();
+            PerformanceProbe.retireAfterIdle();
 
             acquiredImageState.invalidate();
             destroySyncObjects();
@@ -1704,16 +1733,21 @@ public class Renderer {
         GlStateManager._viewport(x, y, width, height);
     }
 
+    private final net.vulkanmod.integration.opengl.GlSmallStateDescription.DynamicCommands smallStateCommands =
+            new net.vulkanmod.integration.opengl.GlSmallStateDescription.DynamicCommands() {
+                private final float[] constants = new float[4];
+                public float[] blendScratch() { return constants; }
+                public void blendConstants(float[] values) { vkCmdSetBlendConstants(currentCmdBuffer, values); }
+                public void lineWidth(float width) { vkCmdSetLineWidth(currentCmdBuffer, width); }
+                public void viewport(VkViewport.Buffer viewport) { vkCmdSetViewport(currentCmdBuffer, 0, viewport); }
+            };
+
     /** Emits only during existing recording; GL state setters must not create or initialize a renderer. */
     public static void refreshSmallStateDynamic() {
         if (INSTANCE == null || !INSTANCE.recordingCmds || INSTANCE.currentCmdBuffer == null) return;
         net.vulkanmod.integration.opengl.GlSmallStateDescription.recordDynamic(VRenderSystem.getCompatState().smallState(),
             INSTANCE.smallViewportKnown,INSTANCE.smallViewportX,INSTANCE.smallViewportY,INSTANCE.smallViewportWidth,INSTANCE.smallViewportHeight,INSTANCE.smallLineWidth,
-            new net.vulkanmod.integration.opengl.GlSmallStateDescription.DynamicCommands() {
-                public void blendConstants(float[] values) { vkCmdSetBlendConstants(INSTANCE.currentCmdBuffer,values); }
-                public void lineWidth(float width) { vkCmdSetLineWidth(INSTANCE.currentCmdBuffer,width); }
-                public void viewport(VkViewport.Buffer viewport) { vkCmdSetViewport(INSTANCE.currentCmdBuffer,0,viewport); }
-            });
+            INSTANCE.smallStateCommands);
     }
 
     public static void setViewport(int x, int y, int width, int height) {

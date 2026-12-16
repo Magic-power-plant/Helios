@@ -49,6 +49,10 @@ public abstract class VRenderSystem {
     public static MappedBuffer TextureMatrix = new MappedBuffer(16 * 4);
     public static MappedBuffer MVP = new MappedBuffer(16 * 4);
 
+    private record MvpScratch(Matrix4f modelView, Matrix4f projection) {}
+    private static final ThreadLocal<MvpScratch> MVP_SCRATCH =
+            ThreadLocal.withInitial(() -> new MvpScratch(new Matrix4f(), new Matrix4f()));
+
     public static MappedBuffer modelOffset = new MappedBuffer(3 * 4);
     public static MappedBuffer lightDirection0 = new MappedBuffer(3 * 4);
     public static MappedBuffer lightDirection1 = new MappedBuffer(3 * 4);
@@ -108,18 +112,17 @@ public abstract class VRenderSystem {
     }
 
     public static void applyModelViewMatrix(Matrix4f mat) {
-        mat.get(modelViewMatrix.buffer.asFloatBuffer());
+        mat.get(modelViewMatrix.buffer);
     }
 
     public static void applyProjectionMatrix(Matrix4f mat) {
-        mat.get(projectionMatrix.buffer.asFloatBuffer());
+        mat.get(projectionMatrix.buffer);
     }
 
     public static void calculateMVP() {
-        org.joml.Matrix4f MV = new org.joml.Matrix4f(modelViewMatrix.buffer.asFloatBuffer());
-        org.joml.Matrix4f P = new org.joml.Matrix4f(projectionMatrix.buffer.asFloatBuffer());
-
-        P.mul(MV).get(MVP.buffer);
+        MvpScratch scratch = MVP_SCRATCH.get();
+        scratch.modelView.set(modelViewMatrix.buffer);
+        scratch.projection.set(projectionMatrix.buffer).mul(scratch.modelView).get(MVP.buffer);
     }
 
     public static void setTextureMatrix(Matrix4f mat) {

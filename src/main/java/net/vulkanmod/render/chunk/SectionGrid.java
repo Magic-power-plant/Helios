@@ -185,6 +185,10 @@ public class SectionGrid {
         int y1 = this.level.getMinBuildHeight() + (yRel << 4);
         RenderSection renderSection = this.sections[this.getChunkIndex(xRelativeIndex, yRel, zRelativeIndex)];
 
+        // Repositioning always reassigns an entire column, starting at its lowest section.
+        if (yRel == 0 && renderSection.getChunkArea() != null) {
+            ChunkStatusMap.INSTANCE.forgetRebuild(renderSection.xOffset >> 4, renderSection.zOffset >> 4);
+        }
         this.unsetNeighbours(renderSection);
 
         renderSection.setOrigin(x1, y1, z1);

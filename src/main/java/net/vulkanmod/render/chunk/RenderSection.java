@@ -352,7 +352,7 @@ public class RenderSection {
         return ++this.sceneGeneration;
     }
 
-    protected boolean cancelTasks() {
+    public boolean cancelTasks() {
         boolean flag = false;
         if (this.compileStatus.buildTask != null) {
             this.compileStatus.buildTask.cancel();
@@ -500,6 +500,8 @@ public class RenderSection {
 
     private void reset() {
         this.cancelTasks();
+        this.rebuildFrame = -1;
+        this.playerChanged = false;
         this.compileStatus.compiledSection = CompiledSection.UNCOMPILED;
         this.dirty = true;
         this.visibility = OPEN_VISIBILITY;
@@ -554,6 +556,10 @@ public class RenderSection {
         if (!alreadySet)
             this.rebuildFrame = i;
         return alreadySet;
+    }
+
+    public boolean needsRebuildForFrame(long frame) {
+        return this.dirty && this.rebuildFrame == frame;
     }
 
     public long getLastFrame() {

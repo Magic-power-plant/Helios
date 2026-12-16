@@ -1,9 +1,14 @@
 package net.vulkanmod.render.chunk;
 
 import it.unimi.dsi.fastutil.longs.Long2ByteOpenHashMap;
+import it.unimi.dsi.fastutil.longs.LongLinkedOpenHashSet;
 import net.minecraft.world.level.ChunkPos;
 
+import java.util.function.LongConsumer;
+
 public class ChunkStatusMap {
+    private static final long RETRY_INTERVAL_NS = 250_000_000L;
+    private static final int RETRY_BUDGET = 4;
     public static final byte DATA_READY = 0b1;
     public static final byte LIGHT_READY = 0b10;
     public static final byte NEIGHBOURS_READY = 0b100;
@@ -17,6 +22,10 @@ public class ChunkStatusMap {
     }
 
     private final Long2ByteOpenHashMap map;
+    // Render thread only. Keep one entry per column, never a reference to a recycled section.
+    private final LongLinkedOpenHashSet waiting = new LongLinkedOpenHashSet();
+    private final LongLinkedOpenHashSet ready = new LongLinkedOpenHashSet();
+    private long lastRetryNs = System.nanoTime();
 
     public ChunkStatusMap(int renderDistance) {
         int diameter = renderDistance * 2 + 1;
@@ -25,46 +34,48 @@ public class ChunkStatusMap {
     }
 
     public void updateDistance(int renderDistance) {
-        // Fastutil's backing array grows automatically in 1.20.1-era versions.
+        // The new grid rediscovers visible dirty sections. Packet state belongs to the world.
+        clearDeferredRebuilds();
     }
 
     public void setChunkStatus(int x, int z, byte flag) {
-        long l = ChunkPos.asLong(x, z);
+        long key = ChunkPos.asLong(x, z);
+        byte previous = map.get(key);
+        byte current = (byte) (previous | (flag & CHUNK_READY));
+        if (current == previous) return;
+        map.put(key, current);
 
-        byte current = map.get(l);
-        current |= flag;
-        map.put(l, current);
-
-        if ((current & CHUNK_READY) == CHUNK_READY)
+        if ((previous & CHUNK_READY) != CHUNK_READY && (current & CHUNK_READY) == CHUNK_READY)
             updateNeighbours(x, z);
     }
 
     public void resetChunkStatus(int x, int z, byte flag) {
-        long l = ChunkPos.asLong(x, z);
+        long key = ChunkPos.asLong(x, z);
+        byte previous = map.get(key);
+        byte current = (byte) (previous & ~(flag & CHUNK_READY));
+        if (current == previous) return;
+        if (current == 0) map.remove(key);
+        else map.put(key, current);
 
-        byte current = map.get(l);
-        current = (byte) (current & ~flag);
-        map.put(l, current);
-
-        updateNeighbours(x, z);
+        if ((previous & CHUNK_READY) == CHUNK_READY)
+            updateNeighbours(x, z);
     }
 
     public void updateNeighbours(int x, int z) {
         for (int x1 = x - 1; x1 <= x + 1; ++x1) {
             for (int z1 = z - 1; z1 <= z + 1; ++z1) {
+                long key = ChunkPos.asLong(x1, z1);
+                byte current = map.get(key);
                 if (checkNeighbours(x1, z1)) {
-                    map.put(ChunkPos.asLong(x1, z1), ALL_FLAGS);
-                }
-                else {
-                    long l = ChunkPos.asLong(x1, z1);
-
-                    byte current = map.get(l);
-                    byte n = (byte) (current & ~NEIGHBOURS_READY);
-
-                    if (current == 0b0)
-                        map.remove(l);
-                    else if (current != n)
-                        map.put(l, n);
+                    if (current != ALL_FLAGS) {
+                        map.put(key, ALL_FLAGS);
+                        if (waiting.contains(key)) ready.add(key);
+                    }
+                } else if ((current & NEIGHBOURS_READY) != 0) {
+                    byte remaining = (byte) (current & CHUNK_READY);
+                    if (remaining == 0) map.remove(key);
+                    else map.put(key, remaining);
+                    ready.remove(key);
                 }
             }
         }
@@ -81,8 +92,6 @@ public class ChunkStatusMap {
             }
         }
         return true;
-
-//        return flags == CHUNK_READY;
     }
 
     public boolean chunkRenderReady(int x, int z) {
@@ -90,8 +99,50 @@ public class ChunkStatusMap {
         return status == ALL_FLAGS;
     }
 
-    public void reset() {
+    public boolean isRebuildDeferred(long key) {
+        return waiting.contains(key);
+    }
 
+    public void deferRebuild(long key) {
+        waiting.add(key);
+    }
+
+    void forgetRebuild(int x, int z) {
+        long key = ChunkPos.asLong(x, z);
+        waiting.remove(key);
+        ready.remove(key);
+    }
+
+    public void drainReadyRebuilds(long nowNs, LongConsumer rebuild) {
+        if (waiting.isEmpty()) return;
+
+        // Rotate a bounded sample in case a readiness notification was missed.
+        if (nowNs - lastRetryNs >= RETRY_INTERVAL_NS) {
+            lastRetryNs = nowNs;
+            int checks = Math.min(waiting.size(), RETRY_BUDGET);
+            for (int i = 0; i < checks; i++) {
+                long key = waiting.firstLong();
+                waiting.addAndMoveToLast(key);
+                if (map.get(key) == ALL_FLAGS) ready.add(key);
+            }
+        }
+
+        while (!ready.isEmpty()) {
+            long key = ready.removeFirstLong();
+            waiting.remove(key);
+            rebuild.accept(key);
+        }
+    }
+
+    private void clearDeferredRebuilds() {
+        waiting.clear();
+        ready.clear();
+        lastRetryNs = System.nanoTime();
+    }
+
+    public void reset() {
+        map.clear();
+        clearDeferredRebuilds();
     }
 
 }

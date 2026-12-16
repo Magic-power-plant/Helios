@@ -39,6 +39,7 @@ public class SwapChain extends Framebuffer {
     private final Long2ReferenceOpenHashMap<long[]> FBO_map = new Long2ReferenceOpenHashMap<>();
 
     private long swapChainId = VK_NULL_HANDLE;
+    private int presentMode;
     private List<VulkanImage> swapChainImages;
     private VkExtent2D extent2D;
     private long generation;
@@ -165,6 +166,7 @@ public class SwapChain extends Framebuffer {
             Vulkan.checkResult(result, "Failed to create swap chain");
 
             this.swapChainId = pSwapChain.get(0);
+            this.presentMode = presentMode;
 
             vkGetSwapchainImagesKHR(device, this.swapChainId, imageCount, null);
 
@@ -326,6 +328,14 @@ public class SwapChain extends Framebuffer {
 
     private int getPresentMode(IntBuffer availablePresentModes) {
         int requestedMode = vsync ? VK_PRESENT_MODE_FIFO_KHR : defUncappedMode;
+        if (net.vulkanmod.dev.PerformanceProbe.ENABLED) {
+            requestedMode = switch (System.getProperty("vulkanmod.performance.presentMode", "auto")) {
+                case "immediate" -> VK_PRESENT_MODE_IMMEDIATE_KHR;
+                case "mailbox" -> VK_PRESENT_MODE_MAILBOX_KHR;
+                case "fifo" -> VK_PRESENT_MODE_FIFO_KHR;
+                default -> requestedMode;
+            };
+        }
 
         // FIFO mode is the only mode that has to be supported
         if (requestedMode == VK_PRESENT_MODE_FIFO_KHR)
@@ -341,12 +351,16 @@ public class SwapChain extends Framebuffer {
         return VK_PRESENT_MODE_FIFO_KHR;
     }
 
-    private String getDisplayModeString(int requestedMode) {
-        return switch (requestedMode) {
-            case VK_PRESENT_MODE_IMMEDIATE_KHR -> "Immediate";
-            case VK_PRESENT_MODE_MAILBOX_KHR -> "Mailbox (FastSync)";
-            case VK_PRESENT_MODE_FIFO_RELAXED_KHR -> "FIFO Relaxed (Adaptive VSync)";
-            default -> "FIFO (VSync)";
+    public String getPresentModeName() {
+        return getDisplayModeString(presentMode);
+    }
+
+    private String getDisplayModeString(int mode) {
+        return switch (mode) {
+            case VK_PRESENT_MODE_IMMEDIATE_KHR -> "immediate";
+            case VK_PRESENT_MODE_MAILBOX_KHR -> "mailbox";
+            case VK_PRESENT_MODE_FIFO_RELAXED_KHR -> "fifo_relaxed";
+            default -> "fifo";
         };
     }
 

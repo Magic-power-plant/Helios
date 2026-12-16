@@ -16,6 +16,14 @@ public final class BiomeColorSampler {
     }
 
     public static Vec3 sample(Vec3 position, RgbFetcher colors, IntFunction<Vec3> decode) {
+        return sample(position, colors, null, decode);
+    }
+
+    static Vec3 sampleCube(Vec3 position, int[] cube, IntFunction<Vec3> decode) {
+        return sample(position, null, cube, decode);
+    }
+
+    private static Vec3 sample(Vec3 position, RgbFetcher colors, int[] cube, IntFunction<Vec3> decode) {
         int baseX = Mth.floor(position.x);
         int baseY = Mth.floor(position.y);
         int baseZ = Mth.floor(position.z);
@@ -24,8 +32,8 @@ public final class BiomeColorSampler {
         double dz = position.z - baseZ;
         double red = 0, green = 0, blue = 0, totalWeight = 0;
 
-        // Only the current sample shares a brightness and dimension. Reuse consecutive
-        // identical colors here, without retaining biome data between calls.
+        // Decoded fog colors are only valid for this sample's daylight and dimension.
+        int index = 0;
         int lastRgb = 0;
         Vec3 color = null;
         for (int x = 0; x < 6; x++) {
@@ -34,7 +42,7 @@ public final class BiomeColorSampler {
                 double weightXY = weightX * Mth.lerp(dy, KERNEL[y + 1], KERNEL[y]);
                 for (int z = 0; z < 6; z++) {
                     double weight = weightXY * Mth.lerp(dz, KERNEL[z + 1], KERNEL[z]);
-                    int rgb = colors.fetch(baseX - 2 + x, baseY - 2 + y, baseZ - 2 + z);
+                    int rgb = cube != null ? cube[index++] : colors.fetch(baseX - 2 + x, baseY - 2 + y, baseZ - 2 + z);
                     if (color == null || rgb != lastRgb) {
                         color = decode.apply(rgb);
                         lastRgb = rgb;

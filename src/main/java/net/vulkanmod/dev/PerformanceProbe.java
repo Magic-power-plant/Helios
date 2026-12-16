@@ -3,6 +3,7 @@ package net.vulkanmod.dev;
 import com.google.gson.GsonBuilder;
 import net.minecraft.client.Minecraft;
 import net.vulkanmod.Initializer;
+import net.vulkanmod.config.SharedRenderSettings;
 import net.vulkanmod.vulkan.Renderer;
 import net.vulkanmod.vulkan.device.DeviceManager;
 import org.lwjgl.system.MemoryStack;
@@ -17,7 +18,8 @@ public final class PerformanceProbe {
     public static final boolean ENABLED = Boolean.getBoolean("vulkanmod.devMode") && Boolean.getBoolean("vulkanmod.performance");
     public enum Cpu { PROGRAM, PIPELINE, DESCRIPTORS, DESCRIPTOR_CHECK, UNIFORMS, TEXTURES, SAMPLERS, SECTION_GRAPH, SECTION_GRAPH_NODE,
         TARGETS, FLIPS, ORCHESTRATION, TRANSITIONS, ENTITY_SETUP, TERRAIN_SETUP, CHUNK_CULLING, COPY_SETUP, MATRICES, MATERIALS,
-        UNIFORM_EVALUATION, DESCRIPTOR_PREPARE, DESCRIPTOR_UPDATE, DESCRIPTOR_BIND, CUSTOM_EVALUATION, SKY_COLOR, BIOME, UNIFORM_COPY, COMMAND_PIPELINE, COMMAND_PUSH, COMMAND_VIEWPORT, COMMAND_SCISSOR, COMMAND_DRAW, COMMAND_BARRIER, DIMENSION_STATE, ENTITY_ROUTE, ENTITY_MATRIX, ENTITY_OVERLAY, ENTITY_MATERIAL, DESCRIPTOR_WRITES_ALLOC, DESCRIPTOR_BUFFER_INFO, DESCRIPTOR_IMAGE_INFO, ENTITY_PROGRAM, ENTITY_PIPELINE, ENTITY_DRAW, POST_DEBUG_METADATA }
+        UNIFORM_EVALUATION, DESCRIPTOR_PREPARE, DESCRIPTOR_UPDATE, DESCRIPTOR_BIND, CUSTOM_EVALUATION, SKY_COLOR, BIOME, UNIFORM_COPY, COMMAND_PIPELINE, COMMAND_PUSH, COMMAND_VIEWPORT, COMMAND_SCISSOR, COMMAND_DRAW, COMMAND_BARRIER, DIMENSION_STATE, ENTITY_ROUTE, ENTITY_MATRIX, ENTITY_OVERLAY, ENTITY_MATERIAL, DESCRIPTOR_WRITES_ALLOC, DESCRIPTOR_BUFFER_INFO, DESCRIPTOR_IMAGE_INFO, ENTITY_PROGRAM, ENTITY_PIPELINE, ENTITY_DRAW, POST_DEBUG_METADATA,
+        FRAME_FENCE_WAIT, FRAME_ACQUIRE, FRAME_SUBMIT, FRAME_PRESENT }
     public enum Count { DRAWS, PIPELINE_BINDS, DESCRIPTOR_BINDS, DESCRIPTOR_WRITES, UNIFORM_UPLOADS,
         UNIFORM_BYTES, PUSH_CONSTANTS, BARRIERS, TRANSITION_REQUESTS, COPIES, BLITS, TARGET_SWITCHES,
         PASS_BEGIN, PASS_END, SAMPLER_CREATE, IMAGE_VIEW_CREATE, FULLSCREEN_DRAWS, FLUSHES, PIPELINE_CREATE, RENDERPASS_CREATE, FRAMEBUFFER_CREATE, DESCRIPTOR_BATCHES, UNIFORM_UPLOADS_SKIPPED, UNIFORM_BYTES_SKIPPED, SKY_QUERIES, POST_METADATA_BUILDS,
@@ -117,7 +119,11 @@ public final class PerformanceProbe {
     public static boolean measuring() { return ENABLED && armed && !written; }
     public static boolean active() { return ENABLED && armed && current != null && !written && Thread.currentThread().getId() == THREAD; }
     public static long start(Cpu section) {
-        if (!DETAIL || !active()) return 0;
+        return DETAIL ? startFrameSection(section) : 0;
+    }
+    /** The four frame boundaries are also sampled without per-draw instrumentation. */
+    public static long startFrameSection(Cpu section) {
+        if (!active()) return 0;
         cpuPrograms[cpuDepth] = bindingProgram; cpuStack[cpuDepth] = section.ordinal(); cpuChildren[cpuDepth++] = 0;
         return System.nanoTime();
     }
@@ -174,11 +180,11 @@ public final class PerformanceProbe {
     private static long gc(boolean time) { long n=0;for(var b:ManagementFactory.getGarbageCollectorMXBeans())n+=time?b.getCollectionTime():b.getCollectionCount();return n; }
     private static void initialize() {
         try(var stack=MemoryStack.stackPush()) {
-            var count=stack.ints(0);vkGetPhysicalDeviceQueueFamilyProperties(DeviceManager.physicalDevice,count,null);
-            var families=VkQueueFamilyProperties.calloc(count.get(0),stack);vkGetPhysicalDeviceQueueFamilyProperties(DeviceManager.physicalDevice,count,families);
-            bits=families.get(net.vulkanmod.vulkan.queue.Queue.findQueueFamilies(DeviceManager.physicalDevice).graphicsFamily).timestampValidBits();
+            bits = DeviceManager.graphicsTimestampValidBits;
             if(bits==0){timestampCapability="unsupported_graphics_queue";return;}
-            period=DeviceManager.deviceProperties.limits().timestampPeriod();slots=new Frame[Renderer.getFramesNum()];
+            period = DeviceManager.deviceProperties.limits().timestampPeriod();
+            // The queue can grow or shrink while a probe is armed.
+            slots = new Frame[SharedRenderSettings.MAX_FRAME_QUEUE];
             var info=VkQueryPoolCreateInfo.calloc(stack).sType$Default().queryType(VK_QUERY_TYPE_TIMESTAMP).queryCount(slots.length*QUERIES);
             var out=stack.mallocLong(1);int result=vkCreateQueryPool(DeviceManager.vkDevice,info,null,out);
             if(result!=VK_SUCCESS){timestampCapability="query_pool_creation_failed_"+result;slots=null;return;}
@@ -202,6 +208,17 @@ public final class PerformanceProbe {
         }
         current.cpuStart=THREADS.getCurrentThreadCpuTime();current.allocStart=THREADS.getThreadAllocatedBytes(THREAD);
     }
+    /** An out-of-date acquire never opens a command buffer or produces a GPU sample. */
+    public static void cancelAcquire() {
+        if (!active()) return;
+        previousStart = current.index == 0 ? 0 : frames[current.index - 1].start;
+        serial = current.index;
+        current = null;
+        Frame retry = new Frame();
+        retry.index = serial;
+        retry.labels[0] = "full_frame";
+        frames[serial] = retry;
+    }
     public static void cpuEnd() {
         if(!active())return;
         current.cpuWallNs=System.nanoTime()-current.start;current.threadCpuNs=THREADS.getCurrentThreadCpuTime()-current.cpuStart;
@@ -219,7 +236,13 @@ public final class PerformanceProbe {
         vkCmdWriteTimestamp(cb,VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,pool,slot*QUERIES+1);
     }
     public static int gpuStart(String label) {
-        if(!DETAIL || !active() || pool==0 || current.used+2>QUERIES || slots[Renderer.getCurrentFrame()]!=current)return -1;
+        return DETAIL ? beginTimestamp(label) : -1;
+    }
+    public static int gpuStartMainPass(boolean load) {
+        return beginTimestamp(load ? "main_pass_load" : "main_pass");
+    }
+    private static int beginTimestamp(String label) {
+        if(!active() || pool==0 || current.used+2>QUERIES || slots[Renderer.getCurrentFrame()]!=current)return -1;
         int q=current.used;current.used+=2;current.labels[q/2]=label;previousStages[q]=stage;stage=label;
         vkCmdWriteTimestamp(Renderer.getCommandBuffer(),VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,pool,Renderer.getCurrentFrame()*QUERIES+q);return q;
     }
@@ -239,13 +262,24 @@ public final class PerformanceProbe {
             f.gpuComplete=true;
         }
     }
+    /** Called after the existing device idle, before swapchain recreation can remove frame slots. */
+    public static void retireAfterIdle() {
+        if (slots == null) return;
+        for (int slot = 0; slot < slots.length; slot++) retire(slot);
+    }
     public static boolean complete() {
         if(!ENABLED)return true;
         if(written)return true;
-        if(!armed || serial<WARMUP+SAMPLES+6)return false;
+        if(!armed || serial<WARMUP+SAMPLES+SharedRenderSettings.MAX_FRAME_QUEUE+1)return false;
         if(!written) {
             if(pool!=0)for(int i=WARMUP;i<WARMUP+SAMPLES;i++)if(!frames[i].gpuComplete)throw new IllegalStateException("Incomplete benchmark GPU sample "+i);
             var mc=Minecraft.getInstance();var result=new LinkedHashMap<String,Object>();
+            var swapChain = Renderer.getInstance().getSwapChain();
+            result.put("frameQueueSize", Renderer.getFramesNum());
+            result.put("presentMode", swapChain.getPresentModeName());
+            result.put("swapchainImages", swapChain.getImagesNum());
+            result.put("timestampValidBits", bits);
+            result.put("timestampPeriodNs", period);
             result.put("uniformNames", uniformIds); if (Phase4Uniforms.ENABLED) result.put("uniformCensus", Phase4Uniforms.snapshot()); if (Phase4Chunks.ENABLED) { result.put("chunkScopes", Phase4Chunks.Scope.values()); result.put("chunkDetail", Phase4Chunks.snapshot()); } result.put("bindingProgramCosts", programCosts); if (Phase4Commands.ENABLED) result.put("commandCensus", Phase4Commands.snapshot());
             if (DescriptorCensus.ENABLED) result.put("descriptorCensus", DescriptorCensus.snapshot());
             result.put("name",name);result.put("gpu",DeviceManager.deviceProperties.deviceNameString());result.put("warmupFrames",WARMUP);result.put("timestampCapability",timestampCapability);result.put("compatibilityFallbacks",new LinkedHashMap<>(compatibilityFallbacks));

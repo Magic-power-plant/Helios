@@ -222,7 +222,7 @@ final class GlRenderPass implements RenderPassBackend {
                 VanillaShaders.applyRenderSystemSamplers(shader);
                 for (int i = 0; i < textureIds.length; i++) {
                     if (textureIds[i] != 0) {
-                        shader.setSampler("Sampler" + i, textureIds[i]);
+                        shader.setSampler(VanillaShaders.samplerName(i), textureIds[i]);
                     }
                 }
                 int[] previousSamplers = bindSamplerOverrides(samplerIds);

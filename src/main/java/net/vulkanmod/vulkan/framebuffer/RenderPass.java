@@ -1,5 +1,6 @@
 package net.vulkanmod.vulkan.framebuffer;
 
+import net.vulkanmod.dev.PerformanceProbe;
 import net.vulkanmod.vulkan.VRenderSystem;
 import net.vulkanmod.vulkan.Vulkan;
 import net.vulkanmod.vulkan.memory.MemoryManager;
@@ -234,26 +235,37 @@ public class RenderPass {
         renderPassInfo.pClearValues(clearValues);
 
         net.vulkanmod.dev.PerformanceProbe.count(net.vulkanmod.dev.PerformanceProbe.Count.PASS_BEGIN);
-        performanceTimestamp = net.vulkanmod.dev.PerformanceProbe.active() && net.vulkanmod.dev.PerformanceProbe.DETAIL
-                ? net.vulkanmod.dev.PerformanceProbe.gpuStart("pass_" + (framebuffer.name == null ? "unnamed" : framebuffer.name)) : -1;
+        performanceTimestamp = startPassTimestamp();
         vkCmdBeginRenderPass(commandBuffer, renderPassInfo, VK_SUBPASS_CONTENTS_INLINE);
         this.active = true;
         net.vulkanmod.integration.opengl.GlQueryObjects.onPassBegin(commandBuffer);
+    }
+
+    private int startPassTimestamp() {
+        if (!PerformanceProbe.active()) return -1;
+        if (framebuffer instanceof SwapChain) {
+            return PerformanceProbe.gpuStartMainPass(colorAttachmentInfo.loadOp(0) == VK_ATTACHMENT_LOAD_OP_LOAD);
+        }
+        return PerformanceProbe.DETAIL ? PerformanceProbe.gpuStart("pass_" + (framebuffer.name == null ? "unnamed" : framebuffer.name)) : -1;
     }
 
     public void endRenderPass(VkCommandBuffer commandBuffer) {
         if (!this.active) {
             return;
         }
-        net.vulkanmod.dev.PerformanceProbe.gpuStop(performanceTimestamp);
-        performanceTimestamp = -1;
         // GL query segments must end inside the render pass instance they began in.
         net.vulkanmod.integration.opengl.GlQueryObjects.onPassEnd(commandBuffer);
 
+        PerformanceProbe.count(PerformanceProbe.Count.PASS_END);
         if (Vulkan.DYNAMIC_RENDERING) {
-            net.vulkanmod.dev.PerformanceProbe.count(net.vulkanmod.dev.PerformanceProbe.Count.PASS_END);
             KHRDynamicRendering.vkCmdEndRenderingKHR(commandBuffer);
+        } else {
+            vkCmdEndRenderPass(commandBuffer);
+        }
+        PerformanceProbe.gpuStop(performanceTimestamp);
+        performanceTimestamp = -1;
 
+        if (Vulkan.DYNAMIC_RENDERING) {
             try (MemoryStack stack = MemoryStack.stackPush()) {
                 if (colorAttachmentInfo != null) {
                     for (int physical = 0; physical < framebuffer.getColorAttachmentCount(); physical++) {
@@ -269,9 +281,6 @@ public class RenderPass {
 
         }
         else {
-            net.vulkanmod.dev.PerformanceProbe.count(net.vulkanmod.dev.PerformanceProbe.Count.PASS_END);
-            vkCmdEndRenderPass(commandBuffer);
-
             if (colorAttachmentInfo != null) {
                 for (int physical = 0; physical < framebuffer.getColorAttachmentCount(); physical++) {
                     var image = framebuffer.getColorAttachment(physical);
@@ -381,8 +390,7 @@ public class RenderPass {
         }
 
         net.vulkanmod.dev.PerformanceProbe.count(net.vulkanmod.dev.PerformanceProbe.Count.PASS_BEGIN);
-        performanceTimestamp = net.vulkanmod.dev.PerformanceProbe.active() && net.vulkanmod.dev.PerformanceProbe.DETAIL
-                ? net.vulkanmod.dev.PerformanceProbe.gpuStart("pass_" + (framebuffer.name == null ? "unnamed" : framebuffer.name)) : -1;
+        performanceTimestamp = startPassTimestamp();
         KHRDynamicRendering.vkCmdBeginRenderingKHR(commandBuffer, renderingInfo);
         this.active = true;
         net.vulkanmod.integration.opengl.GlQueryObjects.onPassBegin(commandBuffer);

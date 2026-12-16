@@ -144,12 +144,54 @@ public final class GuiBatchRuntimeProbe {
             pass("empty_renderer");
             checkColor(.25f, .5f, .75f, .4f);
             pass("canonical_color");
+            checkAdjacentFills();
+            checkState(caller);
+            pass("adjacent_fills_and_recovery");
             checkBlockTint(net.minecraft.world.level.block.Blocks.GRASS_BLOCK.defaultBlockState());
             checkBlockTint(net.minecraft.world.level.block.Blocks.OAK_LEAVES.defaultBlockState());
             pass("single_block_tint");
         } finally {
             saved.restore();
         }
+    }
+
+    private static void checkAdjacentFills() {
+        class CountingBuilder extends BufferBuilder {
+            int draws;
+            int vertices;
+            boolean fail;
+
+            CountingBuilder() { super(256); }
+
+            @Override public void endVertex() {
+                super.endVertex();
+                if (fail) throw new ProbeFailure();
+            }
+
+            @Override public RenderedBuffer end() {
+                var result = super.end();
+                draws++;
+                vertices = result.drawState().vertexCount();
+                return result;
+            }
+        }
+        var builder = new CountingBuilder();
+        var source = MultiBufferSource.immediate(builder);
+        var graphics = new GuiGraphics(Minecraft.getInstance(), source);
+        graphics.renderOutline(0, 0, 12, 12, 0x80FFFFFF);
+        require(builder.draws == 1 && builder.vertices == 16, "outline did not form one ordered batch");
+        graphics.flush();
+        require(access(source).vulkanmod$isIdle(), "empty flush left a live batch");
+        builder.fail = true;
+        try {
+            graphics.renderOutline(0, 0, 12, 12, 0x80FFFFFF);
+            throw new IllegalStateException("outline failure suppressed");
+        } catch (ProbeFailure expected) {
+            require(access(source).vulkanmod$isIdle(), "failed outline left geometry");
+        }
+        builder.fail = false;
+        graphics.fill(0, 0, 1, 1, 0x80FFFFFF);
+        require(builder.draws == 2 && builder.vertices == 4, "unmanaged fill did not recover");
     }
 
     private static void checkBlockTint(net.minecraft.world.level.block.state.BlockState state) {

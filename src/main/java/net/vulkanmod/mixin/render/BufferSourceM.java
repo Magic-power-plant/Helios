@@ -1,6 +1,7 @@
 package net.vulkanmod.mixin.render;
 
 import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
+import com.llamalad7.mixinextras.injector.v2.WrapWithCondition;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import org.spongepowered.asm.mixin.injection.At;
 import java.util.function.Consumer;
@@ -32,6 +33,18 @@ public abstract class BufferSourceM implements GuiBufferSourceAccess {
 
     @Override
     public GuiRenderBatchState vulkanmod$guiBatches() { return this.vulkanmod$guiBatches; }
+
+    @Override
+    public boolean vulkanmod$isIdle() {
+        return getClass().equals(MultiBufferSource.BufferSource.class) && startedBuffers.isEmpty()
+                && lastState.isEmpty() && vulkanmod$guiBatches.pendingBatchCount() == 0
+                && GuiRenderBatchState.totalFlushDepth() == 0;
+    }
+
+    @Override
+    public void vulkanmod$discardBatch(RenderType type) {
+        vulkanmod$discardBatch(type, fixedBuffers.getOrDefault(type, builder));
+    }
 
     @Override
     public boolean vulkanmod$isBatchLive(RenderType type, BufferBuilder candidate) {
@@ -66,18 +79,28 @@ public abstract class BufferSourceM implements GuiBufferSourceAccess {
             target = "Ljava/util/Optional;ifPresent(Ljava/util/function/Consumer;)V", remap = false))
     private void vulkanmod$scopeInternalLookup(Optional<RenderType> state, Consumer<RenderType> action,
                                               Operation<Void> original) {
+        if (state.isEmpty()) return;
         try (var lookup = this.vulkanmod$guiBatches.beginInternalLookup()) {
             original.call(state, action);
         }
     }
 
+    // Vanilla walks every fixed type for each full flush. Check live membership at the
+    // call site because a preceding draw can append to a later fixed buffer.
+    @WrapWithCondition(method = "endBatch()V", at = @At(value = "INVOKE",
+            target = "Lnet/minecraft/client/renderer/MultiBufferSource$BufferSource;endBatch(Lnet/minecraft/client/renderer/RenderType;)V"))
+    private boolean vulkanmod$hasFixedBatch(MultiBufferSource.BufferSource source, RenderType type) {
+        return source.getClass() != MultiBufferSource.BufferSource.class
+                || startedBuffers.contains(fixedBuffers.get(type));
+    }
+
     @WrapMethod(method = "endBatch()V")
     private void vulkanmod$scopeFullBatch(Operation<Void> original) {
-        try (var flush = this.vulkanmod$guiBatches.beginFlush(null)) {
+        if (vulkanmod$isIdle()) return;
+        this.vulkanmod$guiBatches.flush(null, () -> {
             try {
                 original.call();
             } catch (RuntimeException | Error failure) {
-                flush.failed();
                 // Also stop builders whose pending was consumed before a failing typed draw.
                 for (RenderType type : this.fixedBuffers.keySet()) {
                     vulkanmod$discardBatch(type, this.fixedBuffers.get(type));
@@ -85,19 +108,18 @@ public abstract class BufferSourceM implements GuiBufferSourceAccess {
                 if (this.lastState.isPresent()) vulkanmod$discardBatch(this.lastState.get(), this.builder);
                 throw failure;
             }
-        }
+        });
     }
 
     @WrapMethod(method = "endBatch(Lnet/minecraft/client/renderer/RenderType;)V")
     private void vulkanmod$scopeTypedBatch(RenderType type, Operation<Void> original) {
-        try (var flush = this.vulkanmod$guiBatches.beginFlush(type)) {
+        this.vulkanmod$guiBatches.flush(type, () -> {
             try {
                 original.call(type);
             } catch (RuntimeException | Error failure) {
-                flush.failed();
-                vulkanmod$discardBatch(type, fixedBuffers.getOrDefault(type, builder));
+                vulkanmod$discardBatch(type);
                 throw failure;
             }
-        }
+        });
     }
 }

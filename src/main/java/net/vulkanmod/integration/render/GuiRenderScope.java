@@ -67,6 +67,10 @@ public final class GuiRenderScope implements AutoCloseable {
         batches.record(type, builder, owner);
     }
 
+    public static boolean active() {
+        return ACTIVE.get() != null;
+    }
+
     Kind kind() { return kind; }
     Object rootId() { return root; }
     RenderStateSnapshot preparedForBuffer() {

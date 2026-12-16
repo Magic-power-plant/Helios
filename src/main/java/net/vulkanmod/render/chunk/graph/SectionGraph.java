@@ -7,6 +7,7 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.SectionPos;
 import net.minecraft.util.Mth;
 import net.minecraft.util.profiling.ProfilerFiller;
+import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.Vec3;
 import net.vulkanmod.Initializer;
@@ -21,6 +22,7 @@ import net.vulkanmod.render.chunk.util.ResettableQueue;
 import net.vulkanmod.render.profiling.Profiler;
 import org.joml.FrustumIntersection;
 
+import java.util.function.LongConsumer;
 
 @SuppressWarnings("all")
 public class SectionGraph {
@@ -36,6 +38,7 @@ public class SectionGraph {
 
     private final ResettableQueue<RenderSection> blockEntitiesSections = new ResettableQueue<>();
     private final ResettableQueue<RenderSection> rebuildQueue = new ResettableQueue<>();
+    private final LongConsumer rebuildColumn = this::rebuildVisibleSections;
 
     private VFrustum frustum;
     private final ChunkCullingProtocol.Frustum cullingFrustum = Boolean.getBoolean("vulkanmod.gpuChunkCulling")
@@ -223,28 +226,46 @@ public class SectionGraph {
         if (!renderSection.setRebuildFrame(this.lastFrame)) {
             this.rebuildQueue.ensureCapacity(1);
             this.rebuildQueue.add(renderSection);
-            net.vulkanmod.dev.PerformanceProbe.count(net.vulkanmod.dev.PerformanceProbe.Count.SECTION_REBUILDS);
         }
     }
 
     private void scheduleRebuilds() {
-        boolean deferredRebuild = false;
-
         for (int i = 0; i < this.rebuildQueue.size(); i++) {
             RenderSection section = this.rebuildQueue.get(i);
-
-            boolean scheduled = section.rebuildChunkAsync(this.taskDispatcher, this.renderRegionCache);
-            if (scheduled) {
-                section.setNotDirty();
-                net.vulkanmod.dev.PerformanceProbe.count(net.vulkanmod.dev.PerformanceProbe.Count.SECTION_REBUILDS_SCHEDULED);
+            long key = ChunkPos.asLong(section.xOffset >> 4, section.zOffset >> 4);
+            if (ChunkStatusMap.INSTANCE.isRebuildDeferred(key)) {
+                // A new dirty section in a waiting column can still have an older build in flight.
+                section.cancelTasks();
             } else {
-                deferredRebuild = true;
+                this.scheduleRebuild(section, key);
             }
         }
         this.rebuildQueue.clear();
+    }
 
-        if (deferredRebuild) {
-            WorldRenderer.getInstance().scheduleGraphUpdate();
+    public void resumeReadyRebuilds() {
+        ChunkStatusMap.INSTANCE.drainReadyRebuilds(System.nanoTime(), this.rebuildColumn);
+    }
+
+    private void rebuildVisibleSections(long key) {
+        int x = ChunkPos.getX(key);
+        int z = ChunkPos.getZ(key);
+        // A graph visit alone is insufficient: the section must have passed the visibility tests.
+        for (int y = this.level.getMinSection(); y < this.level.getMaxSection(); y++) {
+            RenderSection section = this.sectionGrid.getSectionIfResident(x, y, z);
+            if (section != null && section.needsRebuildForFrame(this.lastFrame)) {
+                this.scheduleRebuild(section, key);
+            }
+        }
+    }
+
+    private void scheduleRebuild(RenderSection section, long key) {
+        net.vulkanmod.dev.PerformanceProbe.count(net.vulkanmod.dev.PerformanceProbe.Count.SECTION_REBUILDS);
+        if (section.rebuildChunkAsync(this.taskDispatcher, this.renderRegionCache)) {
+            section.setNotDirty();
+            net.vulkanmod.dev.PerformanceProbe.count(net.vulkanmod.dev.PerformanceProbe.Count.SECTION_REBUILDS_SCHEDULED);
+        } else {
+            ChunkStatusMap.INSTANCE.deferRebuild(key);
         }
     }
 

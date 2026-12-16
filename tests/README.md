@@ -63,4 +63,4 @@
 
 `tests/helios-baseline` 是隔离的原版 + Helios 性能基线，可切换 Vulkan/OpenGL 后端；`tests/embeddium-baseline` 是独立的原版 + Embeddium 性能基线，不加载 Helios。两者使用相同场景和指标，执行方式分别见 [tests/helios-baseline/README.md](helios-baseline/README.md) 与 [tests/embeddium-baseline/README.md](embeddium-baseline/README.md)。
 
-两套基线均支持 `-Jfr`，共用 [tests/jfr](jfr/README.md) 中的采样配置与离线分析器。2026-12-15 的同场景 JFR 对照报告见 [COMPARISON-2026-12-15.md](jfr/COMPARISON-2026-12-15.md)。
+两套基线均支持 `-Jfr`，共用 [tests/jfr](jfr/README.md) 中的采样配置与离线分析器。2026-12-16 的当前提交对照报告见 [COMPARISON-2026-12-16.md](jfr/COMPARISON-2026-12-16.md)，2026-12-15 的历史报告见 [COMPARISON-2026-12-15.md](jfr/COMPARISON-2026-12-15.md)。

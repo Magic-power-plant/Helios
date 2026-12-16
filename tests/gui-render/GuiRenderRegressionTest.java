@@ -34,6 +34,7 @@ public final class GuiRenderRegressionTest {
         run("flush exception restores state and clears counters", GuiRenderRegressionTest::flushFailure);
         run("full-full reentry retains outer token ownership", GuiRenderRegressionTest::fullReentry);
         run("typed-typed reentry retains outer token ownership", GuiRenderRegressionTest::typedReentry);
+        run("scoped flush reuse isolates failures and escaped tokens", GuiRenderRegressionTest::scopedReuse);
         run("empty renderer does not create pending", GuiRenderRegressionTest::emptyRenderer);
         run("color setter synchronizes array and mapped buffer", GuiRenderRegressionTest::colorSynchronization);
         run("flush preserves state changed after pending was recorded", GuiRenderRegressionTest::flushCallerState);
@@ -273,6 +274,29 @@ public final class GuiRenderRegressionTest {
         equal(s,now(),"outer typed restores S");
     }
 
+    private static void scopedReuse() {
+        FakeSource source = new FakeSource();
+        var stale = source.batches.beginFlush(null);
+        stale.close();
+        var caller = now();
+        for (int i = 0; i < 4; i++) {
+            var prepared = emitItem(source, ITEM, false);
+            source.batches.flush(ITEM, () -> {
+                stale.close();
+                equal(1, source.batches.flushDepth(), "stale close cannot close a new invocation");
+                expectFailure(() -> source.batches.flush(OTHER, () -> {
+                    equal(2, source.batches.flushDepth(), "independent nested token");
+                    RenderSystem.setShaderColor(0, 0, 0, 0);
+                    throw new SimulatedFailure();
+                }));
+                equal(prepared, now(), "failed child restores its caller");
+                source.finish(ITEM);
+            });
+            equal(caller, now(), "reused token restores current caller");
+            clean();
+        }
+    }
+
     private static void emptyRenderer() {
         FakeSource source=new FakeSource();var s=now();
         try(var item=GuiItemRenderState.begin(false)) { }
@@ -389,24 +413,25 @@ public final class GuiRenderRegressionTest {
             return builder;
         }
         void flushType(RenderType type,Runnable draw){
-            try(var token=batches.beginFlush(type)) {
-                try{draw.run();finish(type);}catch(RuntimeException|Error failure){token.failed();throw failure;}
-            }
+            batches.flush(type, () -> {
+                draw.run();
+                finish(type);
+            });
         }
         void flushFull(Runnable draw){
-            try(var token=batches.beginFlush(null)) {
-                try {
-                    boolean invoked=false;
-                    for(RenderType type:builders.keySet().toArray(RenderType[]::new)) {
-                        if(builders.get(type).building()){flushType(type,draw);invoked=true;}
-                    }
-                    if(!invoked)draw.run();
-                }catch(RuntimeException|Error failure){token.failed();throw failure;}
-            }
+            batches.flush(null, () -> {
+                boolean invoked=false;
+                for(RenderType type:builders.keySet().toArray(RenderType[]::new)) {
+                    if(builders.get(type).building()){flushType(type,draw);invoked=true;}
+                }
+                if(!invoked)draw.run();
+            });
         }
         void finish(RenderType type){var builder=builders.get(type);if(builder!=null&&builder.building())builder.end();}
         int liveBatches(){return (int)builders.values().stream().filter(BufferBuilder::building).count();}
         @Override public GuiRenderBatchState vulkanmod$guiBatches(){return batches;}
+        @Override public boolean vulkanmod$isIdle(){return liveBatches()==0 && batches.pendingBatchCount()==0;}
+        @Override public void vulkanmod$discardBatch(RenderType type){vulkanmod$discardBatch(type,builders.get(type));}
         @Override public boolean vulkanmod$isBatchLive(RenderType type,BufferBuilder builder){return builders.get(type)==builder&&builder.building();}
         @Override public void vulkanmod$discardBatch(RenderType type,BufferBuilder builder){if(builders.get(type)==builder)builder.discard();}
     }

@@ -56,6 +56,23 @@ run/helios-baseline/<Run>/
 
 原始样本保留 `renderThreadCpuNs`。当前 Windows JVM 的 ThreadMXBean CPU 时间分辨率为 `15.625ms`，比较时使用整段均值。普通基线默认关闭 GPU 时间戳，Vulkan 可用 `-TerrainProfile` 开启分段测量。
 
+## Vulkan 帧计时
+
+`-FrameTiming` 只采集帧边界与主通道。`-TerrainProfile` 还会采集逐绘制指标、地形分段和区段图计数器。下面三组运行分别对照帧队列长度和呈现模式。
+
+```powershell
+./tests/helios-baseline/run.ps1 -Run timing-q2 -FrameTiming -Frames 2400 -Repeats 1 -FrameQueueSize 2 -PresentMode immediate
+./tests/helios-baseline/run.ps1 -Run timing-q3 -FrameTiming -Frames 2400 -Repeats 1 -FrameQueueSize 3 -PresentMode immediate
+./tests/helios-baseline/run.ps1 -Run timing-fifo -FrameTiming -Frames 2400 -Repeats 1 -FrameQueueSize 2 -PresentMode fifo
+```
+
+队列长度可选 2–5，默认 2。呈现模式可选 `auto`、`immediate`、`mailbox`、`fifo`。显式指定模式会启用计时并校验实际模式，驱动回退时该轮对照失败。普通 JFR 分配对照使用默认 `auto`，单独运行 `-Jfr`。
+
+`baseline.json` 的 `runs[].frameTiming.medianMs` 汇总每轮中位数，`terrain_performance.json` 保存逐帧数据。
+
+- `cpuSections` 中的 `FRAME_FENCE_WAIT`、`FRAME_ACQUIRE`、`FRAME_SUBMIT`、`FRAME_PRESENT` 对应 `cpuNs` 和 `cpuCalls` 的同一索引，记录帧槽等待、获取图像、最终提交和呈现调用的墙钟耗时及次数。
+- 逐帧按 `labels` 查找 `gpuMs`。`full_frame` 覆盖整帧命令，`main_pass` 覆盖交换链首次清屏通道，重新绑定后的每个加载通道单独标为 `main_pass_load`。GPU 区间可能重叠，分别比较各自的分布。设备缺少时间戳支持时，查看 `timestampCapability` 和 CPU 结果。
+
 ## 其他渲染器与 Addon API
 
 `-RendererExperiment control` 和 `-RendererExperiment candidate` 在独立的探针进程中比较启动图集、粒子、掉落物、静态箱体网格、雨和云层。使用 Vulkan、固定相机、至少 4 区块视距，自动开启同步验证、分段时间戳与 JFR。默认每场景预热 240 帧、采样 720 帧。运行前将 Khronos 验证层所在目录加入 Vulkan loader 搜索路径。

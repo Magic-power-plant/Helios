@@ -53,6 +53,10 @@ public abstract class GuiRenderer {
     }
 
     public static void renderBorder(int x0, int y0, int x1, int y1, int width, int color) {
+        if (width == 1) {
+            guiGraphics.renderOutline(x0, y0, x1 - x0, y1 - y0, color);
+            return;
+        }
         GuiRenderer.fill(x0, y0, x1, y0 + width, color);
         GuiRenderer.fill(x0, y1 - width, x1, y1, color);
 

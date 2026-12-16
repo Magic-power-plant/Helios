@@ -9,10 +9,9 @@ import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.renderer.DimensionSpecialEffects;
 import net.minecraft.client.renderer.FogRenderer;
 import net.minecraft.util.CubicSampler;
-import net.minecraft.world.level.biome.BiomeManager;
 import net.minecraft.world.phys.Vec3;
 import net.vulkanmod.integration.minecraft.client.renderer.fog.FogData;
-import net.vulkanmod.render.sky.BiomeColorSampler;
+import net.vulkanmod.interfaces.biome.BiomeColorAccess;
 import net.vulkanmod.vulkan.VRenderSystem;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
@@ -25,7 +24,7 @@ public class FogRendererMixin {
     @WrapOperation(method = "setupColor", require = 0, at = @At(value = "INVOKE",
             target = "Lnet/minecraft/util/CubicSampler;gaussianSampleVec3(Lnet/minecraft/world/phys/Vec3;Lnet/minecraft/util/CubicSampler$Vec3Fetcher;)Lnet/minecraft/world/phys/Vec3;"))
     private static Vec3 vulkanmod$sampleFogColor(Vec3 position, CubicSampler.Vec3Fetcher fetcher, Operation<Vec3> original,
-                                                @Local(argsOnly = true) ClientLevel level, @Local BiomeManager biomes,
+                                                @Local(argsOnly = true) ClientLevel level,
                                                 @Local(ordinal = 6) float brightness) {
         DimensionSpecialEffects effects = level.effects();
         // Custom effects can depend on state beyond the packed color and daylight.
@@ -34,8 +33,7 @@ public class FogRendererMixin {
                 && effects.getClass() != DimensionSpecialEffects.EndEffects.class) {
             return original.call(position, fetcher);
         }
-        return BiomeColorSampler.sample(position,
-                (x, y, z) -> biomes.getNoiseBiomeAtQuart(x, y, z).value().getFogColor(),
+        return ((BiomeColorAccess) level).vulkanmod$biomeColors().fog(position,
                 rgb -> effects.getBrightnessDependentFogColor(Vec3.fromRGB24(rgb), brightness));
     }
 

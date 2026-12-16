@@ -7,7 +7,10 @@ allprojects {
         def frameLimit = project.findProperty('heliosBaselineFrameLimit') ?: '260'
         def frames = project.findProperty('heliosBaselineFrames') ?: '720'
         def distance = (project.findProperty('baselineDistance') ?: '6').toInteger()
-        def profile = (project.findProperty('terrainProfile') ?: 'false').toBoolean()
+        def detail = (project.findProperty('terrainProfile') ?: 'false').toBoolean()
+        def profile = detail || (project.findProperty('frameTiming') ?: 'false').toBoolean()
+        def queueSize = (project.findProperty('baselineFrameQueue') ?: '2').toInteger()
+        def presentMode = project.findProperty('baselinePresentMode') ?: 'auto'
         def validation = (project.findProperty('syncValidation') ?: 'false').toBoolean()
         def jfr = (project.findProperty('heliosBaselineJfr') ?: 'false').toString().toLowerCase()
         if (!(run ==~ /[A-Za-z0-9_-]+/) || !(repeat ==~ /[0-9]+/) ||
@@ -25,7 +28,7 @@ allprojects {
         }
         def variant = project.findProperty('rendererExperiment') ?: 'off'
         if (variant != 'off') {
-            if (!(variant in ['control', 'candidate']) || !profile || backend != 'vulkan') {
+            if (!(variant in ['control', 'candidate']) || !detail || backend != 'vulkan') {
                 throw new GradleException('Renderer experiments require Vulkan and terrainProfile')
             }
             client.args '--mixin.config', 'helios.experiments.mixins.json'
@@ -45,6 +48,8 @@ allprojects {
                 'vulkanmod.gpuChunkCulling': project.findProperty('gpuChunkCulling') ?: 'false',
                 'vulkanmod.devMode': profile,
                 'vulkanmod.performance': profile,
+                'vulkanmod.performance.detail': detail,
+                'vulkanmod.performance.presentMode': presentMode,
                 'vulkanmod.performance.frames': frames,
                 'vulkanmod.devPerformanceDir': directory.absolutePath,
                 'helios.baseline.distance': distance,
@@ -73,7 +78,7 @@ allprojects {
                 if (backend == 'vulkan') {
                     def config = new File(directory, 'config')
                     config.mkdirs()
-                    new File(config, 'vulkanmod_settings.json').setText(groovy.json.JsonOutput.toJson([device: 0]), 'UTF-8')
+                    new File(config, 'vulkanmod_settings.json').setText(groovy.json.JsonOutput.toJson([device: 0, frameQueueSize: queueSize]), 'UTF-8')
                 }
                 new File(directory, 'options.txt').setText("""version:3465
 onboardAccessibility:false

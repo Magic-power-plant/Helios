@@ -6,6 +6,7 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.texture.DynamicTexture;
 import net.vulkanmod.Initializer;
 import net.vulkanmod.gl.VkGlTexture;
+import net.vulkanmod.integration.opengl.GlCompatState;
 import net.vulkanmod.mixin.texture.update.LightTextureAccessor;
 import net.vulkanmod.render.texture.SpriteUpdateUtil;
 import net.vulkanmod.vulkan.VRenderSystem;
@@ -28,9 +29,24 @@ public abstract class VTextureSelector {
     private static final SamplingSource[] samplingSources = new SamplingSource[SIZE];
     /** Descriptor slots and GL texture units are distinct namespaces. */
     public record SamplingSource(int glUnit, boolean compatibilityProgram) { }
-    private static SamplingSource legacySource(int slot) {
-        return new SamplingSource(slot >= 0 && slot < net.vulkanmod.integration.opengl.GlCompatState.MAX_TEXTURE_UNITS ? slot : -1, false);
+
+    private static final SamplingSource NO_UNIT = new SamplingSource(-1, false);
+    private static final SamplingSource[] LEGACY_SOURCES = new SamplingSource[SIZE];
+    private static final SamplingSource[] PROGRAM_SOURCES = new SamplingSource[GlCompatState.MAX_TEXTURE_UNITS];
+
+    static {
+        for (int slot = 0; slot < SIZE; slot++) {
+            LEGACY_SOURCES[slot] = slot < GlCompatState.MAX_TEXTURE_UNITS ? new SamplingSource(slot, false) : NO_UNIT;
+        }
+        for (int unit = 0; unit < PROGRAM_SOURCES.length; unit++) {
+            PROGRAM_SOURCES[unit] = new SamplingSource(unit, true);
+        }
     }
+
+    private static SamplingSource legacySource(int slot) {
+        return LEGACY_SOURCES[slot];
+    }
+
     public static SamplingSource getSamplingSource(int slot) {
         SamplingSource source = samplingSources[slot];
         return source == null ? legacySource(slot) : source;
@@ -71,7 +87,7 @@ public abstract class VTextureSelector {
         boundTextures[i] = texture;
         sampledViews[i] = null;
         levels[i] = level;
-        samplingSources[i] = new SamplingSource(-1, false);
+        samplingSources[i] = NO_UNIT;
     }
 
     public static void uploadSubTexture(int mipLevel, int width, int height, int xOffset, int yOffset,
@@ -213,7 +229,8 @@ public abstract class VTextureSelector {
     /** Explicit compatibility-program mapping; slot is not inferred as a GL unit. */
     public static void bindTextureFromUnit(int slot, int glUnit, VulkanImage image) {
         bindTexture(slot, image);
-        samplingSources[slot] = new SamplingSource(glUnit, true);
+        samplingSources[slot] = glUnit >= 0 && glUnit < PROGRAM_SOURCES.length
+                ? PROGRAM_SOURCES[glUnit] : new SamplingSource(glUnit, true);
     }
 
     public static void bindSampledViewFromUnit(int slot, int glUnit, VulkanImage image, SampledView view) {
@@ -237,7 +254,7 @@ public abstract class VTextureSelector {
 
     public record TextureBinding(VulkanImage image, int level, SampledView sampledView, SamplingSource source) {
         public TextureBinding(VulkanImage image, int level, SampledView sampledView) {
-            this(image, level, sampledView, new SamplingSource(-1, false));
+            this(image, level, sampledView, NO_UNIT);
         }
         public void restore(int slot) {
             boundTextures[slot] = this.image;

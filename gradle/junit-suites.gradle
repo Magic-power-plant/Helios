@@ -50,7 +50,8 @@ isolatedJUnitSuite('cpuInfo', ['**/CpuInfoTest.class'], [test('cpu-info/net/vulk
 isolatedJUnitSuite('biomeColor', ['**/BiomeColorSamplerTest.class'], [test('biome-color/BiomeColorSamplerTest.java')],
         mainSource.output + mainSource.compileClasspath, mainSource.output + mainSource.runtimeClasspath)
 
-isolatedJUnitSuite('chunkCulling', ['**/ChunkCullingProtocolTest.class'], [test('chunk-culling/ChunkCullingProtocolTest.java')],
+isolatedJUnitSuite('chunkCulling', ['**/ChunkCullingProtocolTest.class', '**/DeferredRebuildTest.class'],
+        javaTree('tests/chunk-culling'),
         mainSource.output + mainSource.compileClasspath, mainSource.output + mainSource.runtimeClasspath)
 
 isolatedJUnitSuite('flywheelCompat', ['**/FlywheelCompatAdapterTest.class'],
@@ -292,6 +293,9 @@ isolatedJUnitSuite('glRedirectBuffer', [
         production('src/main/java/net/vulkanmod/gl/VkGlBuffer.java'),
         production('src/main/java/net/vulkanmod/gl/GlBufferLimits.java'),
         production('src/main/java/net/vulkanmod/gl/GlSamplerObjects.java'),
+        production('src/main/java/net/vulkanmod/integration/opengl/GlSamplerBindings.java'),
+        production('src/main/java/net/vulkanmod/integration/opengl/shader/GlSamplerType.java'),
+        production('src/main/java/net/vulkanmod/integration/opengl/shader/GlSamplerReflection.java'),
         production('src/main/java/net/vulkanmod/integration/opengl/GlSamplerParameters.java'),
         production('src/main/java/net/vulkanmod/integration/opengl/GlCompatState.java'),
         production('src/main/java/net/vulkanmod/integration/opengl/GlVertexAttributeConstants.java'),
@@ -415,6 +419,9 @@ isolatedJUnitSuite('glRedirectSmallPipeline', ['**/SmallPipelineStateRegressionT
                 production('src/main/java/net/vulkanmod/integration/opengl/GlCompatState.java'),
                 production('src/main/java/net/vulkanmod/integration/opengl/GlSmallState.java'),
                 production('src/main/java/net/vulkanmod/integration/opengl/GlSamplerParameters.java'),
+                production('src/main/java/net/vulkanmod/integration/opengl/GlSamplerBindings.java'),
+                production('src/main/java/net/vulkanmod/integration/opengl/shader/GlSamplerType.java'),
+                production('src/main/java/net/vulkanmod/integration/opengl/shader/GlSamplerReflection.java'),
                 production('src/main/java/net/vulkanmod/gl/GlSamplerObjects.java'),
                 production('src/main/java/net/vulkanmod/integration/opengl/GlVertexAttributeConstants.java'),
                 production('src/main/java/net/vulkanmod/integration/opengl/DepthStencilAttachmentState.java'),

@@ -129,12 +129,22 @@ public final class DescriptorDrawGateRegressionTest {
             int commands=0;
             try(var paths=Files.walk(root.resolve("src/main/java"))) {
                 for(Path path:paths.filter(p->p.toString().endsWith(".java")).toList()) {
+                    boolean guardedIndirectBatch = false;
+                    boolean indirectEntry = false;
                     for(String line:Files.readAllLines(path)) {
                         String trimmed=line.stripLeading();
                         if(trimmed.startsWith("//")||trimmed.startsWith("import "))continue;
+                        // DrawBuffers checks the entire indirect batch once, before splitting it by device limit.
+                        if (indirectEntry) {
+                            guardedIndirectBatch = trimmed.equals("if (drawCount == 0 || !Renderer.isDrawReady()) return;");
+                        }
+                        indirectEntry = path.endsWith("DrawBuffers.java") && trimmed.startsWith("public static void drawIndirect(");
+                        if (line.equals("    }")) guardedIndirectBatch = false;
                         if(line.matches(".*\\b(?:VK11\\.)?vkCmdDraw(?:Indexed|IndexedIndirect)?\\(.*")) {
                             commands++;
-                            check(line.contains("if (Renderer.isDrawReady())"),"ungated native draw: "+path+": "+line);
+                            check(line.contains("if (Renderer.isDrawReady())") ||
+                                    (guardedIndirectBatch && trimmed.startsWith("vkCmdDrawIndexedIndirect(")),
+                                    "ungated native draw: "+path+": "+line);
                         }
                     }
                 }

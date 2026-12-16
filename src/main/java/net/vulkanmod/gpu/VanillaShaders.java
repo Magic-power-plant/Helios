@@ -13,7 +13,16 @@ import org.joml.Matrix4fc;
  * already loaded, and its standard uniforms are fed from RenderSystem, as vanilla's own draws do.
  */
 public final class VanillaShaders {
+    private static final String[] SAMPLER_NAMES = {
+            "Sampler0", "Sampler1", "Sampler2", "Sampler3", "Sampler4", "Sampler5",
+            "Sampler6", "Sampler7", "Sampler8", "Sampler9", "Sampler10", "Sampler11"
+    };
+
     private VanillaShaders() {
+    }
+
+    public static String samplerName(int slot) {
+        return SAMPLER_NAMES[slot];
     }
 
     public static ShaderInstance resolve(RenderPipeline pipeline) {
@@ -34,8 +43,8 @@ public final class VanillaShaders {
      * with their own named samplers keep their separate binding path.
      */
     public static void applyRenderSystemSamplers(ShaderInstance shader) {
-        for (int i = 0; i < 12; i++) {
-            shader.setSampler("Sampler" + i, RenderSystem.getShaderTexture(i));
+        for (int i = 0; i < SAMPLER_NAMES.length; i++) {
+            shader.setSampler(samplerName(i), RenderSystem.getShaderTexture(i));
         }
     }
 
