@@ -4,6 +4,7 @@ import com.mojang.blaze3d.vertex.VertexConsumer;
 import net.minecraft.client.renderer.SpriteCoordinateExpander;
 import net.minecraft.client.renderer.texture.TextureAtlasSprite;
 import net.vulkanmod.interfaces.ExtendedVertexBuilder;
+import net.vulkanmod.render.model.StaticMeshSource;
 import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
@@ -14,7 +15,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 // NOTE: candidate for relocation
 @Mixin(SpriteCoordinateExpander.class)
-public class SpriteCoordinateExpanderM implements ExtendedVertexBuilder {
+public class SpriteCoordinateExpanderM implements ExtendedVertexBuilder, StaticMeshSource.SpriteWriter {
     @Unique
     private static final float VULKANMOD_SPRITE_UV_SCALE = 16.0F;
 
@@ -31,6 +32,17 @@ public class SpriteCoordinateExpanderM implements ExtendedVertexBuilder {
             this.extDelegate = (ExtendedVertexBuilder) vertexConsumer;
             this.canUseFastVertex = true;
         }
+    }
+
+    @Override
+    public TextureAtlasSprite vulkanmod$sprite() {
+        return sprite;
+    }
+
+    @Override
+    public ExtendedVertexBuilder vulkanmod$entityWriter() {
+        return extDelegate != null && extDelegate.getClass() == (Class<?>) com.mojang.blaze3d.vertex.BufferBuilder.class
+                && extDelegate.canWriteEntityVertex() ? extDelegate : null;
     }
 
     @Override

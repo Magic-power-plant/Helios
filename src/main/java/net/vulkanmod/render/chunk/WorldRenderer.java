@@ -1,6 +1,7 @@
 package net.vulkanmod.render.chunk;
 
 import net.vulkanmod.dev.PerformanceProbe;
+import net.vulkanmod.dev.GraphParity;
 import com.google.common.collect.Sets;
 import com.mojang.blaze3d.platform.GlStateManager;
 import com.mojang.blaze3d.systems.RenderSystem;
@@ -37,11 +38,16 @@ import net.vulkanmod.gl.VkGlTexture;
 import net.vulkanmod.mixin.texture.update.LightTextureAccessor;
 import net.vulkanmod.render.PipelineManager;
 import net.vulkanmod.render.chunk.buffer.DrawBuffers;
+import net.vulkanmod.render.chunk.buffer.UploadManager;
+import net.vulkanmod.interfaces.FrustumMixed;
+import net.vulkanmod.render.chunk.graph.GraphInvalidations;
+import net.vulkanmod.render.chunk.graph.GraphInvalidations.Reason;
 import net.vulkanmod.render.chunk.build.RenderRegionBuilder;
 import net.vulkanmod.render.chunk.build.task.TaskDispatcher;
 import net.vulkanmod.render.chunk.build.task.ChunkTask;
 import net.vulkanmod.render.chunk.graph.SectionGraph;
 import net.vulkanmod.render.chunk.cull.ChunkCuller;
+import net.vulkanmod.render.model.StaticMeshCache;
 import net.vulkanmod.config.SharedRenderSettings;
 import net.vulkanmod.vulkan.VulkanChunkCuller;
 import net.vulkanmod.vulkan.device.DeviceManager;
@@ -109,7 +115,11 @@ public class WorldRenderer {
     private SectionGrid sectionGrid;
 
     private SectionGraph sectionGraph;
-    private boolean graphNeedsUpdate;
+    private static final boolean REUSE_GRAPH = Boolean.getBoolean("vulkanmod.sectionGraphReuse");
+    private final GraphInvalidations graphChanges = new GraphInvalidations(REUSE_GRAPH);
+    private final Matrix4f lastProjection = new Matrix4f();
+    private boolean lastSmartCull;
+    private int lastCullingLimit;
 
     private final Set<BlockEntity> globalBlockEntities = Sets.newHashSet();
 
@@ -120,6 +130,9 @@ public class WorldRenderer {
     private double yTransparentOld;
     private double zTransparentOld;
 
+    private static final boolean CPU_INDIRECT = Boolean.getBoolean("vulkanmod.cpuIndirect");
+    private int submittedLayers;
+    private long indirectFrame = -1;
     IndirectBuffer[] indirectBuffers;
     private ChunkCuller chunkCuller;
     private boolean capturedFrustum;
@@ -157,6 +170,7 @@ public class WorldRenderer {
         if (this.indirectBuffers != null)
             Arrays.stream(this.indirectBuffers).forEach(Buffer::scheduleFree);
 
+        indirectFrame = -1;
         this.indirectBuffers = new IndirectBuffer[Renderer.getFramesNum()];
 
         for (int i = 0; i < this.indirectBuffers.length; ++i) {
@@ -165,10 +179,11 @@ public class WorldRenderer {
     }
 
     private void benchCallback() {
-        BuildTimeProfiler.runBench(this.graphNeedsUpdate || !this.taskDispatcher.isIdle());
+        BuildTimeProfiler.runBench(this.graphNeedsUpdate() || !this.taskDispatcher.isIdle());
     }
 
     public void setupRenderer(Camera camera, Frustum frustum, boolean isCapturedFrustum, boolean spectator) {
+        if (this.capturedFrustum && !isCapturedFrustum) this.scheduleGraphUpdate();
         this.capturedFrustum = isCapturedFrustum;
         Profiler profiler = Profiler.getMainProfiler();
         profiler.push("Setup_Renderer");
@@ -195,6 +210,7 @@ public class WorldRenderer {
             this.lastCameraSectionX = sectionX;
             this.lastCameraSectionY = sectionY;
             this.lastCameraSectionZ = sectionZ;
+            this.taskDispatcher.moveCamera(sectionX, sectionY, sectionZ);
             this.sectionGrid.repositionCamera(cameraX, cameraZ);
         }
         profiler.pop();
@@ -203,37 +219,60 @@ public class WorldRenderer {
         double entityDistanceScaling = this.minecraft.options.entityDistanceScaling().get();
         Entity.setViewScale(Mth.clamp((double) this.renderDistance / 8.0D, 1.0D, 2.5D) * entityDistanceScaling);
 
+        if (PerformanceProbe.active()) {
+            for (int dx = -1; dx <= 1; dx++) {
+                for (int dz = -1; dz <= 1; dz++) {
+                    RenderSection near = sectionGrid.getSectionIfResident(sectionX + dx, sectionY, sectionZ + dz);
+                    if (near != null && near.visibleIn(sectionGraph.getLastFrame()) && !near.isCompiled()) {
+                        PerformanceProbe.count(PerformanceProbe.Count.NEAR_UNCOMPILED);
+                    }
+                }
+            }
+        }
         mcProfiler.popPush("cull");
 
         mcProfiler.popPush("update");
 
-        boolean cameraMoved = false;
         float d_xRot = Math.abs(camera.getXRot() - this.lastCamRotX);
         float d_yRot = Math.abs(camera.getYRot() - this.lastCamRotY);
-        cameraMoved |= d_xRot > 2.0f || d_yRot > 2.0f;
-
-        cameraMoved |= cameraX != this.lastCameraX || cameraY != this.lastCameraY || cameraZ != this.lastCameraZ;
-        this.graphNeedsUpdate |= cameraMoved;
+        if (d_xRot > 2.0f || d_yRot > 2.0f) graphChanges.request(Reason.ROTATION);
+        if (cameraX != lastCameraX || cameraY != lastCameraY || cameraZ != lastCameraZ) {
+            graphChanges.request(Reason.TRANSLATION);
+        }
 
         if (!isCapturedFrustum) {
-            //Debug
-//            this.graphNeedsUpdate = true;
-
-            if (this.graphNeedsUpdate()) {
-                this.graphNeedsUpdate = false;
+            var projection = ((FrustumMixed) frustum).customFrustum().projection();
+            if (!lastProjection.equals(projection)) graphChanges.request(Reason.PROJECTION);
+            boolean smartCull = sectionGraph.smartCull(camera, spectator);
+            if (smartCull != lastSmartCull || lastCullingLimit != Initializer.CONFIG.advCulling) {
+                graphChanges.request(Reason.CULL_MODE);
+            }
+            boolean traverse = graphChanges.needsTraversal();
+            graphChanges.consume();
+            if (traverse) {
+                lastProjection.set(projection);
+                lastSmartCull = smartCull;
+                lastCullingLimit = Initializer.CONFIG.advCulling;
                 this.lastCameraX = cameraX;
                 this.lastCameraY = cameraY;
                 this.lastCameraZ = cameraZ;
                 this.lastCamRotX = camera.getXRot();
                 this.lastCamRotY = camera.getYRot();
 
-                this.sectionGraph.update(camera, frustum, spectator);
+                this.sectionGraph.update(camera, frustum, smartCull);
                 this.directDrawFrames = Math.max(this.directDrawFrames, 3);
+            } else if (GraphParity.ENABLED) {
+                GraphParity.verify(sectionGraph, camera, frustum, smartCull);
             }
             this.sectionGraph.resumeReadyRebuilds();
         }
 
-        this.indirectBuffers[Renderer.getCurrentFrame()].reset();
+        // Multiple views can record into the same frame slot. Append until its fence retires.
+        long frame = Renderer.getInstance().getFrameSerial();
+        if (indirectFrame != frame) {
+            indirectFrame = frame;
+            submittedLayers = 0;
+        }
         if (this.directDrawFrames > 0) {
             this.directDrawFrames--;
         }
@@ -250,10 +289,7 @@ public class WorldRenderer {
         profiler.push("Uploads");
 
         try {
-            if (this.taskDispatcher.updateSections()) {
-                this.graphNeedsUpdate = true;
-                this.directDrawFrames = Math.max(this.directDrawFrames, 3);
-            }
+            applySectionUpdates(this.taskDispatcher);
         } catch (Exception e) {
             Initializer.LOGGER.error(e.getMessage());
             allChanged();
@@ -266,12 +302,20 @@ public class WorldRenderer {
         mcProfiler.pop();
     }
 
+    void applySectionUpdates(TaskDispatcher dispatcher) {
+        dispatcher.updateSections(graphChanges);
+        if (graphChanges.has(Reason.DRAW_DATA)) {
+            this.directDrawFrames = Math.max(this.directDrawFrames, 3);
+        }
+    }
+
     public boolean isSectionCompiled(BlockPos blockPos) {
         RenderSection renderSection = this.sectionGrid.getSectionAtBlockPos(blockPos);
         return renderSection != null && renderSection.isCompiled();
     }
 
     public void allChanged() {
+        StaticMeshCache.clear();
         if (this.level != null) {
             this.taskDispatcher.endGeneration();
             this.level.clearTintCaches();
@@ -280,13 +324,14 @@ public class WorldRenderer {
             net.vulkanmod.integration.runtime.RenderIntegrations.worldChanged(true);
             this.taskDispatcher.createThreads(net.vulkanmod.config.SharedRenderSettings.builderThreads());
 
-            this.graphNeedsUpdate = true;
+            this.graphChanges.reset();
             this.directDrawFrames = Math.max(this.directDrawFrames, 3);
 
             this.renderDistance = this.minecraft.options.getEffectiveRenderDistance();
             ChunkStatusMap.INSTANCE.updateDistance(this.renderDistance);
             if (this.sectionGrid != null) {
                 for (RenderSection section : this.sectionGrid.sections) {
+                    section.cancelTasks();
                     SceneManager.INSTANCE.invalidate(section.sceneKey(), section.sceneGeneration());
                 }
                 this.sectionGrid.freeAllBuffers();
@@ -321,6 +366,7 @@ public class WorldRenderer {
     }
 
     public void setLevel(@Nullable ClientLevel level) {
+        StaticMeshCache.clear();
         this.taskDispatcher.endGeneration();
         this.lastCameraX = Float.MIN_VALUE;
         this.lastCameraY = Float.MIN_VALUE;
@@ -346,6 +392,7 @@ public class WorldRenderer {
             SceneManager.INSTANCE.resetWorld();
             if (this.sectionGrid != null) {
                 for (RenderSection section : this.sectionGrid.sections) {
+                    section.cancelTasks();
                     SceneManager.INSTANCE.invalidate(section.sceneKey(), section.sceneGeneration());
                 }
                 this.sectionGrid.freeAllBuffers();
@@ -353,7 +400,7 @@ public class WorldRenderer {
                 this.sectionGraph = null;
             }
 
-            this.graphNeedsUpdate = true;
+            this.graphChanges.reset();
             this.directDrawFrames = Math.max(this.directDrawFrames, 3);
         }
 
@@ -401,8 +448,15 @@ public class WorldRenderer {
         Set<TerrainRenderType> allowedRenderTypes = Initializer.CONFIG.uniqueOpaqueLayer
                 ? TerrainRenderType.COMPACT_RENDER_TYPES : TerrainRenderType.SEMI_COMPACT_RENDER_TYPES;
         ChunkCuller.Batch gpuBatch = null;
-        if (chunkCuller != null && Initializer.CONFIG.indirectDraw && rebindMainTarget && !capturedFrustum
-                && !isTranslucent && allowedRenderTypes.contains(renderType) && !net.vulkanmod.dev.IceWaterProbe.ACTIVE) {
+        int layerBit = 1 << renderType.ordinal();
+        boolean mainOpaque = rebindMainTarget && !capturedFrustum && !isTranslucent
+                && allowedRenderTypes.contains(renderType) && !net.vulkanmod.dev.IceWaterProbe.ACTIVE;
+        boolean firstView = mainOpaque && (submittedLayers & layerBit) == 0;
+        if (mainOpaque) submittedLayers |= layerBit;
+        if (mainOpaque && !firstView) PerformanceProbe.count(PerformanceProbe.Count.INDIRECT_VIEW);
+        boolean cpuTrial = CPU_INDIRECT && firstView && chunkCuller == null && Initializer.CONFIG.indirectDraw
+                && DeviceManager.device.isDrawIndirectSupported() && indirectFrame == Renderer.getInstance().getFrameSerial();
+        if (chunkCuller != null && Initializer.CONFIG.indirectDraw && firstView) {
             gpuBatch = chunkCuller.prepare(sectionGraph, cameraPos, renderType, SharedRenderSettings.backFaceCulling());
         }
 
@@ -479,9 +533,13 @@ public class WorldRenderer {
                     drawBuffers.bindBuffers(Renderer.getCommandBuffer(), pipeline, renderType, camX, camY, camZ);
                     renderer.uploadAndBindUBOs(pipeline);
 
-                    if (gpuBatch != null)
+                    if (gpuBatch != null && drawBuffers.opaqueBindingMatches(renderType))
                         gpuBatch.draw(chunkArea.index);
-                    else if (indirectDraw)
+                    else if (cpuTrial) {
+                        if (!drawBuffers.tryReadyIndirect(cameraPos, indirectBuffers[currentFrame], queue, renderType)) {
+                            drawBuffers.buildDrawBatchesDirect(cameraPos, queue, renderType);
+                        }
+                    } else if (indirectDraw)
                         drawBuffers.buildDrawBatchesIndirect(cameraPos, indirectBuffers[currentFrame], queue, renderType);
                     else
                         drawBuffers.buildDrawBatchesDirect(cameraPos, queue, renderType);
@@ -511,11 +569,16 @@ public class WorldRenderer {
     }
 
     private boolean shouldUseIndirectDraw() {
-        return Initializer.CONFIG.indirectDraw
-                && DeviceManager.device.isDrawIndirectSupported()
-                && this.directDrawFrames <= 0
-                && !this.graphNeedsUpdate
-                && !this.taskDispatcher.hasPendingWork();
+        PerformanceProbe.Count reason;
+        if (!Initializer.CONFIG.indirectDraw) reason = PerformanceProbe.Count.INDIRECT_DISABLED;
+        else if (!DeviceManager.device.isDrawIndirectSupported()) reason = PerformanceProbe.Count.INDIRECT_UNSUPPORTED;
+        else if (this.directDrawFrames > 0) reason = PerformanceProbe.Count.INDIRECT_COOLDOWN;
+        else if (this.graphNeedsUpdate()) reason = PerformanceProbe.Count.INDIRECT_GRAPH;
+        else if (UploadManager.INSTANCE.hasPendingUploads()) reason = PerformanceProbe.Count.INDIRECT_UPLOAD;
+        else if (this.taskDispatcher.hasPendingWork()) reason = PerformanceProbe.Count.INDIRECT_TASKS;
+        else return true;
+        PerformanceProbe.count(reason);
+        return false;
     }
 
     private void sortTranslucentSections(double camX, double camY, double camZ) {
@@ -728,6 +791,7 @@ public class WorldRenderer {
         boolean cullEnabled = VRenderSystem.cull;
 
         net.vulkanmod.integration.runtime.RenderIntegrations.firstFrame();
+        long entityStart = PerformanceProbe.start(PerformanceProbe.Cpu.STATIC_MESH_DRAW);
         try {
             VRenderSystem.disableCull();
 
@@ -746,8 +810,13 @@ public class WorldRenderer {
                         poseStack.pushPose();
                         poseStack.translate(blockPos.getX() - camX, blockPos.getY() - camY, blockPos.getZ() - camZ);
                         try {
+                            if (StaticMeshCache.ENABLED) {
+                                StaticMeshCache.begin(blockEntityRenderDispatcher.getRenderer(blockEntity), blockEntity,
+                                        destructionProgress.containsKey(blockPos.asLong()));
+                            }
                             this.blockEntityRenderDispatcher.render(blockEntity, this.partialTick, poseStack, bufferSource);
                         } finally {
+                            if (StaticMeshCache.ENABLED) StaticMeshCache.end();
                             poseStack.popPose();
                         }
                     }
@@ -778,6 +847,7 @@ public class WorldRenderer {
             }
             bufferSource.endBatch();
         } finally {
+            PerformanceProbe.stop(PerformanceProbe.Cpu.STATIC_MESH_DRAW, entityStart);
             if (cullEnabled) VRenderSystem.enableCull(); else VRenderSystem.disableCull();
         }
     }
@@ -787,11 +857,16 @@ public class WorldRenderer {
     }
 
     public void scheduleGraphUpdate() {
-        this.graphNeedsUpdate = true;
+        graphChanges.request(Reason.EXTERNAL);
+    }
+
+    void sectionDirtied(RenderSection section) {
+        graphChanges.request(Reason.DIRTY);
+        if (REUSE_GRAPH && sectionGraph != null) sectionGraph.queueDirtySection(section);
     }
 
     public boolean graphNeedsUpdate() {
-        return this.graphNeedsUpdate;
+        return graphChanges.needsTraversal() || graphChanges.has(Reason.DIRTY);
     }
 
     public int getVisibleSectionsCount() {
@@ -853,9 +928,11 @@ public class WorldRenderer {
 
     public void retireChunkCulling(int slot) {
         if (chunkCuller != null) chunkCuller.retire(slot);
+        indirectBuffers[slot].reset();
     }
 
     public void cleanUp() {
+        StaticMeshCache.clear();
         if (chunkCuller != null) chunkCuller.close();
         TerrainSurfaceSmokeHarness.shutdown();
         TerrainSurfaceManager.INSTANCE.resetWorld();

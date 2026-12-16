@@ -44,14 +44,14 @@ public abstract class ChunkCuller implements AutoCloseable {
     /** Called only after the renderer has waited for the corresponding frame fence. */
     public final void retire(int slot) {
         if (state == State.DISABLED || state == State.CLOSED) return;
-        long start = PerformanceProbe.start(PerformanceProbe.Cpu.CHUNK_CULLING);
+        long start = PerformanceProbe.start(PerformanceProbe.Cpu.CULL_RETIRE);
         try {
             verifyCompleted(slot);
         } catch (RuntimeException failure) {
             state = State.DISABLED;
-            Initializer.LOGGER.warn("GPU_CHUNK_CULLING failed slot {} verification, using CPU", slot, failure);
+            Initializer.LOGGER.warn("GPU_CULL_RETIRE failed slot {} verification, using CPU", slot, failure);
         } finally {
-            PerformanceProbe.stop(PerformanceProbe.Cpu.CHUNK_CULLING, start);
+            PerformanceProbe.stop(PerformanceProbe.Cpu.CULL_RETIRE, start);
         }
     }
 

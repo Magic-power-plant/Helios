@@ -64,6 +64,7 @@ public class BuildTask extends ChunkTask {
     }
 
     public Result runTask(BuilderResources builderResources) {
+        startedNs = System.nanoTime();
         boolean collectBuildStats = shouldCollectBuildStats();
         long startTime = collectBuildStats ? System.nanoTime() : 0L;
 
@@ -112,7 +113,7 @@ public class BuildTask extends ChunkTask {
                 ? System.nanoTime() : 0L;
         TerrainSectionCapture terrainSurfaceCapture = captureSurface
                 ? new TerrainSectionCapture(this.terrainSurfaceKey) : null;
-        CompileResult compileResult = new CompileResult(this.section, true, this.sceneKey, this.sceneGeneration,
+        CompileResult compileResult = new CompileResult(this, true, this.sceneKey, this.sceneGeneration,
                 this.terrainSurfaceKey, this.terrainSurfaceGeneration, terrainSurfaceCapture);
 
         BlockPos startBlockPos = new BlockPos(section.xOffset(), section.yOffset(), section.zOffset()).immutable();

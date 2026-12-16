@@ -35,6 +35,7 @@ public class RenderSection {
     private long lastFrame2 = -1;
     private long blockEntitiesFrame = -1;
     private long rebuildFrame = -1;
+    private long visibleFrame = -1;
     public short inAreaIndex;
 
     public byte adjDirs;
@@ -50,6 +51,22 @@ public class RenderSection {
     private final TerrainSurfaceSectionState terrainSurfaceState = new TerrainSurfaceSectionState();
 
     private boolean dirty = true;
+    private volatile long buildTicket;
+    private volatile long sortTicket;
+    private long appliedTicket;
+    private long playerEditNs;
+
+    public long buildTicket() {
+        return buildTicket;
+    }
+
+    public long sortTicket() {
+        return sortTicket;
+    }
+
+    public long playerEditNs() {
+        return playerEditNs;
+    }
     private boolean playerChanged;
     private boolean completelyEmpty = true;
     private boolean containsBlockEntities = false;
@@ -228,6 +245,8 @@ public class RenderSection {
     }
 
     public boolean resortTransparency(TaskDispatcher taskDispatcher) {
+        // A sort must use the exact geometry whose indices it replaces.
+        if (appliedTicket != buildTicket || dirty) return false;
         CompiledSection compiledSection = this.getCompiledSection();
 
         if (this.compileStatus.sortTask != null) {
@@ -237,6 +256,7 @@ public class RenderSection {
         if (!compiledSection.hasTransparencyState()) {
             return false;
         } else {
+            sortTicket++;
             this.compileStatus.sortTask = new SortTransparencyTask(this);
             taskDispatcher.schedule(this.compileStatus.sortTask);
             return true;
@@ -263,7 +283,7 @@ public class RenderSection {
         BuilderResources builderResources = new BuilderResources();
         try {
             chunkCompileTask.runTask(builderResources);
-            dispatcher.updateSections();
+            WorldRenderer.getInstance().applySectionUpdates(dispatcher);
         } finally {
             builderResources.free();
         }
@@ -288,7 +308,7 @@ public class RenderSection {
         long terrainSurfaceGeneration = terrainSurfaceKey != null
                 ? this.terrainSurfaceState.beginBuild() : 0L;
         this.compileStatus.buildTask = ChunkTask.createBuildTask(
-                this, level, secX, secY, secZ, !flag1 || flag, this.sceneKey, sceneGeneration,
+                this, level, secX, secY, secZ, !flag1 || flag || isDirtyFromPlayer(), this.sceneKey, sceneGeneration,
                 terrainSurfaceKey, terrainSurfaceGeneration);
         return this.compileStatus.buildTask;
     }
@@ -353,6 +373,7 @@ public class RenderSection {
     }
 
     public boolean cancelTasks() {
+        buildTicket++;
         boolean flag = false;
         if (this.compileStatus.buildTask != null) {
             this.compileStatus.buildTask.cancel();
@@ -370,6 +391,7 @@ public class RenderSection {
 
     public void setNotDirty() {
         this.dirty = false;
+        this.rebuildFrame = -1;
         this.playerChanged = false;
     }
 
@@ -456,7 +478,7 @@ public class RenderSection {
 
     public byte getVisibilityDirs() {
         if (this.sourceDirs == (byte) (1 << 7)) {
-            return (byte) (this.visibility >> (Util.getOppositeDirIdx(this.mainDir) << 3));
+            return 0x3f;
         }
 
         int sources = sourceDirs & 0x3f;
@@ -501,7 +523,10 @@ public class RenderSection {
     private void reset() {
         this.cancelTasks();
         this.rebuildFrame = -1;
+        this.visibleFrame = -1;
+        this.containsBlockEntities = false;
         this.playerChanged = false;
+        this.playerEditNs = 0;
         this.compileStatus.compiledSection = CompiledSection.UNCOMPILED;
         this.dirty = true;
         this.visibility = OPEN_VISIBILITY;
@@ -520,13 +545,24 @@ public class RenderSection {
     }
 
     public void setDirty(boolean playerChanged) {
+        if (playerChanged && playerEditNs == 0) playerEditNs = System.nanoTime();
         this.playerChanged = playerChanged || this.dirty && this.playerChanged;
         this.dirty = true;
-        WorldRenderer.getInstance().scheduleGraphUpdate();
+        WorldRenderer.getInstance().sectionDirtied(this);
+    }
+
+    public void markVisible(long frame) {
+        visibleFrame = frame;
+    }
+
+    public boolean visibleIn(long frame) {
+        return visibleFrame == frame;
     }
 
     public void setCompiledSection(CompiledSection compiledSection) {
         this.compileStatus.compiledSection = compiledSection;
+        this.appliedTicket = buildTicket;
+        this.playerEditNs = 0;
         this.buildGeneration++;
     }
 

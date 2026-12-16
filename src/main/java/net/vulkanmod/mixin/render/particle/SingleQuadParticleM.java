@@ -1,21 +1,32 @@
 package net.vulkanmod.mixin.render.particle;
 
+import com.mojang.blaze3d.vertex.BufferBuilder;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import net.minecraft.client.Camera;
 import net.minecraft.client.particle.Particle;
 import net.minecraft.client.particle.SingleQuadParticle;
 import net.minecraft.util.Mth;
 import net.minecraft.world.phys.Vec3;
+import net.vulkanmod.dev.PerformanceProbe;
+import net.vulkanmod.dev.PerformanceProbe.Count;
+import net.vulkanmod.interfaces.ExtendedVertexBuilder;
+import net.vulkanmod.vulkan.util.ColorUtil;
 import org.joml.Quaternionf;
 import org.joml.Vector3f;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Overwrite;
 import org.spongepowered.asm.mixin.Shadow;
+import org.spongepowered.asm.mixin.Unique;
+
+import java.nio.ByteOrder;
 
 @Mixin(SingleQuadParticle.class)
 public abstract class SingleQuadParticleM extends Particle {
 
-    @Shadow protected float quadSize;
+    @Unique private static final boolean vulkanmod$reuseCorner = Boolean.getBoolean("vulkanmod.particleReuse");
+    @Unique private static final boolean vulkanmod$packVertices = Boolean.getBoolean("vulkanmod.particlePacked");
+
+    @Shadow public abstract float getQuadSize(float partialTick);
     @Shadow protected abstract float getU0();
     @Shadow protected abstract float getU1();
     @Shadow protected abstract float getV0();
@@ -44,21 +55,47 @@ public abstract class SingleQuadParticleM extends Particle {
             rotation.rotateZ(Mth.lerp(partialTick, this.oRoll, this.roll));
         }
 
-        float size = this.quadSize;
-        Vector3f corner0 = new Vector3f(-1.0F, -1.0F, 0.0F).rotate(rotation).mul(size).add(x, y, z);
-        Vector3f corner1 = new Vector3f(-1.0F, 1.0F, 0.0F).rotate(rotation).mul(size).add(x, y, z);
-        Vector3f corner2 = new Vector3f(1.0F, 1.0F, 0.0F).rotate(rotation).mul(size).add(x, y, z);
-        Vector3f corner3 = new Vector3f(1.0F, -1.0F, 0.0F).rotate(rotation).mul(size).add(x, y, z);
-
+        float size = this.getQuadSize(partialTick);
         float u0 = this.getU0();
         float u1 = this.getU1();
         float v0 = this.getV0();
         float v1 = this.getV1();
         int light = this.getLightColor(partialTick);
 
-        vertexConsumer.vertex((double) corner0.x(), (double) corner0.y(), (double) corner0.z()).uv(u1, v1).color(this.rCol, this.gCol, this.bCol, this.alpha).uv2(light).endVertex();
-        vertexConsumer.vertex((double) corner1.x(), (double) corner1.y(), (double) corner1.z()).uv(u1, v0).color(this.rCol, this.gCol, this.bCol, this.alpha).uv2(light).endVertex();
-        vertexConsumer.vertex((double) corner2.x(), (double) corner2.y(), (double) corner2.z()).uv(u0, v0).color(this.rCol, this.gCol, this.bCol, this.alpha).uv2(light).endVertex();
-        vertexConsumer.vertex((double) corner3.x(), (double) corner3.y(), (double) corner3.z()).uv(u0, v1).color(this.rCol, this.gCol, this.bCol, this.alpha).uv2(light).endVertex();
+        ExtendedVertexBuilder packed = vulkanmod$particleWriter(vertexConsumer);
+        int color = packed == null ? 0 : ColorUtil.RGBA.pack(this.rCol, this.gCol, this.bCol, this.alpha);
+        Vector3f scratch = vulkanmod$reuseCorner ? new Vector3f() : null;
+        for (int i = 0; i < 4; i++) {
+            boolean left = i < 2;
+            boolean bottom = i == 0 || i == 3;
+            Vector3f corner = vulkanmod$reuseCorner ? scratch : new Vector3f();
+            corner.set(left ? -1 : 1, bottom ? -1 : 1, 0).rotate(rotation).mul(size).add(x, y, z);
+            float u = left ? u1 : u0;
+            float v = bottom ? v1 : v0;
+            if (packed != null) {
+                packed.vertex(corner.x, corner.y, corner.z, u, v, color, light);
+            } else {
+                vertexConsumer.vertex(corner.x, corner.y, corner.z).uv(u, v)
+                        .color(this.rCol, this.gCol, this.bCol, this.alpha).uv2(light).endVertex();
+            }
+        }
+    }
+
+    @Unique
+    private static ExtendedVertexBuilder vulkanmod$particleWriter(VertexConsumer consumer) {
+        if (!vulkanmod$packVertices) {
+            PerformanceProbe.count(Count.PARTICLE_CHAINED);
+        } else if (consumer.getClass() != BufferBuilder.class) {
+            PerformanceProbe.count(Count.PARTICLE_CUSTOM_CONSUMER);
+        } else if (!(consumer instanceof ExtendedVertexBuilder builder) || !builder.canUseFastVertex()
+                || ByteOrder.nativeOrder() != ByteOrder.LITTLE_ENDIAN) {
+            PerformanceProbe.count(Count.PARTICLE_UNSUPPORTED_WRITER);
+        } else if (!builder.canWriteParticleVertex()) {
+            PerformanceProbe.count(Count.PARTICLE_FORMAT_OR_STATE);
+        } else {
+            PerformanceProbe.count(Count.PARTICLE_PACKED);
+            return builder;
+        }
+        return null;
     }
 }

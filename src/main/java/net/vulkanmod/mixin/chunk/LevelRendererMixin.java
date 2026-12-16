@@ -58,6 +58,11 @@ public abstract class LevelRendererMixin {
         this.worldRenderer.setPartialTick(partialTick);
     }
 
+    @Inject(method = "onResourceManagerReload", at = @At("HEAD"))
+    private void vulkanmod$invalidateMeshes(CallbackInfo ci) {
+        net.vulkanmod.render.model.StaticMeshCache.clear();
+    }
+
     @Inject(method = "allChanged", at = @At("RETURN"))
     private void onAllChanged(CallbackInfo ci) {
         this.worldRenderer.allChanged();

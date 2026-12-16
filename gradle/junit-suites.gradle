@@ -50,7 +50,7 @@ isolatedJUnitSuite('cpuInfo', ['**/CpuInfoTest.class'], [test('cpu-info/net/vulk
 isolatedJUnitSuite('biomeColor', ['**/BiomeColorSamplerTest.class'], [test('biome-color/BiomeColorSamplerTest.java')],
         mainSource.output + mainSource.compileClasspath, mainSource.output + mainSource.runtimeClasspath)
 
-isolatedJUnitSuite('chunkCulling', ['**/ChunkCullingProtocolTest.class', '**/DeferredRebuildTest.class'],
+isolatedJUnitSuite('chunkCulling', ['**/ChunkCullingProtocolTest.class', '**/DeferredRebuildTest.class', '**/SectionTaskQueueTest.class'],
         javaTree('tests/chunk-culling'),
         mainSource.output + mainSource.compileClasspath, mainSource.output + mainSource.runtimeClasspath)
 

@@ -18,10 +18,19 @@ param(
     [ValidateSet('auto', 'immediate', 'mailbox', 'fifo')]
     [string]$PresentMode = 'auto',
     [switch]$GpuChunkCulling,
+    [switch]$CpuIndirect,
+    [switch]$SectionScheduling,
+    [switch]$StaticMeshes,
+    [switch]$ChestGrid,
+    [switch]$QueueStress,
+    [switch]$GraphReuse,
+    [switch]$GraphVerify,
+    [switch]$GraphStress,
     [switch]$SyncValidation,
     [switch]$SweepCamera,
     [switch]$OverlayLifecycle,
-    [ValidateSet('off', 'control', 'candidate')]
+    [switch]$ParticlesOnly,
+    [ValidateSet('off', 'control', 'reuse', 'packed', 'candidate')]
     [string]$RendererExperiment = 'off',
     [ValidateRange(2, 32)]
     [int]$RenderDistance = 6
@@ -34,11 +43,29 @@ $utf8 = [System.Text.UTF8Encoding]::new($false)
 $OutputEncoding = $utf8
 $repo = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
 $root = Join-Path $repo "run/helios-baseline/$Run"
+if ($CpuIndirect -and $GpuChunkCulling) { throw 'Select one indirect command source' }
+if ($CpuIndirect -or $SectionScheduling -or $StaticMeshes -or $ChestGrid -or $QueueStress) {
+    if ($Backend -ne 'vulkan') { throw 'P1 experiments require Vulkan' }
+    $TerrainProfile = $true
+}
+if ($QueueStress) {
+    if ($GraphStress -or $ChestGrid -or $SweepCamera -or $RendererExperiment -ne 'off') { throw 'Queue stress requires a dedicated run' }
+    if ($Frames -eq 0) { $Frames = 1800 }
+    if ($Frames -lt 1440) { throw 'Queue stress needs at least 1440 frames' }
+}
 if ($GpuChunkCulling) { $SyncValidation = $true }
+if ($GraphVerify) { $GraphReuse = $TerrainProfile = $SyncValidation = $true }
+if ($GraphStress) {
+    if ($SweepCamera -or $RendererExperiment -ne 'off' -or $Backend -ne 'vulkan') { throw 'Graph stress requires a dedicated Vulkan run' }
+    if ($Frames -eq 0) { $Frames = 1440 }
+    if ($Frames -lt 1200) { throw 'Graph stress needs at least 1200 frames' }
+    $TerrainProfile = $SyncValidation = $true
+}
 if ($OverlayLifecycle) {
     if ($Backend -ne 'vulkan') { throw 'Overlay lifecycle verification requires Vulkan' }
     $SyncValidation = $true
 }
+if ($ParticlesOnly -and $RendererExperiment -eq 'off') { throw 'Select a renderer experiment for -ParticlesOnly' }
 if ($RendererExperiment -ne 'off') {
     if ($Backend -ne 'vulkan' -or $SweepCamera -or $GpuChunkCulling -or $RenderDistance -lt 4) {
         throw 'Renderer experiments require Vulkan, fixed camera, CPU culling and visible clouds'
@@ -95,7 +122,54 @@ function Get-FrameTiming([string]$Directory, $Capture) {
             $medians[$label] = Get-Median $times
         }
     }
-    return [ordered]@{ timestampCapability = $timingData.timestampCapability; medianMs = $medians }
+    $result = [ordered]@{ timestampCapability = $timingData.timestampCapability; medianMs = $medians }
+    if ($TerrainProfile) {
+        $index = [Array]::IndexOf($timingData.cpuSections, 'SECTION_GRAPH')
+        $parityIndex = [Array]::IndexOf($timingData.metrics, 'GRAPH_PARITY_CHECKS')
+        if ($index -lt 0 -or $parityIndex -lt 0) { throw 'Missing graph counters' }
+        $totals = [ordered]@{}
+        foreach ($reason in $timingData.graphReasons) { $totals[$reason] = 0 }
+        $checks = $calls = $oldest = 0
+        $graphTimes = foreach ($frame in $timingData.frames) {
+            $checks += $frame.counts[$parityIndex]
+            $calls += $frame.cpuCalls[$index]
+            $oldest = [Math]::Max([long]$oldest, [long]$frame.oldestDirtyNs)
+            for ($i = 0; $i -lt $timingData.graphReasons.Count; $i++) {
+                $totals[$timingData.graphReasons[$i]] += $frame.graphRequests[$i]
+            }
+            $frame.cpuNs[$index] / 1e6
+        }
+        if ($GraphVerify -and $checks -eq 0) { throw 'No cached graph was compared' }
+        $sortedTimes = @($graphTimes | Sort-Object)
+        $p1 = [ordered]@{}
+        foreach ($metric in 'CPU_INDIRECT_AREAS', 'CPU_COMMAND_CHECKS', 'COMMAND_MISMATCHES',
+                'CPU_COMMAND_BYTES', 'GPU_COMMAND_BYTES', 'TIME_BUDGET_STOPS', 'BYTE_BUDGET_STOPS',
+                'FIRST_BUILDS', 'REBUILDS', 'RESORTS', 'PLAYER_UPDATES', 'STATIC_MESH_HITS',
+                'STATIC_MESH_MISSES', 'STATIC_MESH_FALLBACKS', 'STATIC_MESH_BYTES') {
+            $metricIndex = [Array]::IndexOf($timingData.metrics, $metric)
+            if ($metricIndex -lt 0) { throw "Missing P1 metric $metric" }
+            $total = 0L
+            foreach ($frame in $timingData.frames) { $total += $frame.counts[$metricIndex] }
+            $p1[$metric] = $total
+        }
+        if ($p1.COMMAND_MISMATCHES -ne 0) { throw 'Indirect command mismatch' }
+        if ($CpuIndirect -and ($p1.CPU_INDIRECT_AREAS -eq 0 -or $p1.CPU_COMMAND_CHECKS -eq 0)) {
+            throw 'CPU indirect experiment recorded no verified commands'
+        }
+        if ($StaticMeshes -and $ChestGrid -and $p1.STATIC_MESH_HITS -eq 0) { throw 'Chest grid recorded no mesh hits' }
+        if ($QueueStress -and ($p1.FIRST_BUILDS -eq 0 -or $p1.PLAYER_UPDATES -eq 0)) {
+            throw 'Queue stress missed first builds or player edits'
+        }
+        $result.p1Totals = $p1
+        $result.graph = [ordered]@{
+            traversals = $calls - $checks
+            parityChecks = $checks
+            requests = $totals
+            oldestDeferredMs = $oldest / 1e6
+            p95MsIncludingChecks = $sortedTimes[[Math]::Ceiling($Frames * 0.95) - 1]
+        }
+    }
+    return $result
 }
 
 $snapshot = $null
@@ -132,9 +206,13 @@ try {
                 "-PheliosBaselineBackend=$Backend" "-PheliosBaselineFrameLimit=$FrameLimit" `
                 "-PheliosBaselineFrames=$Frames" "-PheliosBaselineJfr=$($Jfr.IsPresent)" `
                 "-PterrainProfile=$($TerrainProfile.IsPresent)" "-PgpuChunkCulling=$($GpuChunkCulling.IsPresent)" `
+                "-PcpuIndirect=$($CpuIndirect.IsPresent)" "-PsectionScheduling=$($SectionScheduling.IsPresent)" `
+                "-PstaticMeshes=$($StaticMeshes.IsPresent)" "-PchestGrid=$($ChestGrid.IsPresent)" "-PqueueStress=$($QueueStress.IsPresent)" `
+                "-PgraphReuse=$($GraphReuse.IsPresent)" "-PgraphVerify=$($GraphVerify.IsPresent)" "-PgraphStress=$($GraphStress.IsPresent)" `
                 "-PframeTiming=$measureTiming" "-PbaselineFrameQueue=$FrameQueueSize" "-PbaselinePresentMode=$($PresentMode.ToLowerInvariant())" `
                 "-PsyncValidation=$($SyncValidation.IsPresent)" "-PbaselineDistance=$RenderDistance" "-PbaselineSweep=$($SweepCamera.IsPresent)" `
-                "-PrendererExperiment=$RendererExperiment" "-PoverlayLifecycle=$($OverlayLifecycle.IsPresent)" runClient 2>&1 | Out-File -LiteralPath $log -Encoding UTF8
+                "-PrendererExperiment=$RendererExperiment" "-PparticlesOnly=$($ParticlesOnly.IsPresent)" `
+                "-PoverlayLifecycle=$($OverlayLifecycle.IsPresent)" runClient 2>&1 | Out-File -LiteralPath $log -Encoding UTF8
             $exitCode = $LASTEXITCODE
         } finally {
             $ErrorActionPreference = $previousErrorActionPreference
@@ -154,6 +232,7 @@ try {
             foreach ($scene in 'PARTICLES','ITEMS','CHESTS','WEATHER','CLOUDS') {
                 & "$PSScriptRoot/verify.ps1" -Root "$directory/$scene" -Backend $Backend -FrameLimit $FrameLimit -Frames $Frames -Jfr True -RenderDistance $RenderDistance -Scene $scene
                 if (!(Test-Path -LiteralPath "$directory/${scene}_performance.json")) { throw "Missing profile for $scene" }
+                if ($ParticlesOnly) { break }
             }
             $summaries += [ordered]@{ run = $stage; startup = $startup }
             continue
@@ -196,12 +275,21 @@ try {
         snapshotRun = $SnapshotRun
         repeats = $Repeats
         rendererExperiment = $RendererExperiment
+        particlesOnly = $ParticlesOnly.IsPresent
         overlayLifecycle = $OverlayLifecycle.IsPresent
         backend = $Backend
         frameLimit = $FrameLimit
         frames = $Frames
         jfr = $Jfr.IsPresent
         gpuChunkCulling = $GpuChunkCulling.IsPresent
+        cpuIndirect = $CpuIndirect.IsPresent
+        sectionScheduling = $SectionScheduling.IsPresent
+        staticMeshes = $StaticMeshes.IsPresent
+        chestGrid = $ChestGrid.IsPresent
+        queueStress = $QueueStress.IsPresent
+        graphReuse = $GraphReuse.IsPresent
+        graphVerify = $GraphVerify.IsPresent
+        graphStress = $GraphStress.IsPresent
         syncValidation = $SyncValidation.IsPresent
         terrainProfile = $TerrainProfile.IsPresent
         frameTiming = $measureTiming

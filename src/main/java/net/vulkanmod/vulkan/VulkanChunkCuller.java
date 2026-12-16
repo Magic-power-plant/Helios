@@ -64,12 +64,22 @@ public final class VulkanChunkCuller extends ChunkCuller {
         // A second view of this layer before the slot fence must not overwrite recorded data.
         if (frame.pending) return null;
         frame.reserve(count, graph.getChunkAreaQueue().size());
-        frame.pack(graph, camera, layer, directional);
+        long packStart = PerformanceProbe.start(PerformanceProbe.Cpu.CULL_PACK);
+        try {
+            frame.pack(graph, camera, layer, directional);
+        } finally {
+            PerformanceProbe.stop(PerformanceProbe.Cpu.CULL_PACK, packStart);
+        }
         if (frame.commands == 0) return null;
         if (pipeline == null) pipeline = createPipeline(frame);
         pipeline.getStorageBuffers().get(0).setBuffer(frame.input, 0, HEADER_BYTES + (long) frame.sections * SECTION_BYTES);
         pipeline.getStorageBuffers().get(1).setBuffer(frame.output, 0, (long) frame.commands * COMMAND_BYTES);
-        if (!Renderer.getInstance().tryRecordTransfer(frame::record)) return null;
+        long recordStart = PerformanceProbe.start(PerformanceProbe.Cpu.CULL_RECORD);
+        try {
+            if (!Renderer.getInstance().tryRecordTransfer(frame::record)) return null;
+        } finally {
+            PerformanceProbe.stop(PerformanceProbe.Cpu.CULL_RECORD, recordStart);
+        }
         frame.pending = true;
         if (VulkanValidationProbe.hasErrors()) throw new IllegalStateException("Compute recording failed validation");
         return frame.verified ? frame : null;
@@ -191,6 +201,7 @@ public final class VulkanChunkCuller extends ChunkCuller {
                         VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT | VK_PIPELINE_STAGE_HOST_BIT, 0, null, barrier, null);
                 PerformanceProbe.count(PerformanceProbe.Count.BARRIERS);
                 PerformanceProbe.count(PerformanceProbe.Count.CULL_DISPATCHES);
+                PerformanceProbe.count(PerformanceProbe.Count.GPU_COMMAND_BYTES, (long) commands * COMMAND_BYTES);
                 PerformanceProbe.count(PerformanceProbe.Count.CULL_SECTIONS, sections);
                 PerformanceProbe.count(PerformanceProbe.Count.CULL_UPLOAD_BYTES, HEADER_BYTES + (long) sections * SECTION_BYTES);
             } finally {
@@ -213,6 +224,7 @@ public final class VulkanChunkCuller extends ChunkCuller {
                 for (int faces = mask; faces != 0; faces &= faces - 1) {
                     int face = Integer.numberOfTrailingZeros(faces);
                     if (!matches(data, base + FACE_OFFSET + face * 16, results, command, (visible & (1 << face)) != 0)) {
+                        PerformanceProbe.count(PerformanceProbe.Count.COMMAND_MISMATCHES);
                         throw new IllegalStateException("CPU/GPU mismatch at section " + section + ", face " + face + ", command " + command);
                     }
                     command++;

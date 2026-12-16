@@ -64,6 +64,7 @@
     "render.entity.EntityRendererM",
     "render.entity.LevelRendererM",
     "render.entity.model.ModelPartCubeM",
+    "render.entity.model.ChestRendererM",
     "render.entity.model.ModelPartM",
     "render.frame.MinecraftMixin",
     "render.frame.RenderSystemMixin",

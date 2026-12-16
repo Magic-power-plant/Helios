@@ -28,11 +28,14 @@ allprojects {
         }
         def variant = project.findProperty('rendererExperiment') ?: 'off'
         if (variant != 'off') {
-            if (!(variant in ['control', 'candidate']) || !detail || backend != 'vulkan') {
+            if (!(variant in ['control', 'reuse', 'packed', 'candidate']) || !detail || backend != 'vulkan') {
                 throw new GradleException('Renderer experiments require Vulkan and terrainProfile')
             }
             client.args '--mixin.config', 'helios.experiments.mixins.json'
             client.property('helios.baseline.experiment', variant)
+            client.property('helios.baseline.particlesOnly', project.findProperty('particlesOnly') ?: 'false')
+            client.property('vulkanmod.particleReuse', (variant in ['reuse', 'candidate']).toString())
+            client.property('vulkanmod.particlePacked', (variant in ['packed', 'candidate']).toString())
             client.property('vulkanmod.performance.cloudLod', (variant == 'candidate').toString())
         }
         client.workingDirectory = directory
@@ -46,6 +49,14 @@ allprojects {
                 'vulkanmod.validation': validation,
                 'vulkanmod.syncValidation': validation,
                 'vulkanmod.gpuChunkCulling': project.findProperty('gpuChunkCulling') ?: 'false',
+                'vulkanmod.cpuIndirect': project.findProperty('cpuIndirect') ?: 'false',
+                'vulkanmod.sectionScheduling': project.findProperty('sectionScheduling') ?: 'false',
+                'vulkanmod.staticMeshes': project.findProperty('staticMeshes') ?: 'false',
+                'helios.baseline.chestGrid': project.findProperty('chestGrid') ?: 'false',
+                'helios.baseline.queueStress': project.findProperty('queueStress') ?: 'false',
+                'vulkanmod.sectionGraphReuse': project.findProperty('graphReuse') ?: 'false',
+                'vulkanmod.verifySectionGraph': project.findProperty('graphVerify') ?: 'false',
+                'helios.baseline.graphStress': project.findProperty('graphStress') ?: 'false',
                 'vulkanmod.devMode': profile,
                 'vulkanmod.performance': profile,
                 'vulkanmod.performance.detail': detail,

@@ -47,6 +47,9 @@ public class DrawBuffers {
     private final Vector3i origin;
     private final int minHeight;
 
+    private int pendingTransfers;
+    private long boundVertex, boundIndex, boundIndexOffset;
+    private int boundIndexType;
     private boolean allocated = false;
     AreaBuffer indexBuffer;
     private final EnumMap<TerrainRenderType, AreaBuffer> vertexBuffers = new EnumMap<>(TerrainRenderType.class);
@@ -57,6 +60,14 @@ public class DrawBuffers {
     }
 
     public void upload(RenderSection section, UploadBuffer buffer, TerrainRenderType renderType) {
+        try {
+            recordUpload(section, buffer, renderType);
+        } finally {
+            buffer.release();
+        }
+    }
+
+    private void recordUpload(RenderSection section, UploadBuffer buffer, TerrainRenderType renderType) {
         if (net.vulkanmod.dev.IceWaterProbe.ACTIVE) {
             net.vulkanmod.dev.IceWaterProbe.upload(section, buffer, renderType);
         }
@@ -68,14 +79,13 @@ public class DrawBuffers {
             int oldOffset = drawParameters.firstIndex > 0 ? drawParameters.firstIndex : -1;
             AreaBuffer.Segment segment = this.indexBuffer.upload(buffer.getIndexBuffer(), oldOffset, drawParameters);
             int committedFirstIndex = segment.offset / INDEX_SIZE;
-            SectionUploadState uploadState = SectionUploadState.capture(section);
+            SectionUploadState uploadState = SectionUploadState.capture(section, true);
             UploadManager.INSTANCE.addCompletionCallback(() -> {
                 if (uploadState.matches(section)) {
                     drawParameters.firstIndex = committedFirstIndex;
                 }
             });
 
-            buffer.release();
             return;
         }
 
@@ -104,7 +114,6 @@ public class DrawBuffers {
                 section.setDrawable(renderType, i, false);
             }
 
-            buffer.release();
             return;
         }
 
@@ -153,8 +162,10 @@ public class DrawBuffers {
             int committedBaseInstance = vertexBuffer != null
                     ? encodeSectionOffset(section.xOffset(), section.yOffset(), section.zOffset())
                     : 0;
-            SectionUploadState uploadState = SectionUploadState.capture(section);
+            SectionUploadState uploadState = SectionUploadState.capture(section, false);
+            pendingTransfers++;
             UploadManager.INSTANCE.addCompletionCallback(() -> {
+                pendingTransfers--;
                 if (uploadState.matches(section)) {
                     drawParameters.set(committedIndexCount, committedFirstIndex, committedVertexOffset, committedBaseInstance);
                     section.setDrawable(renderType, committedFacing, committedIndexCount > 0);
@@ -162,7 +173,6 @@ public class DrawBuffers {
             });
         }
 
-        buffer.release();
     }
 
     private AreaBuffer getAreaBufferOrAlloc(TerrainRenderType renderType) {
@@ -208,6 +218,34 @@ public class DrawBuffers {
         { long commandStart = net.vulkanmod.dev.PerformanceProbe.start(net.vulkanmod.dev.PerformanceProbe.Cpu.COMMAND_PUSH);
         try { if (net.vulkanmod.dev.Phase4Commands.ENABLED) net.vulkanmod.dev.Phase4Commands.vkCmdPushConstants(commandBuffer, pipeline.getLayout(), VK_SHADER_STAGE_VERTEX_BIT, 0, byteBuffer); else vkCmdPushConstants(commandBuffer, pipeline.getLayout(), VK_SHADER_STAGE_VERTEX_BIT, 0, byteBuffer); }
         finally { net.vulkanmod.dev.PerformanceProbe.stop(net.vulkanmod.dev.PerformanceProbe.Cpu.COMMAND_PUSH, commandStart); } }
+    }
+
+    public boolean tryReadyIndirect(Vec3 camera, IndirectBuffer buffer, StaticQueue<RenderSection> queue,
+                                    TerrainRenderType layer) {
+        if (pendingTransfers != 0) {
+            PerformanceProbe.count(PerformanceProbe.Count.INDIRECT_BUSY_AREA);
+            return false;
+        }
+        if (!opaqueBindingMatches(layer)) {
+            PerformanceProbe.count(PerformanceProbe.Count.INDIRECT_BINDING_CHANGED);
+            return false;
+        }
+        long upperBound = (long) queue.size() * QuadFacing.COUNT * CMD_STRIDE;
+        if (queue.size() > ChunkAreaManager.AREA_SIZE || !buffer.type.mappable()
+                || upperBound > buffer.getBufferSize() - buffer.getUsedBytes()) {
+            PerformanceProbe.count(PerformanceProbe.Count.INDIRECT_CAPACITY);
+            return false;
+        }
+        buildDrawBatchesIndirect(camera, buffer, queue, layer);
+        PerformanceProbe.count(PerformanceProbe.Count.CPU_INDIRECT_AREAS);
+        return true;
+    }
+
+    public boolean opaqueBindingMatches(TerrainRenderType layer) {
+        IndexBuffer index = Renderer.getDrawer().getQuadsIndexBuffer().getIndexBuffer();
+        return boundVertex != 0 && boundVertex == getAreaBuffer(layer).getId()
+                && boundIndex != 0 && boundIndex == index.getId()
+                && boundIndexOffset == index.getOffset() && boundIndexType == index.indexType.value;
     }
 
     public void buildDrawBatchesIndirect(Vec3 cameraPos, IndirectBuffer indirectBuffer, StaticQueue<RenderSection> queue, TerrainRenderType terrainRenderType) {
@@ -275,7 +313,36 @@ public class DrawBuffers {
 
         ByteBuffer byteBuffer = MemoryUtil.memByteBuffer(CMD_BUFFER_PTR, drawCount * CMD_STRIDE);
         indirectBuffer.recordCopyCmd(byteBuffer.position(0));
+        PerformanceProbe.count(PerformanceProbe.Count.CPU_COMMAND_BYTES, (long) drawCount * CMD_STRIDE);
+        if (PerformanceProbe.active() && !isTranslucent && indirectBuffer.type.mappable()) {
+            verifyCommands(cameraPos, indirectBuffer, queue, terrainRenderType, backFaceCulling, drawCount);
+        }
         drawIndirect(indirectBuffer.getId(), indirectBuffer.getOffset(), drawCount, CMD_STRIDE);
+    }
+
+    private void verifyCommands(Vec3 camera, IndirectBuffer buffer, StaticQueue<RenderSection> queue,
+                                TerrainRenderType layer, boolean directional, int expected) {
+        int count = 0;
+        for (var iter = queue.iterator(false); iter.hasNext(); ) {
+            RenderSection section = iter.next();
+            int mask = directional ? getMask(camera, section) : 1 << UNDEFINED_FACING_IDX;
+            for (int faces = mask & section.drawableFaces(layer); faces != 0; faces &= faces - 1) {
+                DrawParameters draw = section.getDrawParameters(layer, Integer.numberOfTrailingZeros(faces));
+                long ptr = buffer.getDataPtr() + buffer.getOffset() + (long) count * CMD_STRIDE;
+                if (count >= expected || MemoryUtil.memGetInt(ptr) != draw.indexCount
+                        || MemoryUtil.memGetInt(ptr + 4) != 1 || MemoryUtil.memGetInt(ptr + 8) != Math.max(0, draw.firstIndex)
+                        || MemoryUtil.memGetInt(ptr + 12) != draw.vertexOffset || MemoryUtil.memGetInt(ptr + 16) != draw.baseInstance) {
+                    PerformanceProbe.count(PerformanceProbe.Count.COMMAND_MISMATCHES);
+                    throw new IllegalStateException("Invalid indexed command " + count + " in " + layer);
+                }
+                count++;
+            }
+        }
+        if (count != expected || !opaqueBindingMatches(layer)) {
+            PerformanceProbe.count(PerformanceProbe.Count.COMMAND_MISMATCHES);
+            throw new IllegalStateException("Invalid opaque draw bindings or count in " + layer);
+        }
+        PerformanceProbe.count(PerformanceProbe.Count.CPU_COMMAND_CHECKS, count);
     }
 
     public static void drawIndirect(long buffer, long offset, int drawCount, int stride) {
@@ -370,7 +437,8 @@ public class DrawBuffers {
         }
         try (MemoryStack stack = MemoryStack.stackPush()) {
             AreaBuffer vertexBuffer = getAreaBuffer(terrainRenderType);
-            nvkCmdBindVertexBuffers(commandBuffer, 0, 1, stack.npointer(vertexBuffer.getId()), stack.npointer(0));
+            boundVertex = vertexBuffer.getId();
+            nvkCmdBindVertexBuffers(commandBuffer, 0, 1, stack.npointer(boundVertex), stack.npointer(0));
             updateChunkAreaOrigin(commandBuffer, pipeline, camX, camY, camZ, stack);
         }
 
@@ -384,7 +452,10 @@ public class DrawBuffers {
         } else {
             AutoIndexBuffer autoIndexBuffer = Renderer.getDrawer().getQuadsIndexBuffer();
             IndexBuffer indexBuffer = autoIndexBuffer.getIndexBuffer();
-            vkCmdBindIndexBuffer(commandBuffer, indexBuffer.getId(), indexBuffer.getOffset(), indexBuffer.indexType.value);
+            boundIndex = indexBuffer.getId();
+            boundIndexOffset = indexBuffer.getOffset();
+            boundIndexType = indexBuffer.indexType.value;
+            vkCmdBindIndexBuffer(commandBuffer, boundIndex, boundIndexOffset, boundIndexType);
             if (net.vulkanmod.dev.IceWaterProbe.ACTIVE) {
                 net.vulkanmod.dev.IceWaterProbe.binding(this, terrainRenderType, indexBuffer.getId(), "automatic");
             }
@@ -465,21 +536,23 @@ public class DrawBuffers {
         }
     }
 
-    private record SectionUploadState(int x, int y, int z, short inAreaIndex, int chunkAreaIndex) {
-        static SectionUploadState capture(RenderSection section) {
+    private record SectionUploadState(int x, int y, int z, short inAreaIndex, int chunkAreaIndex,
+                                      long buildTicket, long sortTicket, boolean sort) {
+        static SectionUploadState capture(RenderSection section, boolean sort) {
             ChunkArea chunkArea = section.getChunkArea();
             return new SectionUploadState(
                     section.xOffset(),
                     section.yOffset(),
                     section.zOffset(),
                     section.inAreaIndex,
-                    chunkArea != null ? chunkArea.index : -1
+                    chunkArea != null ? chunkArea.index : -1, section.buildTicket(), section.sortTicket(), sort
             );
         }
 
         boolean matches(RenderSection section) {
             ChunkArea chunkArea = section.getChunkArea();
-            return section.xOffset() == this.x
+            return section.buildTicket() == buildTicket && (!sort || section.sortTicket() == sortTicket)
+                    && section.xOffset() == this.x
                     && section.yOffset() == this.y
                     && section.zOffset() == this.z
                     && section.inAreaIndex == this.inAreaIndex

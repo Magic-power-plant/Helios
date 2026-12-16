@@ -4,6 +4,7 @@ import com.google.gson.GsonBuilder;
 import net.minecraft.client.Minecraft;
 import net.vulkanmod.Initializer;
 import net.vulkanmod.config.SharedRenderSettings;
+import net.vulkanmod.render.chunk.graph.GraphInvalidations;
 import net.vulkanmod.vulkan.Renderer;
 import net.vulkanmod.vulkan.device.DeviceManager;
 import org.lwjgl.system.MemoryStack;
@@ -19,13 +20,23 @@ public final class PerformanceProbe {
     public enum Cpu { PROGRAM, PIPELINE, DESCRIPTORS, DESCRIPTOR_CHECK, UNIFORMS, TEXTURES, SAMPLERS, SECTION_GRAPH, SECTION_GRAPH_NODE,
         TARGETS, FLIPS, ORCHESTRATION, TRANSITIONS, ENTITY_SETUP, TERRAIN_SETUP, CHUNK_CULLING, COPY_SETUP, MATRICES, MATERIALS,
         UNIFORM_EVALUATION, DESCRIPTOR_PREPARE, DESCRIPTOR_UPDATE, DESCRIPTOR_BIND, CUSTOM_EVALUATION, SKY_COLOR, BIOME, UNIFORM_COPY, COMMAND_PIPELINE, COMMAND_PUSH, COMMAND_VIEWPORT, COMMAND_SCISSOR, COMMAND_DRAW, COMMAND_BARRIER, DIMENSION_STATE, ENTITY_ROUTE, ENTITY_MATRIX, ENTITY_OVERLAY, ENTITY_MATERIAL, DESCRIPTOR_WRITES_ALLOC, DESCRIPTOR_BUFFER_INFO, DESCRIPTOR_IMAGE_INFO, ENTITY_PROGRAM, ENTITY_PIPELINE, ENTITY_DRAW, POST_DEBUG_METADATA,
+        CULL_PACK, CULL_RECORD, CULL_RETIRE, SECTION_APPLY, STATIC_MESH_BUILD, STATIC_MESH_DRAW,
         FRAME_FENCE_WAIT, FRAME_ACQUIRE, FRAME_SUBMIT, FRAME_PRESENT }
     public enum Count { DRAWS, PIPELINE_BINDS, DESCRIPTOR_BINDS, DESCRIPTOR_WRITES, UNIFORM_UPLOADS,
         UNIFORM_BYTES, PUSH_CONSTANTS, BARRIERS, TRANSITION_REQUESTS, COPIES, BLITS, TARGET_SWITCHES,
         PASS_BEGIN, PASS_END, SAMPLER_CREATE, IMAGE_VIEW_CREATE, FULLSCREEN_DRAWS, FLUSHES, PIPELINE_CREATE, RENDERPASS_CREATE, FRAMEBUFFER_CREATE, DESCRIPTOR_BATCHES, UNIFORM_UPLOADS_SKIPPED, UNIFORM_BYTES_SKIPPED, SKY_QUERIES, POST_METADATA_BUILDS,
         DIRECT_DRAW_CALLS, INDIRECT_DRAW_CALLS, INDIRECT_DRAW_ITEMS, VISIBLE_SECTIONS, SECTION_VISITS, SECTION_EDGES, SECTION_REBUILDS, SECTION_REBUILDS_SCHEDULED, BUFFER_GROWTHS, BUFFER_GROWTH_BYTES, QUEUE_CAPACITY_GROWTH, QUEUE_CAPACITY_REUSE, STAGING_RESERVATIONS, STAGING_RESERVED_BYTES, STAGING_SUBMITS,
         CULL_DISPATCHES, CULL_SECTIONS, CULL_UPLOAD_BYTES, CULL_VISIBLE_SECTIONS, CULL_VISIBLE_COMMANDS, CULL_FALLBACKS,
-        CLOUD_VERTICES }
+        CLOUD_VERTICES, PARTICLE_PACKED, PARTICLE_CHAINED, PARTICLE_CUSTOM_CONSUMER,
+        PARTICLE_UNSUPPORTED_WRITER, PARTICLE_FORMAT_OR_STATE,
+        REBUILD_DEFERRED, REBUILD_WAKEUPS, REBUILD_WAITING_COLUMNS, GRAPH_PARITY_CHECKS,
+        INDIRECT_DISABLED, INDIRECT_UNSUPPORTED, INDIRECT_COOLDOWN, INDIRECT_GRAPH, INDIRECT_UPLOAD, INDIRECT_TASKS,
+        INDIRECT_BUSY_AREA, INDIRECT_BINDING_CHANGED, INDIRECT_CAPACITY, INDIRECT_VIEW, CPU_INDIRECT_AREAS,
+        CPU_COMMAND_BYTES, GPU_COMMAND_BYTES, CPU_COMMAND_CHECKS, COMMAND_MISMATCHES,
+        BYTE_BUDGET_STOPS, TIME_BUDGET_STOPS, RESULTS_APPLIED, RESULTS_DROPPED, RESULT_BYTES, BACKLOG_BYTES, BACKLOG_SIZE, OLDEST_RESULT_NS,
+        FIRST_BUILD_NS, REBUILD_NS, RESORT_NS, FIRST_BUILDS, REBUILDS, RESORTS, TASK_WAIT_NS, OLDEST_TASK_NS,
+        PLAYER_UPDATE_NS, PLAYER_UPDATES, QUEUE_THROTTLED, NEAR_UNCOMPILED,
+        STATIC_MESH_HITS, STATIC_MESH_MISSES, STATIC_MESH_BYTES, STATIC_MESH_FALLBACKS, STATIC_MESH_EVICTIONS }
     private static final int WARMUP = Integer.getInteger("vulkanmod.performance.warmup", 240);
     private static final int SAMPLES = Integer.getInteger("vulkanmod.performance.frames", 720);
     private static final int QUERIES = 256;
@@ -143,6 +154,27 @@ public final class PerformanceProbe {
         if (depth > 0) cpuChildren[depth - 1] += elapsed;
     }
     public static void count(Count metric) { count(metric,1); }
+    public static long frameCount(Count metric) {
+        return DETAIL && active() ? current.counts[metric.ordinal()] : 0;
+    }
+    public static void graphRequests(int events, int traversal, int[] counts) {
+        if (!DETAIL || !active()) return;
+        current.graphEvents |= events;
+        current.graphTraversalReasons |= traversal;
+        for (int i = 0; i < counts.length; i++) current.graphRequests[i] += counts[i];
+    }
+
+    public static void oldestDirty(long ageNs) {
+        if (DETAIL && active()) current.oldestDirtyNs = Math.max(current.oldestDirtyNs, ageNs);
+    }
+
+    // Bounded retries happen after consumption and never require traversal.
+    public static void neighbourRetries(int checks) {
+        if (!DETAIL || !active()) return;
+        var retry = GraphInvalidations.Reason.NEIGHBOUR_RETRY;
+        current.graphEvents |= retry.bit;
+        current.graphRequests[retry.ordinal()] += checks;
+    }
     public static void count(Count metric,long value) { if(DETAIL && active()) {
         current.counts[metric.ordinal()]+=value;
         if (settled() && bindingProgram != null) programCosts.get(bindingProgram).counts[metric.ordinal()] += value;
@@ -157,6 +189,9 @@ public final class PerformanceProbe {
         private long cpuStart, allocStart;
         private transient RenderInterval event;
         public boolean gpuComplete, segmented;
+        public int graphEvents, graphTraversalReasons;
+        public int[] graphRequests = new int[GraphInvalidations.Reason.values().length];
+        public long oldestDirtyNs;
         public long[] cpuNs=new long[Cpu.values().length],cpuCalls=new long[Cpu.values().length],counts=new long[Count.values().length];
         public long[] cpuExclusiveNs=new long[Cpu.values().length];
         public long[] uniformRequests=new long[256], uniformEvaluations=new long[256];
@@ -286,6 +321,7 @@ public final class PerformanceProbe {
             result.put("resolution",List.of(mc.getWindow().getWidth(),mc.getWindow().getHeight()));result.put("renderDistance",mc.options.renderDistance().get());result.put("simulationDistance",mc.options.simulationDistance().get());result.put("fov",mc.options.fov().get());result.put("frameLimit",mc.options.framerateLimit().get());
             result.put("shader",false);result.put("pack","");result.put("dimension",mc.level.dimension().location().toString());
             result.put("camera",mc.gameRenderer.getMainCamera().getPosition().toString());result.put("entities",mc.level.getEntityCount());result.put("worldTime",mc.level.getDayTime());result.put("rain",mc.level.getRainLevel(1));
+            result.put("graphReasons", GraphInvalidations.Reason.values());
             result.put("timeline",timeline);result.put("fullscreenPasses",passInfo);result.put("detailed",DETAIL);result.put("chunkBuilds",PerformanceChunks.snapshot());result.put("cpuSections",Cpu.values());result.put("metrics",Count.values());result.put("gcEvents",gc(false)-gcCount);result.put("gcPauseMs",gc(true)-gcTime);result.put("frames",Arrays.copyOfRange(frames,WARMUP,WARMUP+SAMPLES));
             try{Path dir=Path.of(System.getProperty("vulkanmod.devPerformanceDir", "run/vulkanmod/performance"));Files.createDirectories(dir);if(recording!=null){recording.stop();Path temporary=Files.createTempFile(dir,".pending-",".jfr");try{recording.dump(temporary);EvidenceFiles.publish(temporary,dir.resolve(name+".jfr"));}finally{Files.deleteIfExists(temporary);recording.close();recording=null;}}EvidenceFiles.writeString(dir.resolve(name+"_performance.json"),new GsonBuilder().create().toJson(result));}catch(Exception e){throw new RuntimeException(e);}
             written=true;armed=false;current=null;Initializer.LOGGER.info("PERFORMANCE_COMPLETE scene={} frames={}",name,SAMPLES);

@@ -3,6 +3,9 @@ package net.vulkanmod.render.chunk;
 import it.unimi.dsi.fastutil.longs.Long2ByteOpenHashMap;
 import it.unimi.dsi.fastutil.longs.LongLinkedOpenHashSet;
 import net.minecraft.world.level.ChunkPos;
+import net.vulkanmod.dev.PerformanceProbe;
+import net.vulkanmod.dev.PerformanceProbe.Count;
+import it.unimi.dsi.fastutil.longs.Long2LongLinkedOpenHashMap;
 
 import java.util.function.LongConsumer;
 
@@ -25,6 +28,8 @@ public class ChunkStatusMap {
     // Render thread only. Keep one entry per column, never a reference to a recycled section.
     private final LongLinkedOpenHashSet waiting = new LongLinkedOpenHashSet();
     private final LongLinkedOpenHashSet ready = new LongLinkedOpenHashSet();
+    private final Long2LongLinkedOpenHashMap waitingSince = PerformanceProbe.ENABLED
+            ? new Long2LongLinkedOpenHashMap() : null;
     private long lastRetryNs = System.nanoTime();
 
     public ChunkStatusMap(int renderDistance) {
@@ -104,22 +109,31 @@ public class ChunkStatusMap {
     }
 
     public void deferRebuild(long key) {
-        waiting.add(key);
+        if (waiting.add(key) && waitingSince != null) {
+            waitingSince.put(key, System.nanoTime());
+            PerformanceProbe.count(Count.REBUILD_DEFERRED);
+        }
     }
 
     void forgetRebuild(int x, int z) {
         long key = ChunkPos.asLong(x, z);
         waiting.remove(key);
+        if (waitingSince != null) waitingSince.remove(key);
         ready.remove(key);
     }
 
     public void drainReadyRebuilds(long nowNs, LongConsumer rebuild) {
         if (waiting.isEmpty()) return;
+        if (waitingSince != null) {
+            PerformanceProbe.count(Count.REBUILD_WAITING_COLUMNS, waiting.size());
+            PerformanceProbe.oldestDirty(nowNs - waitingSince.get(waitingSince.firstLongKey()));
+        }
 
         // Rotate a bounded sample in case a readiness notification was missed.
         if (nowNs - lastRetryNs >= RETRY_INTERVAL_NS) {
             lastRetryNs = nowNs;
             int checks = Math.min(waiting.size(), RETRY_BUDGET);
+            PerformanceProbe.neighbourRetries(checks);
             for (int i = 0; i < checks; i++) {
                 long key = waiting.firstLong();
                 waiting.addAndMoveToLast(key);
@@ -130,12 +144,15 @@ public class ChunkStatusMap {
         while (!ready.isEmpty()) {
             long key = ready.removeFirstLong();
             waiting.remove(key);
+            if (waitingSince != null) waitingSince.remove(key);
+            PerformanceProbe.count(Count.REBUILD_WAKEUPS);
             rebuild.accept(key);
         }
     }
 
     private void clearDeferredRebuilds() {
         waiting.clear();
+        if (waitingSince != null) waitingSince.clear();
         ready.clear();
         lastRetryNs = System.nanoTime();
     }

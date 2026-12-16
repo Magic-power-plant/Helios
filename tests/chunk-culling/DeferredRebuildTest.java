@@ -1,6 +1,8 @@
 package net.vulkanmod.render.chunk;
 
 import net.minecraft.world.level.ChunkPos;
+import net.vulkanmod.render.chunk.graph.GraphInvalidations;
+import net.vulkanmod.render.chunk.graph.GraphInvalidations.Reason;
 import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
@@ -12,6 +14,60 @@ import static org.junit.jupiter.api.Assertions.*;
 class DeferredRebuildTest {
     private final ChunkStatusMap status = new ChunkStatusMap(6);
     private final List<Long> scheduled = new ArrayList<>();
+
+    @Test
+    void onlyVisibilityAndMembershipChangesForceTraversalInReuseMode() {
+        var pending = new GraphInvalidations(true);
+        for (Reason reason : List.of(Reason.DIRTY, Reason.NEIGHBOUR_RETRY, Reason.REJECTED,
+                Reason.FULL_RESULT, Reason.DRAW_DATA, Reason.TRANSPARENT_INDEX)) {
+            pending.request(reason);
+            assertFalse(pending.needsTraversal(), reason.name());
+        }
+        pending.request(Reason.TOPOLOGY);
+        pending.request(Reason.REJECTED);
+        assertTrue(pending.needsTraversal());
+        assertTrue(pending.has(Reason.DRAW_DATA));
+        pending.consume();
+        assertFalse(pending.needsTraversal());
+        assertFalse(pending.has(Reason.DRAW_DATA));
+        for (Reason reason : List.of(Reason.TRANSLATION, Reason.ROTATION, Reason.PROJECTION,
+                Reason.CULL_MODE, Reason.BLOCK_ENTITIES, Reason.EXTERNAL)) {
+            pending.request(reason);
+            assertTrue(pending.needsTraversal(), reason.name());
+            pending.consume();
+        }
+        pending.request(Reason.TRANSPARENT_INDEX);
+        pending.reset();
+        assertFalse(pending.has(Reason.TRANSPARENT_INDEX));
+        assertTrue(pending.needsTraversal());
+    }
+
+    @Test
+    void cachedVisibilitySurvivesSchedulingButNotSectionRecycling() {
+        RenderSection section = new RenderSection(0, 0, -64, 0);
+        section.markVisible(4);
+        assertFalse(section.setRebuildFrame(4));
+        assertTrue(section.setRebuildFrame(4));
+        section.setNotDirty();
+        assertTrue(section.visibleIn(4));
+        assertFalse(section.setRebuildFrame(4));
+        section.setContainsBlockEntities(true);
+        section.setOrigin(32, 64, 16);
+        assertFalse(section.visibleIn(4));
+        assertFalse(section.containsBlockEntities());
+    }
+
+    @Test
+    void cameraRootCanExitThroughAllFacesWithoutChangingOcclusionData() {
+        RenderSection section = new RenderSection(0, 0, 0, 0);
+        section.setVisibility(0);
+        section.sourceDirs = (byte) 0x80;
+        section.mainDir = 7;
+        assertEquals(0x3f, section.getVisibilityDirs());
+        assertEquals(0, section.getVisibility());
+        section.sourceDirs = 1;
+        assertEquals(0, section.getVisibilityDirs());
+    }
 
     @Test
     void finalNeighbourWakesEachWaitingColumnOnceWithoutWaitingForRetry() {

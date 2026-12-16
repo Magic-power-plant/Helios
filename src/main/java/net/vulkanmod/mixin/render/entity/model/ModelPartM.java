@@ -6,6 +6,7 @@ import net.minecraft.client.model.geom.ModelPart;
 import net.vulkanmod.interfaces.ExtendedVertexBuilder;
 import net.vulkanmod.interfaces.ModelPartCubeMixed;
 import net.vulkanmod.render.model.CubeModel;
+import net.vulkanmod.render.model.StaticMeshCache;
 import net.vulkanmod.render.vertex.format.I32_SNorm;
 import net.vulkanmod.vulkan.util.ColorUtil;
 import org.joml.Matrix3f;
@@ -27,6 +28,11 @@ public abstract class ModelPartM {
     @Inject(method = "compile", at = @At("HEAD"), cancellable = true)
     private void injCompile(PoseStack.Pose pose, VertexConsumer vertexConsumer, int light, int overlay,
                             float red, float green, float blue, float alpha, CallbackInfo ci) {
+        if (StaticMeshCache.ENABLED && red == 1 && green == 1 && blue == 1 && alpha == 1
+                && StaticMeshCache.draw((ModelPart) (Object) this, cubes, pose, vertexConsumer, light, overlay)) {
+            ci.cancel();
+            return;
+        }
         if (vertexConsumer instanceof ExtendedVertexBuilder builder && builder.canUseFastVertex()) {
             this.renderCubes(pose, vertexConsumer, light, overlay, red, green, blue, alpha);
             ci.cancel();

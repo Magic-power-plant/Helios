@@ -4,6 +4,7 @@ import json
 import os
 import subprocess
 from pathlib import Path
+from math import ceil
 from statistics import mean, median
 
 from PIL import Image, ImageChops, ImageStat
@@ -25,9 +26,9 @@ def describe(values):
     return [round(x, 6) for x in (median(values), min(values), max(values))]
 
 
-def recordings(folders):
+def recordings(folders, scenes):
     analyzer = Path(__file__).resolve().parents[1] / 'jfr' / 'JfrAnalyzer.java'
-    paths = [folder / scene / 'benchmark.jfr' for folder in folders for scene in SCENES]
+    paths = [folder / scene / 'benchmark.jfr' for folder in folders for scene in scenes]
     java = Path(os.environ['JAVA_HOME']) / 'bin' / 'java' if os.getenv('JAVA_HOME') else 'java'
     command = [str(java), '-Dfile.encoding=UTF-8', '--add-modules', 'jdk.jfr', str(analyzer)]
     result = subprocess.check_output(command + [f'{i}={path}' for i, path in enumerate(paths)])
@@ -58,12 +59,19 @@ def measure(folder, scene, candidate, count, recording):
 
     work = metric('CLOUD_VERTICES') if scene == 'CLOUDS' else trial['work'] / count
     require(work > 0, f'No work in {folder}/{scene}')
+    if scene == 'PARTICLES' and 'variant' in trial:
+        packed = trial['variant'] in ('packed', 'candidate')
+        require(metric('PARTICLE_PACKED') == (work if packed else 0), f'Wrong packed count in {folder}')
+        require(metric('PARTICLE_CHAINED') == (0 if packed else work), f'Wrong chained count in {folder}')
     environment = {k: capture[k] for k in ('gpu', 'driver', 'java', 'resolution', 'backend', 'worldCamera', 'packs', 'mods')}
     return environment, {
         'p50Ms': capture['summary']['medianFrameMs'], 'p95Ms': capture['summary']['p95FrameMs'],
+        'p99Ms': sorted(s['intervalNs'] for s in capture['samples'])[ceil(count * .99) - 1] / 1e6,
         'bytes': capture['summary']['meanAllocatedBytes'],
         'threadMs': mean(s['renderThreadCpuNs'] for s in capture['samples']) / 1e6,
         'stageMs': median(trial['stageCpuNs']) / 1e6,
+        'stageP95Ms': sorted(trial['stageCpuNs'])[ceil(count * .95) - 1] / 1e6,
+        'stageP99Ms': sorted(trial['stageCpuNs'])[ceil(count * .99) - 1] / 1e6,
         'gpuMs': median(f['gpuMs'][0] for f in frames),
         'gpuStageMs': median(f['gpuMs'][f['labels'].index(scene)] for f in frames),
         'gc': recording['gc']['pauseEvents'], 'gcMs': recording['gc']['pauseMs'],
@@ -82,7 +90,11 @@ def startup(folder):
 
 def compare(control, candidate):
     left, right = (read(path / 'baseline.json') for path in (control, candidate))
-    require(left['rendererExperiment'] == 'control' and right['rendererExperiment'] == 'candidate', 'Wrong variants')
+    only_particles = left.get('particlesOnly', False)
+    require(only_particles == right.get('particlesOnly', False), 'Different scene lists')
+    scenes = ('PARTICLES',) if only_particles else SCENES
+    variants = ('candidate', 'reuse', 'packed') if only_particles else ('candidate',)
+    require(left['rendererExperiment'] == 'control' and right['rendererExperiment'] in variants, 'Wrong variants')
     for key in ('revision', 'snapshotRun', 'frames', 'repeats', 'frameLimit', 'renderDistance', 'drivers',
                 'overlayLifecycle', 'backend', 'syncValidation', 'jfr', 'terrainProfile'):
         require(left[key] == right[key], f'Incompatible runs: {key}')
@@ -99,9 +111,9 @@ def compare(control, candidate):
         for folder in all_runs:
             require((folder / 'save.sha256').read_text(encoding='utf-8-sig').splitlines() == source,
                     f'Save changed in {folder}')
-    jfr = recordings(all_runs)
-    print('Metric | control [median, min, max] | candidate [median, min, max]')
-    for scene in ('STARTUP', *SCENES):
+    jfr = recordings(all_runs, scenes)
+    print(f"Metric | control [median, min, max] | {right['rendererExperiment']} [median, min, max]")
+    for scene in ('STARTUP', *scenes):
         samples = [[], []]
         reference = None
         differences = []
@@ -111,7 +123,8 @@ def compare(control, candidate):
                     metadata, values = startup(folder)
                 else:
                     recording = jfr[folder / scene / 'benchmark.jfr']
-                    metadata, values = measure(folder, scene, bool(index), left['frames'], recording)
+                    variant = (left, right)[index]['rendererExperiment']
+                    metadata, values = measure(folder, scene, variant == 'candidate', left['frames'], recording)
                 if reference is None:
                     reference = metadata
                 require(metadata == reference, f'Environment or atlas layout changed: {folder}/{scene}')

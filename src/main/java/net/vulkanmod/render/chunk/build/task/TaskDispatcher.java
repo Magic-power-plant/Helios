@@ -1,10 +1,13 @@
 package net.vulkanmod.render.chunk.build.task;
 
-import com.google.common.collect.Queues;
+import net.vulkanmod.dev.PerformanceProbe;
+import net.vulkanmod.dev.PerformanceProbe.Count;
 import net.vulkanmod.render.chunk.ChunkArea;
 import net.vulkanmod.render.chunk.ChunkAreaManager;
 import net.vulkanmod.render.chunk.RenderSection;
 import net.vulkanmod.render.chunk.WorldRenderer;
+import net.vulkanmod.render.chunk.graph.GraphInvalidations;
+import net.vulkanmod.render.chunk.graph.GraphInvalidations.Reason;
 import net.vulkanmod.render.chunk.buffer.DrawBuffers;
 import net.vulkanmod.render.chunk.build.UploadBuffer;
 import net.vulkanmod.render.chunk.build.thread.BuilderResources;
@@ -17,22 +20,28 @@ import net.vulkanmod.internal.terrain.TerrainSurfaceManager;
 import net.vulkanmod.render.chunk.buffer.UploadManager;
 import org.jetbrains.annotations.Nullable;
 
-import java.util.Queue;
-import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.atomic.AtomicInteger;
+import java.util.ArrayDeque;
+import java.util.IdentityHashMap;
 
 public class TaskDispatcher {
-    private final Queue<CompileResult> compileResults = Queues.newLinkedBlockingDeque();
+    private static final boolean SCHEDULING = Boolean.getBoolean("vulkanmod.sectionScheduling");
+    private static final long FRAME_NS = Math.max(1, Long.getLong("vulkanmod.sectionBudgetNs", 1_000_000L));
+    private static final long FRAME_BYTES = Math.max(1, Long.getLong("vulkanmod.sectionBudgetBytes", 2L << 20));
+    private static final long HIGH_WATER = 32L << 20;
+    private final ArrayDeque<CompileResult> compileResults = new ArrayDeque<>();
+    private long backlogBytes;
+    private int rejectedBeforeQueue;
+    private boolean throttled;
     public final ThreadBuilderPack fixedBuffers;
 
     private volatile boolean stopThreads;
     private Thread[] threads;
     private BuilderResources[] resources;
     private int idleThreads;
-    private final Queue<ChunkTask> highPriorityTasks = Queues.newConcurrentLinkedQueue();
-    private final Queue<ChunkTask> lowPriorityTasks = Queues.newConcurrentLinkedQueue();
-    private final ConcurrentHashMap<RenderSection, ChunkTask> pendingTasks = new ConcurrentHashMap<>();
-    private final AtomicInteger consecutiveHighPriority = new AtomicInteger();
+    private final SectionTaskQueue highPriorityTasks = new SectionTaskQueue(SCHEDULING);
+    private final SectionTaskQueue lowPriorityTasks = new SectionTaskQueue(SCHEDULING);
+    private final IdentityHashMap<RenderSection, ChunkTask> pendingTasks = new IdentityHashMap<>();
+    private int consecutiveHighPriority;
     private static final int HIGH_PRIORITY_BUDGET = 8;
 
     public TaskDispatcher() {
@@ -80,79 +89,74 @@ public class TaskDispatcher {
     }
 
     private void runTaskThread(BuilderResources builderResources) {
-        while (!this.stopThreads) {
-            ChunkTask task = this.pollTask();
-
-            if (task == null)
-                synchronized (this) {
-                    try {
-                        if (this.stopThreads || !highPriorityTasks.isEmpty() || !lowPriorityTasks.isEmpty()) continue;
-                        this.idleThreads++;
-                        this.wait();
-                    } catch (InterruptedException e) {
-                        throw new RuntimeException(e);
-                    }
-                    this.idleThreads--;
-                }
-
-            if (task == null)
-                continue;
-
+        while (true) {
+            ChunkTask task = awaitTask();
+            if (task == null) return;
             try {
                 task.runTask(builderResources);
             } finally {
-                pendingTasks.remove(task.section, task);
+                synchronized (this) {
+                    pendingTasks.remove(task.section, task);
+                }
             }
         }
     }
 
-    public void schedule(ChunkTask chunkTask) {
-        if (chunkTask == null)
-            return;
+    private synchronized ChunkTask awaitTask() {
+        while (!stopThreads) {
+            ChunkTask task = pollTask();
+            if (task != null) return task;
+            idleThreads++;
+            try {
+                wait();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return null;
+            } finally {
+                idleThreads--;
+            }
+        }
+        return null;
+    }
 
-        ChunkTask previous = pendingTasks.put(chunkTask.section, chunkTask);
+    public synchronized void moveCamera(int x, int y, int z) {
+        highPriorityTasks.moveCamera(x, y, z);
+        lowPriorityTasks.moveCamera(x, y, z);
+        notifyAll();
+    }
+
+    public synchronized void schedule(ChunkTask task) {
+        if (task == null || !task.current()) return;
+        ChunkTask previous = pendingTasks.get(task.section);
+        if (previous instanceof BuildTask && previous.current() && task instanceof SortTransparencyTask) {
+            task.cancel();
+            return;
+        }
         if (previous != null) {
             previous.cancel();
             highPriorityTasks.remove(previous);
             lowPriorityTasks.remove(previous);
         }
-
-        if (chunkTask.highPriority) {
-            this.highPriorityTasks.offer(chunkTask);
-        }
-        else {
-            this.lowPriorityTasks.offer(chunkTask);
-        }
-
-        synchronized (this) {
-            this.notify();
-        }
+        pendingTasks.put(task.section, task);
+        if (task.highPriority) highPriorityTasks.add(task);
+        else lowPriorityTasks.add(task);
+        notify();
     }
 
     @Nullable
     private ChunkTask pollTask() {
+        if (SCHEDULING && (backlogBytes >= 2 * HIGH_WATER || compileResults.size() >= 4096)) return null;
+        long now = System.nanoTime();
         ChunkTask task = null;
-        if (consecutiveHighPriority.get() < HIGH_PRIORITY_BUDGET) {
-            task = pollCurrent(this.highPriorityTasks);
-            if (task != null) consecutiveHighPriority.incrementAndGet();
+        if (consecutiveHighPriority < HIGH_PRIORITY_BUDGET) {
+            task = highPriorityTasks.poll(now, throttled);
         }
-        if (task == null) {
-            task = pollCurrent(this.lowPriorityTasks);
-            if (task != null) consecutiveHighPriority.set(0);
-        }
-        if (task == null) {
-            task = pollCurrent(this.highPriorityTasks);
-            if (task != null) consecutiveHighPriority.incrementAndGet();
+        if (task == null) task = lowPriorityTasks.poll(now, throttled);
+        if (task == null) task = highPriorityTasks.poll(now, throttled);
+        if (task != null) {
+            consecutiveHighPriority = task.highPriority ? Math.min(HIGH_PRIORITY_BUDGET, consecutiveHighPriority + 1) : 0;
         }
         return task;
-    }
-
-    private ChunkTask pollCurrent(Queue<ChunkTask> queue) {
-        ChunkTask task;
-        while ((task = queue.poll()) != null) {
-            if (!task.cancelled.get() && pendingTasks.get(task.section) == task) return task;
-        }
-        return null;
     }
 
     public void stopThreads() {
@@ -178,42 +182,133 @@ public class TaskDispatcher {
     public void endGeneration() {
         stopThreads();
         clearBatchQueue();
-        CompileResult stale;
-        while ((stale = compileResults.poll()) != null) {
-            stale.renderedLayers.values().forEach(UploadBuffer::release);
+        synchronized (this) {
+            compileResults.forEach(CompileResult::release);
+            compileResults.clear();
+            backlogBytes = 0;
+            rejectedBeforeQueue = 0;
+            consecutiveHighPriority = 0;
+            throttled = false;
         }
     }
 
-    public boolean updateSections() {
-        CompileResult result;
-        boolean flag = false;
-        while ((result = this.compileResults.poll()) != null) {
-            flag = true;
-            doSectionUpdate(result);
+    public void updateSections(GraphInvalidations changes) {
+        long start = PerformanceProbe.start(PerformanceProbe.Cpu.SECTION_APPLY);
+        long deadline = System.nanoTime() + FRAME_NS;
+        long bytes = 0;
+        boolean first = true;
+        try {
+            recordBacklog();
+            while (first || !SCHEDULING || System.nanoTime() - deadline < 0) {
+                CompileResult result = takeResult(first, bytes);
+                if (result == null) break;
+                first = false;
+                bytes += result.bytes;
+                try {
+                    if (!doSectionUpdate(result, changes)) {
+                        changes.request(Reason.REJECTED);
+                        PerformanceProbe.count(Count.RESULTS_DROPPED);
+                    } else {
+                        recordCompletion(result);
+                    }
+                } finally {
+                    result.release();
+                }
+            }
+        } finally {
+            if (SCHEDULING && !first && System.nanoTime() - deadline >= 0 && hasResults()) {
+                PerformanceProbe.count(Count.TIME_BUDGET_STOPS);
+            }
+            PerformanceProbe.stop(PerformanceProbe.Cpu.SECTION_APPLY, start);
         }
-
-        return flag;
     }
 
-    public void scheduleSectionUpdate(CompileResult compileResult) {
-        this.compileResults.add(compileResult);
+    private synchronized boolean hasResults() {
+        return !compileResults.isEmpty();
     }
 
-    private void doSectionUpdate(CompileResult compileResult) {
+    private synchronized CompileResult takeResult(boolean first, long bytes) {
+        CompileResult result = compileResults.peek();
+        if (result == null) return null;
+        if (SCHEDULING && !first && result.bytes > FRAME_BYTES - bytes) {
+            PerformanceProbe.count(Count.BYTE_BUDGET_STOPS);
+            return null;
+        }
+        compileResults.remove();
+        backlogBytes -= result.bytes;
+        if (throttled && backlogBytes <= HIGH_WATER / 2 && compileResults.size() <= 1024) {
+            throttled = false;
+            notifyAll();
+        }
+        return result;
+    }
+
+    public synchronized void scheduleSectionUpdate(CompileResult result) {
+        if (!result.current()) {
+            rejectedBeforeQueue++;
+            result.release();
+            return;
+        }
+        result.finish();
+        compileResults.add(result);
+        backlogBytes += result.bytes;
+        if (SCHEDULING && (backlogBytes >= HIGH_WATER || compileResults.size() >= 2048)) throttled = true;
+    }
+
+    private synchronized void recordBacklog() {
+        if (rejectedBeforeQueue > 0) {
+            PerformanceProbe.count(Count.RESULTS_DROPPED, rejectedBeforeQueue);
+            rejectedBeforeQueue = 0;
+        }
+        if (!PerformanceProbe.active()) return;
+        long now = System.nanoTime();
+        PerformanceProbe.count(Count.BACKLOG_BYTES, backlogBytes);
+        PerformanceProbe.count(Count.BACKLOG_SIZE, compileResults.size());
+        PerformanceProbe.count(Count.OLDEST_TASK_NS, Math.max(highPriorityTasks.oldestAge(now), lowPriorityTasks.oldestAge(now)));
+        if (throttled) PerformanceProbe.count(Count.QUEUE_THROTTLED);
+        if (!compileResults.isEmpty()) PerformanceProbe.count(Count.OLDEST_RESULT_NS, now - compileResults.element().completedNs);
+    }
+
+    private void recordCompletion(CompileResult result) {
+        if (!PerformanceProbe.active()) return;
+        PerformanceProbe.count(Count.RESULTS_APPLIED);
+        PerformanceProbe.count(Count.RESULT_BYTES, result.bytes);
+        PerformanceProbe.count(Count.TASK_WAIT_NS, result.waitNs);
+        long duration = result.completedNs - result.startedNs;
+        if (!result.fullUpdate) {
+            PerformanceProbe.count(Count.RESORTS);
+            PerformanceProbe.count(Count.RESORT_NS, duration);
+        } else if (result.firstBuild) {
+            PerformanceProbe.count(Count.FIRST_BUILDS);
+            PerformanceProbe.count(Count.FIRST_BUILD_NS, duration);
+        } else {
+            PerformanceProbe.count(Count.REBUILDS);
+            PerformanceProbe.count(Count.REBUILD_NS, duration);
+        }
+        if (result.fullUpdate && result.playerEditNs != 0) {
+            Runnable ready = () -> {
+                if (result.isSectionStateValid()) {
+                    PerformanceProbe.count(Count.PLAYER_UPDATES);
+                    PerformanceProbe.count(Count.PLAYER_UPDATE_NS, System.nanoTime() - result.playerEditNs);
+                }
+            };
+            if (UploadManager.INSTANCE.hasPendingUploads()) UploadManager.INSTANCE.addCompletionCallback(ready);
+            else ready.run();
+        }
+    }
+
+    private boolean doSectionUpdate(CompileResult compileResult, GraphInvalidations changes) {
         RenderSection section = compileResult.renderSection;
         if (!compileResult.isSectionStateValid()) {
-            compileResult.renderedLayers.values().forEach(UploadBuffer::release);
-            return;
+            return false;
         }
         if (compileResult.sceneKey != null && !compileResult.isSceneStateValid()) {
             SceneManager.INSTANCE.recordDroppedCompletion();
-            compileResult.renderedLayers.values().forEach(UploadBuffer::release);
-            return;
+            return false;
         }
         if (compileResult.terrainSurfaceKey != null && !compileResult.isTerrainSurfaceStateValid()) {
             TerrainSurfaceManager.INSTANCE.metrics().recordRejected();
-            compileResult.renderedLayers.values().forEach(UploadBuffer::release);
-            return;
+            return false;
         }
 
         ChunkArea renderArea = section.getChunkArea();
@@ -222,15 +317,8 @@ public class TaskDispatcher {
         // Check if area has been dismissed before uploading
         WorldRenderer worldRenderer = WorldRenderer.getInstance();
         ChunkAreaManager chunkAreaManager = worldRenderer == null ? null : worldRenderer.getChunkAreaManager();
-        if (chunkAreaManager == null) {
-            compileResult.renderedLayers.values()
-                    .forEach(UploadBuffer::release);
-            return;
-        }
-        if (chunkAreaManager.getChunkArea(renderArea.index) != renderArea) {
-            compileResult.renderedLayers.values()
-                                        .forEach(UploadBuffer::release);
-            return;
+        if (chunkAreaManager == null || chunkAreaManager.getChunkArea(renderArea.index) != renderArea) {
+            return false;
         }
 
         SceneSectionSnapshot sceneSnapshot = null;
@@ -248,7 +336,7 @@ public class TaskDispatcher {
         if (compileResult.fullUpdate) {
             var renderLayers = compileResult.renderedLayers;
             for (TerrainRenderType renderType : TerrainRenderType.VALUES) {
-                UploadBuffer uploadBuffer = renderLayers.get(renderType);
+                UploadBuffer uploadBuffer = renderLayers.remove(renderType);
 
                 if (uploadBuffer != null) {
                     drawBuffers.upload(section, uploadBuffer, renderType);
@@ -258,7 +346,7 @@ public class TaskDispatcher {
                 }
             }
 
-            compileResult.updateSection();
+            compileResult.updateSection(changes);
 
             if (compileResult.terrainSurfaceCapture != null) {
                 if (compileResult.isTerrainSurfaceStateValid()) {
@@ -272,7 +360,7 @@ public class TaskDispatcher {
             if (sceneSnapshot != null) {
                 final SceneSectionSnapshot publishedSnapshot = sceneSnapshot;
                 Runnable publish = () -> {
-                    if (compileResult.renderSection.isSceneStateValid(
+                    if (compileResult.isSectionStateValid() && compileResult.renderSection.isSceneStateValid(
                             compileResult.sceneKey, compileResult.sceneGeneration)) {
                         SceneManager.INSTANCE.publishIfCurrent(
                                 compileResult.sceneKey, compileResult.sceneGeneration, publishedSnapshot);
@@ -288,42 +376,31 @@ public class TaskDispatcher {
             }
         }
         else {
-            UploadBuffer uploadBuffer = compileResult.renderedLayers.get(TerrainRenderType.TRANSLUCENT);
+            UploadBuffer uploadBuffer = compileResult.renderedLayers.remove(TerrainRenderType.TRANSLUCENT);
             drawBuffers.upload(section, uploadBuffer, TerrainRenderType.TRANSLUCENT);
+            changes.request(Reason.TRANSPARENT_INDEX);
         }
+        return true;
     }
 
-    public boolean isIdle() {
-        return this.idleThreads == this.threads.length && this.compileResults.isEmpty();
+    public synchronized boolean isIdle() {
+        return (threads == null || idleThreads == threads.length) && compileResults.isEmpty()
+                && highPriorityTasks.size() == 0 && lowPriorityTasks.size() == 0;
     }
 
     public boolean hasPendingWork() {
-        return !this.highPriorityTasks.isEmpty()
-                || !this.lowPriorityTasks.isEmpty()
-                || !this.compileResults.isEmpty()
-                || !this.isIdle();
+        return !isIdle();
     }
 
-    public void clearBatchQueue() {
-        while (!this.highPriorityTasks.isEmpty()) {
-            ChunkTask chunkTask = this.highPriorityTasks.poll();
-            if (chunkTask != null) {
-                chunkTask.cancel();
-            }
-        }
-
-        while (!this.lowPriorityTasks.isEmpty()) {
-            ChunkTask chunkTask = this.lowPriorityTasks.poll();
-            if (chunkTask != null) {
-                chunkTask.cancel();
-            }
-        }
+    public synchronized void clearBatchQueue() {
+        pendingTasks.values().forEach(ChunkTask::cancel);
+        highPriorityTasks.clear();
+        lowPriorityTasks.clear();
         pendingTasks.clear();
     }
 
-    public String getStats() {
-        int taskCount = highPriorityTasks.size() + lowPriorityTasks.size();
-        return String.format("iT: %d Ts: %d", this.idleThreads, taskCount);
+    public synchronized String getStats() {
+        return String.format("iT: %d Ts: %d", idleThreads, highPriorityTasks.size() + lowPriorityTasks.size());
     }
 
     public BuilderResources[] getResourcesArray() {

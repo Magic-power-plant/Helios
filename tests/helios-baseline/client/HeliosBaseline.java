@@ -20,6 +20,7 @@ import net.minecraftforge.fml.common.Mod;
 import net.minecraftforge.forgespi.language.IModInfo;
 import net.vulkanmod.backend.BackendSelection;
 import net.vulkanmod.dev.PerformanceProbe;
+import net.vulkanmod.render.chunk.build.task.RecycledSectionTrial;
 import net.vulkanmod.vulkan.Renderer;
 import net.vulkanmod.vulkan.device.DeviceManager;
 import net.vulkanmod.vulkan.util.ScreenshotUtil;
@@ -52,6 +53,9 @@ public final class HeliosBaseline {
     private static final int SAMPLES = Integer.getInteger("helios.baseline.frames", 720);
     private static final int FRAME_LIMIT = Integer.getInteger("helios.baseline.frameLimit", 240);
     private static final boolean SWEEP = Boolean.getBoolean("helios.baseline.sweep");
+    private static final boolean QUEUE_STRESS = Boolean.getBoolean("helios.baseline.queueStress");
+    private static final boolean CHEST_GRID = Boolean.getBoolean("helios.baseline.chestGrid");
+    private static final boolean GRAPH_STRESS = Boolean.getBoolean("helios.baseline.graphStress");
     private static final boolean EXPERIMENT = System.getProperty("helios.baseline.experiment") != null;
     private static RendererTrial trial;
     private static Path output = ROOT;
@@ -136,6 +140,8 @@ public final class HeliosBaseline {
                 phase = Phase.MEASURE;
             }
             case MEASURE -> {
+                if (QUEUE_STRESS) stressQueue(mc, frame - WARMUP);
+                if (GRAPH_STRESS) stressGraph(mc, frame - WARMUP);
                 pinCamera(mc);
                 if (frame == WARMUP) JfrRecorder.mark("SAMPLE_START");
                 long interval = now - previousFrame;
@@ -192,7 +198,14 @@ public final class HeliosBaseline {
                 if (!(entity instanceof net.minecraft.server.level.ServerPlayer)) entity.discard();
             }
             world.setBlockAndUpdate(new BlockPos(-400, 109, 155), Blocks.STONE.defaultBlockState());
+            if (CHEST_GRID) {
+                for (int i = 0; i < 64; i++) {
+                    BlockPos pos = new BlockPos(-408 + i % 16, 109 + i / 16, 163);
+                    world.setBlockAndUpdate(pos, Blocks.CHEST.defaultBlockState());
+                }
+            }
             var player = server.getPlayerList().getPlayer(id);
+            if (QUEUE_STRESS) player.setGameMode(net.minecraft.world.level.GameType.SPECTATOR);
             player.setDeltaMovement(Vec3.ZERO);
             player.teleportTo(world, -399.5, 110, 155.5, 0, 30);
         }).join();
@@ -209,14 +222,85 @@ public final class HeliosBaseline {
 
     private static void pinCamera(Minecraft mc) {
         mc.player.setYRot(SWEEP ? frame * 0.5f : 0);
+        if (GRAPH_STRESS) {
+            int sample = frame - WARMUP;
+            float yaw = sample >= 60 && sample < 120 ? 180 : 0;
+            mc.player.setYRot(yaw);
+            mc.player.yRotO = yaw;
+        }
         mc.player.setXRot(30);
         if (trial != null) trial.pin(mc);
         mc.player.setDeltaMovement(Vec3.ZERO);
     }
 
+    // All edits and teleports target the disposable copy in this run's working directory.
+    private static void stressQueue(Minecraft mc, int sample) {
+        if (sample < 0 || sample > 1080 || sample % 12 != 0) return;
+        var server = mc.getSingleplayerServer();
+        var id = mc.player.getUUID();
+        if (sample < 240) {
+            for (int i = 0; i < 32; i++) {
+                BlockPos pos = new BlockPos(-406 + i % 16, 109 + i / 16, 160);
+                mc.level.setBlock(pos, (sample % 24 == 0 ? Blocks.GLASS : Blocks.STONE).defaultBlockState(), 3);
+            }
+            net.vulkanmod.render.chunk.WorldRenderer.getInstance().setSectionDirty(-25, 6, 10, true);
+            return;
+        }
+        if (sample > 600 && sample != 720 && sample != 840 && sample != 1080) return;
+        server.execute(() -> {
+            var player = server.getPlayerList().getPlayer(id);
+            var target = sample == 840 ? server.getLevel(net.minecraft.world.level.Level.NETHER) : server.overworld();
+            int offset = sample <= 600 ? (sample - 240) / 3 : 0;
+            player.teleportTo(target, -399.5 + offset, 110, 155.5, 0, 30);
+        });
+    }
+
+    private static void stressGraph(Minecraft mc, int sample) {
+        if (sample == 30) RecycledSectionTrial.enqueue();
+        if (sample == 150) mc.options.fov().set(105);
+        if (sample == 210) mc.options.fov().set(70);
+        if (sample < 240 || sample > 1080 || sample % 60 != 0) return;
+        var server = mc.getSingleplayerServer();
+        var id = mc.player.getUUID();
+        server.submit(() -> {
+            var world = server.overworld();
+            var doorway = new BlockPos(-399, 109, 166);
+            var boundary = new BlockPos(-400, 109, 161);
+            switch (sample) {
+                case 240 -> {
+                    world.setBlockAndUpdate(new BlockPos(-398, 109, 155), Blocks.STONE.defaultBlockState());
+                    world.setBlockAndUpdate(new BlockPos(-399, 110, 159), Blocks.BLUE_STAINED_GLASS.defaultBlockState());
+                    world.setBlockAndUpdate(new BlockPos(-397, 110, 159), Blocks.RED_STAINED_GLASS.defaultBlockState());
+                    // Split a section into disconnected north and south halves.
+                    for (var pos : BlockPos.betweenClosed(-400, 96, 166, -385, 111, 166)) {
+                        world.setBlockAndUpdate(pos.immutable(), Blocks.STONE.defaultBlockState());
+                    }
+                }
+                case 300, 360 -> {
+                    boolean open = sample == 300;
+                    world.setBlockAndUpdate(doorway, (open ? Blocks.AIR : Blocks.STONE).defaultBlockState());
+                    server.getPlayerList().getPlayer(id).teleportTo(world, open ? -397.5 : -399.5, 110, 155.5, 0, 30);
+                }
+                case 420 -> world.setBlockAndUpdate(boundary, Blocks.GLOWSTONE.defaultBlockState());
+                case 480 -> world.setBlockAndUpdate(boundary, Blocks.CHEST.defaultBlockState());
+                case 540 -> world.setBlockAndUpdate(boundary, Blocks.AIR.defaultBlockState());
+                case 600, 720, 960, 1080 -> {
+                    int offset = sample == 600 ? 384 : sample == 960 ? -384 : 0;
+                    world.setBlockAndUpdate(new BlockPos(-400 + offset, 109, 155), Blocks.STONE.defaultBlockState());
+                    server.getPlayerList().getPlayer(id).teleportTo(world, -399.5 + offset, 110, 155.5, 0, 30);
+                }
+            }
+        }).join();
+    }
+
     private static void finish(Minecraft mc) throws Exception {
         phase = Phase.DONE;
         if (trial != null) evidence.put("experiment", trial.result());
+        evidence.put("queueStress", QUEUE_STRESS);
+        evidence.put("chestGrid", CHEST_GRID);
+        evidence.put("staticMeshes", Boolean.getBoolean("vulkanmod.staticMeshes"));
+        evidence.put("cpuIndirect", Boolean.getBoolean("vulkanmod.cpuIndirect"));
+        evidence.put("sectionScheduling", Boolean.getBoolean("vulkanmod.sectionScheduling"));
         evidence.put("gpuChunkCulling", Boolean.getBoolean("vulkanmod.gpuChunkCulling"));
         evidence.put("syncValidation", Boolean.getBoolean("vulkanmod.syncValidation"));
         evidence.put("sweepCamera", SWEEP);
@@ -265,7 +349,7 @@ public final class HeliosBaseline {
             int next = trial.ordinal() + 1;
             trial.dispose();
             trial = null;
-            if (next < RendererTrial.values().length) {
+            if (!Boolean.getBoolean("helios.baseline.particlesOnly") && next < RendererTrial.values().length) {
                 prepareTrial(mc, RendererTrial.values()[next]);
                 settleUntil = System.nanoTime() + Duration.ofSeconds(2).toNanos();
                 return;

@@ -12,8 +12,11 @@ import net.vulkanmod.render.vertex.TerrainRenderType;
 
 public class SortTransparencyTask extends ChunkTask {
 
+    private final CompiledSection geometry;
+
     public SortTransparencyTask(RenderSection renderSection) {
         super(renderSection);
+        geometry = renderSection.getCompiledSection();
     }
 
     public String name() {
@@ -21,6 +24,7 @@ public class SortTransparencyTask extends ChunkTask {
     }
 
     public Result runTask(BuilderResources context) {
+        startedNs = System.nanoTime();
         ThreadBuilderPack builderPack = context.builderPack;
 
         if (this.cancelled.get()) {
@@ -32,8 +36,7 @@ public class SortTransparencyTask extends ChunkTask {
         float y = (float) vec3.y;
         float z = (float) vec3.z;
 
-        CompiledSection compiledSection = this.section.getCompiledSection();
-        QuadSorter.SortState transparencyState = compiledSection.transparencyState;
+        QuadSorter.SortState transparencyState = geometry.transparencyState;
 
         TerrainBuilder bufferBuilder = builderPack.builder(TerrainRenderType.TRANSLUCENT);
         bufferBuilder.begin();
@@ -47,7 +50,7 @@ public class SortTransparencyTask extends ChunkTask {
         TerrainBuilder.DrawState drawState = bufferBuilder.endDrawing();
 
         CompileResult compileResult = new CompileResult(
-                this.section, false, this.section.sceneKey(), this.section.sceneGeneration(),
+                this, false, this.section.sceneKey(), this.section.sceneGeneration(),
                 null, 0L, null);
         UploadBuffer uploadBuffer = new UploadBuffer(bufferBuilder, drawState);
         compileResult.renderedLayers.put(TerrainRenderType.TRANSLUCENT, uploadBuffer);

@@ -2,6 +2,7 @@ package net.vulkanmod.mixin.render.vertex;
 
 import com.mojang.blaze3d.vertex.BufferBuilder;
 import com.mojang.blaze3d.vertex.DefaultVertexFormat;
+import com.mojang.blaze3d.vertex.DefaultedVertexConsumer;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import com.mojang.blaze3d.vertex.VertexFormatElement;
 import com.mojang.blaze3d.vertex.VertexFormat;
@@ -19,11 +20,13 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import java.nio.ByteBuffer;
 
 @Mixin(BufferBuilder.class)
-public abstract class BufferBuilderM implements VertexConsumer, ExtendedVertexBuilder {
+public abstract class BufferBuilderM extends DefaultedVertexConsumer implements ExtendedVertexBuilder {
 
     @Shadow private boolean fastFormat;
     @Shadow private boolean fullFormat;
     @Shadow private VertexFormat format;
+    @Shadow private boolean building;
+    @Shadow private int elementIndex;
     @Shadow private int nextElementByte;
     @Shadow private ByteBuffer buffer;
 
@@ -51,6 +54,18 @@ public abstract class BufferBuilderM implements VertexConsumer, ExtendedVertexBu
         this.vulkanmod$writeGenericVertex(x, y, z, packedColor, u, v, overlay, light, packedNormal);
         this.nextElementByte += this.format.getVertexSize();
         this.endVertex();
+    }
+
+    @Override
+    public boolean canWriteEntityVertex() {
+        return this.building && this.elementIndex == 0 && !this.defaultColorSet
+                && this.format == DefaultVertexFormat.NEW_ENTITY && this.format.getVertexSize() == 36;
+    }
+
+    @Override
+    public boolean canWriteParticleVertex() {
+        return this.building && this.elementIndex == 0 && !this.defaultColorSet
+                && this.format == DefaultVertexFormat.PARTICLE && this.format.getVertexSize() == 28;
     }
 
     @Override

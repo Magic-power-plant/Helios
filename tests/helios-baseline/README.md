@@ -75,6 +75,58 @@ run/helios-baseline/<Run>/
 
 ## 其他渲染器与 Addon API
 
+### P0 粒子和区段图
+
+生产客户端可用 `-Dvulkanmod.particleReuse=true`、`-Dvulkanmod.particlePacked=true` 和 `-Dvulkanmod.sectionGraphReuse=true` 独立启用三项优化。默认关闭，动态尺寸修正和投影变化检测始终生效。基准脚本按实验组显式设置开关。
+
+```powershell
+$probe = '.\tests\helios-baseline\run.ps1'
+$trial = Get-Date -Format 'yyyyMMdd-HHmmss'
+foreach ($mode in 'control','reuse','packed','candidate') {
+    & $probe -Run "$trial-$mode" -RendererExperiment $mode -ParticlesOnly -Repeats 3 -Frames 720
+}
+foreach ($mode in 'reuse','packed','candidate') {
+    python tests/helios-baseline/compare-renderers.py "run/helios-baseline/$trial-control" "run/helios-baseline/$trial-$mode"
+}
+& $probe -Run "$trial-reference" -TerrainProfile -Jfr -SyncValidation -Frames 1200
+& $probe -Run "$trial-fixed" -GraphReuse -TerrainProfile -Jfr -SyncValidation -Frames 1200
+& $probe -Run "$trial-verify" -GraphVerify -GraphStress -GpuChunkCulling -Frames 1440
+```
+
+粒子四组依次使用链式写入、仅复用向量、仅紧排写入、同时启用两项。每组调用生产入口，预热前核对每个四边形的 112 字节，包括动态尺寸、插值、旋转、颜色、光照、格式副本和多路消费者。正式窗口逐帧记录 `PARTICLE_PACKED`、`PARTICLE_CHAINED` 和三类回退原因。
+
+`-GraphReuse` 根据上次实际可见性安排脏区段重建。上传改变遮挡、空区段状态或方块实体队列成员时重走区段图。`terrain_performance.json` 的 `graphReasons` 给出 `graphRequests` 的下标和 `graphEvents`、`graphTraversalReasons` 的位序。前者累计事件，后者只含触发遍历的原因。每轮的 `frameTiming.graph` 汇总实际遍历数、对照次数、原因计数、最老延期列等待时间和区段图 p95。
+
+`-GraphStress` 在存档副本执行回头、改变 FOV、开关区段内通路、彩色玻璃前平移、边界光照与箱体切换、远距离传送往返。`-GraphVerify` 自动启用复用，在正式窗口对跳过的帧强制同步遍历，对比世界坐标、绘制层及面掩码、方块实体和 GPU 候选集合，差异会使验证失败。该模式的计时包含对照遍历，性能比较用独立的 `-GraphReuse` 运行。
+
+### P1 地形、调度和静态箱体
+
+三项实验独立启用，生产 JVM 属性分别为 `-Dvulkanmod.cpuIndirect=true`、`-Dvulkanmod.sectionScheduling=true`、`-Dvulkanmod.staticMeshes=true`。构建序号和帧槽生命周期检查始终生效。下面的命令使用独立存档副本，默认每组运行三轮。
+
+```powershell
+$probe = '.\tests\helios-baseline\run.ps1'
+$trial = Get-Date -Format 'yyyyMMdd-HHmmss'
+$common = @{ TerrainProfile = $true; SyncValidation = $true; Repeats = 3 }
+& $probe @common -Run "$trial-a" -RenderDistance 16 -SweepCamera -Frames 2160
+& $probe @common -Run "$trial-b" -RenderDistance 16 -SweepCamera -Frames 2160 -CpuIndirect
+& $probe @common -Run "$trial-c" -RenderDistance 16 -SweepCamera -Frames 2160 -GpuChunkCulling
+& $probe @common -Run "$trial-queue-ref" -QueueStress -Frames 1800
+& $probe @common -Run "$trial-queue" -QueueStress -Frames 1800 -SectionScheduling
+& $probe @common -Run "$trial-chest-ref" -ChestGrid -Frames 720
+& $probe @common -Run "$trial-chest" -ChestGrid -Frames 720 -StaticMeshes
+& $probe @common -Run "$trial-turn-ref" -ChestGrid -SweepCamera -Frames 720
+& $probe @common -Run "$trial-turn" -ChestGrid -SweepCamera -Frames 720 -StaticMeshes
+```
+
+每轮的 `frameTiming.p1Totals` 给出命中和校验总数。逐帧数据取自 `terrain_performance.json`，按 `metrics` 读取 `counts`，按 `cpuSections` 读取 `cpuNs`。
+
+- B 在主视图已就绪的不透明区域复用 CPU 间接提交，普通间接路径首个拒绝原因见 `INDIRECT_*`。CPU 校验按 32 B 步长解码，C 组在帧槽退休时按 20 B 步长解码。`CULL_PACK` 和 `CULL_RECORD` 包含于准备计时，`CULL_RETIRE` 独立记录。GPU 时间戳为 `chunk_culling`。
+- `-QueueStress` 先在客户端连续改块并标记玩家更新，随后沿 X 轴每 12 帧移动 4 格、传送回起点，在采样帧 840 和 1080 请求进入下界与返回主世界。`SECTION_APPLY` 覆盖完成处理，`RESULT_BYTES` 为该帧接受字节，`BACKLOG_BYTES` 为处理前待上传原生缓冲字节。`NEAR_UNCOMPILED` 统计上次可见、相机同高度九宫格内未编译的区段，包含等待区块到达的帧。`PLAYER_UPDATE_NS` 统计首次玩家脏标记到上传完成可绘制的累计耗时，结合 `PLAYER_UPDATES` 计算均值。
+- 调度保留高优先级连续 8 次的上限，按相机区段距离 2 和 6 分桶，每等待 150 ms 提升一档。默认单帧 1 ms、2 MiB，可用 JVM 属性 `vulkanmod.sectionBudgetNs` 和 `vulkanmod.sectionBudgetBytes` 调整。首项允许超额。积压达到 32 MiB 或 2048 项时暂缓远处任务，达到 64 MiB 或 4096 项时暂停取新任务，回落到 16 MiB 且至多 1024 项时唤醒全部线程。
+- `-ChestGrid` 在世界中放置 64 个箱体。`STATIC_MESH_DRAW` 覆盖方块实体阶段和批次提交，`STATIC_MESH_BUILD` 记录底座构建，`STATIC_MESH_BYTES` 记录写出的实体顶点字节数。命中率按命中除以命中与重建之和计算，回退次数单列。箱盖和锁保留逐帧姿态。
+
+### 渲染器实验与生命周期
+
 `-RendererExperiment control` 和 `-RendererExperiment candidate` 在独立的探针进程中比较启动图集、粒子、掉落物、静态箱体网格、雨和云层。使用 Vulkan、固定相机、至少 4 区块视距，自动开启同步验证、分段时间戳与 JFR。默认每场景预热 240 帧、采样 720 帧。运行前将 Khronos 验证层所在目录加入 Vulkan loader 搜索路径。
 
 `-OverlayLifecycle` 可单独运行，也可追加在上述实验之后。该验证在采样结束后模拟一次插件初始化失败和一次 HUD 回调异常，日志会包含两条预期的异常堆栈。探针检查跨插件、跨线程、回调过期、失败隔离与实际绘制，保存 `hud.png`、`resized.png`、`reloaded.png`。

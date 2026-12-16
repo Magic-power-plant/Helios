@@ -28,10 +28,25 @@ public abstract class ChunkTask {
 
     protected AtomicBoolean cancelled = new AtomicBoolean(false);
     protected final RenderSection section;
+    final long buildTicket;
+    final long sortTicket;
+    final boolean firstBuild;
+    final long playerEditNs;
+    final long createdNs = System.nanoTime();
+    long startedNs;
     public boolean highPriority = false;
 
     ChunkTask(RenderSection renderSection) {
         this.section = renderSection;
+        this.buildTicket = renderSection.buildTicket();
+        this.sortTicket = renderSection.sortTicket();
+        this.firstBuild = !renderSection.isCompiled();
+        this.playerEditNs = renderSection.playerEditNs();
+    }
+
+    boolean current() {
+        return !cancelled.get() && buildTicket == section.buildTicket()
+                && (!(this instanceof SortTransparencyTask) || sortTicket == section.sortTicket());
     }
 
     public abstract String name();

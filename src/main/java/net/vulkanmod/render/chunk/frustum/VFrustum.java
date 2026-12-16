@@ -4,6 +4,7 @@ import net.minecraft.world.phys.AABB;
 import net.vulkanmod.render.chunk.cull.ChunkCullingProtocol;
 import org.joml.FrustumIntersection;
 import org.joml.Matrix4f;
+import org.joml.Matrix4fc;
 import org.joml.Vector4f;
 
 public class VFrustum {
@@ -14,6 +15,11 @@ public class VFrustum {
 
     private final FrustumIntersection frustum = new FrustumIntersection();
     private final Matrix4f matrix = new Matrix4f();
+    private final Matrix4f projection = new Matrix4f();
+
+    public Matrix4fc projection() {
+        return projection;
+    }
 
     public void snapshot(ChunkCullingProtocol.Frustum destination) {
         destination.capture(matrix, camX, camY, camZ);
@@ -43,6 +49,7 @@ public class VFrustum {
     }
 
     public void calculateFrustum(Matrix4f modelViewMatrix, Matrix4f projMatrix) {
+        this.projection.set(projMatrix);
         projMatrix.mul(modelViewMatrix, this.matrix);
 
         this.frustum.set(this.matrix, false);

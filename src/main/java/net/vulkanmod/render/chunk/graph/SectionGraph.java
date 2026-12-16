@@ -69,18 +69,16 @@ public class SectionGraph {
         this.renderRegionCache = WorldRenderer.getInstance().renderRegionCache;
     }
 
-    public void update(Camera camera, Frustum frustum, boolean spectator) {
+    public boolean smartCull(Camera camera, boolean spectator) {
+        BlockPos pos = camera.getBlockPosition();
+        return this.minecraft.smartCull && !(spectator && this.level.getBlockState(pos).isSolidRender(this.level, pos));
+    }
+
+    public void update(Camera camera, Frustum frustum, boolean smartCull) {
         Profiler profiler = Profiler.getMainProfiler();
         ProfilerFiller mcProfiler = this.minecraft.getProfiler();
 
-        BlockPos blockpos = camera.getBlockPosition();
-
         mcProfiler.popPush("update");
-
-        boolean flag = this.minecraft.smartCull;
-        if (spectator && this.level.getBlockState(blockpos).isSolidRender(this.level, blockpos)) {
-            flag = false;
-        }
 
         profiler.push("frustum");
         this.frustum = (((FrustumMixed) (frustum)).customFrustum()).offsetToFullyIncludeCameraCube(8);
@@ -95,7 +93,7 @@ public class SectionGraph {
 
         long graphStart = net.vulkanmod.dev.PerformanceProbe.start(net.vulkanmod.dev.PerformanceProbe.Cpu.SECTION_GRAPH);
         try {
-            if (flag)
+            if (smartCull)
                 this.updateRenderChunks();
             else
                 this.updateRenderChunksSpectator();
@@ -147,20 +145,8 @@ public class SectionGraph {
         renderSection.directions = (byte) 0xFF;
         renderSection.setLastFrame(frame);
         renderSection.queuedForTraversal = true;
-        renderSection.visibility |= initVisibility();
         renderSection.directionChanges = 0;
         renderSection.steps = 0;
-    }
-
-    // Init special value used by first graph node
-    private static long initVisibility() {
-        long vis = 0;
-        for (int dir = 0; dir < 6; dir++) {
-            vis |= 1L << ((6 << 3) + dir);
-            vis |= 1L << ((7 << 3) + dir);
-        }
-
-        return vis;
     }
 
     private void initUpdate() {
@@ -192,14 +178,6 @@ public class SectionGraph {
 
             this.queueSectionForDrawing(renderSection);
 
-            if (renderSection.containsBlockEntities()) {
-                this.queueBlockEntitiesSection(renderSection);
-            }
-
-            if (renderSection.isDirty()) {
-                this.queueDirtySection(renderSection);
-            }
-
             byte dirs = (byte) (renderSection.getVisibilityDirs() & renderSection.getDirections());
 
             visitAdjacentNodes(renderSection, dirs);
@@ -207,6 +185,9 @@ public class SectionGraph {
     }
 
     private void queueSectionForDrawing(RenderSection renderSection) {
+        renderSection.markVisible(lastFrame);
+        if (renderSection.containsBlockEntities()) queueBlockEntitiesSection(renderSection);
+        if (renderSection.isDirty()) queueDirtySection(renderSection);
         if (!renderSection.isCompletelyEmpty() && !renderSection.setLastFrame2(this.lastFrame)) {
             renderSection.getChunkArea().sectionQueue.add(renderSection);
             this.chunkAreaQueue.add(renderSection.getChunkArea());
@@ -222,8 +203,8 @@ public class SectionGraph {
         }
     }
 
-    private void queueDirtySection(RenderSection renderSection) {
-        if (!renderSection.setRebuildFrame(this.lastFrame)) {
+    public void queueDirtySection(RenderSection renderSection) {
+        if (renderSection.visibleIn(lastFrame) && !renderSection.setRebuildFrame(this.lastFrame)) {
             this.rebuildQueue.ensureCapacity(1);
             this.rebuildQueue.add(renderSection);
         }
@@ -244,6 +225,7 @@ public class SectionGraph {
     }
 
     public void resumeReadyRebuilds() {
+        if (rebuildQueue.size() != 0) scheduleRebuilds();
         ChunkStatusMap.INSTANCE.drainReadyRebuilds(System.nanoTime(), this.rebuildColumn);
     }
 
@@ -330,10 +312,6 @@ public class SectionGraph {
                 continue;
 
             this.queueSectionForDrawing(renderSection);
-
-            if (renderSection.isDirty()) {
-                this.queueDirtySection(renderSection);
-            }
 
             byte dirs = (byte) (renderSection.adjDirs & renderSection.getDirections());
 

@@ -41,6 +41,7 @@ public enum RendererTrial {
         mc.options.cloudStatus().set(this == CLOUDS ? CloudStatus.FANCY : CloudStatus.OFF);
         if (this == PARTICLES) {
             var sprite = mc.getBlockRenderer().getBlockModel(Blocks.GOLD_BLOCK.defaultBlockState()).getParticleIcon();
+            new TrialParticle(mc.level, sprite, 0).verifyVertices(mc.gameRenderer.getMainCamera());
             for (int i = 0; i < 3200; i++) {
                 var particle = new TrialParticle(mc.level, sprite, i);
                 particles.add(particle);
@@ -112,6 +113,7 @@ public enum RendererTrial {
         inStage = false;
         if (!measuring()) return;
         cpuNs[samples++] = System.nanoTime() - start;
+        if (this == PARTICLES) hits += PerformanceProbe.frameCount(PerformanceProbe.Count.PARTICLE_PACKED);
         start = 0;
         PerformanceProbe.gpuStop(query);
     }
@@ -120,6 +122,14 @@ public enum RendererTrial {
         if (samples != cpuNs.length || (work == 0 && this != CLOUDS)) {
             throw new IllegalStateException(name() + " incomplete: samples=" + samples + " work=" + work);
         }
-        return Map.of("scene", name(), "candidate", CANDIDATE, "stageCpuNs", cpuNs, "work", work, "hits", hits);
+        String variant = System.getProperty("helios.baseline.experiment");
+        if (this == PARTICLES) {
+            boolean packed = variant.equals("packed") || variant.equals("candidate");
+            if (work != 3200L * samples || hits != (packed ? work : 0)) {
+                throw new IllegalStateException("Particle path mismatch " + variant + " work=" + work + " hits=" + hits);
+            }
+        }
+        return Map.of("scene", name(), "candidate", CANDIDATE, "variant", variant,
+                "stageCpuNs", cpuNs, "work", work, "hits", hits);
     }
 }

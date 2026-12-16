@@ -88,6 +88,16 @@ public class UploadBuffer {
         return indexBuffer;
     }
 
+    public long byteSize() {
+        long size = indexBuffer == null ? 0 : indexBuffer.remaining();
+        if (vertexBuffers != null) {
+            for (ByteBuffer vertices : vertexBuffers) {
+                if (vertices != null) size += vertices.remaining();
+            }
+        }
+        return size;
+    }
+
     public void release() {
         if (vertexBuffers != null)
             for (var vertexBuffer : vertexBuffers) {
