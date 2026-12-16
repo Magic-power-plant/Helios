@@ -57,6 +57,7 @@
     "render.ArrayUniformMixin",
     "render.ShaderInstanceM",
     "render.biome.BiomeManagerM",
+    "render.biome.ClientLevelMixin",
     "render.block.BakedQuadM",
     "render.clouds.LevelRendererM",
     "render.color.BlockColorsM",

@@ -10,6 +10,11 @@ import java.util.Map;
 /** Development-only capture of Vulkan debug-utils messages for bounded probes. */
 public final class VulkanValidationProbe {
     private static final Object LOCK = new Object();
+    private static volatile boolean hasErrors;
+
+    public static boolean hasErrors() {
+        return hasErrors;
+    }
     private static final List<Message> MESSAGES = new ArrayList<>();
     private static final Map<String, Message> FIRST_BY_ID = new LinkedHashMap<>();
 
@@ -26,6 +31,7 @@ public final class VulkanValidationProbe {
         Message message = new Message(error, messageId == null ? "<unnamed>" : messageId,
                 text == null ? "<empty>" : text);
         synchronized (LOCK) {
+            if (error) hasErrors = true;
             MESSAGES.add(message);
             FIRST_BY_ID.putIfAbsent(message.id(), message);
         }

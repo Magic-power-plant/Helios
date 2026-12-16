@@ -68,6 +68,8 @@ public class Vulkan {
     /** Development-only; normal launches remain validation-free by default. */
     public static final boolean ENABLE_VALIDATION_LAYERS =
             Boolean.getBoolean("vulkanmod.validation");
+    public static final boolean SYNC_VALIDATION = ENABLE_VALIDATION_LAYERS
+            && Boolean.getBoolean("vulkanmod.syncValidation");
 
     public static final boolean DYNAMIC_RENDERING = false;
 
@@ -335,6 +337,12 @@ public class Vulkan {
                 VkDebugUtilsMessengerCreateInfoEXT debugCreateInfo = VkDebugUtilsMessengerCreateInfoEXT.calloc(stack);
                 populateDebugMessengerCreateInfo(debugCreateInfo);
                 createInfo.pNext(debugCreateInfo.address());
+                if (SYNC_VALIDATION) {
+                    VkValidationFeaturesEXT features = VkValidationFeaturesEXT.calloc(stack).sType$Default()
+                            .pEnabledValidationFeatures(stack.ints(EXTValidationFeatures.VK_VALIDATION_FEATURE_ENABLE_SYNCHRONIZATION_VALIDATION_EXT))
+                            .pNext(debugCreateInfo.address());
+                    createInfo.pNext(features.address());
+                }
             }
 
             // We need to retrieve the pointer of the created instance
@@ -622,10 +630,13 @@ public class Vulkan {
 
             MemoryStack stack = stackGet();
 
-            PointerBuffer extensions = stack.mallocPointer(glfwExtensions.capacity() + 1);
+            PointerBuffer extensions = stack.mallocPointer(glfwExtensions.capacity() + (SYNC_VALIDATION ? 2 : 1));
 
             extensions.put(glfwExtensions);
             extensions.put(stack.UTF8(VK_EXT_DEBUG_UTILS_EXTENSION_NAME));
+            if (SYNC_VALIDATION) {
+                extensions.put(stack.UTF8(EXTValidationFeatures.VK_EXT_VALIDATION_FEATURES_EXTENSION_NAME));
+            }
 
             // Rewind the buffer before returning it to reset its position back to 0
             return extensions.rewind();

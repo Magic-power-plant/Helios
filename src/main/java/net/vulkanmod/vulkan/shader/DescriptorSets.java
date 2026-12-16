@@ -64,6 +64,9 @@ public class DescriptorSets {
         try (MemoryStack stack = stackPush()) {
             this.createDescriptorPool(stack);
             this.createDescriptorSets(stack);
+        } catch (RuntimeException | Error failure) {
+            cleanUp();
+            throw failure;
         }
     }
 
@@ -510,25 +513,20 @@ public class DescriptorSets {
 
     private void createDescriptorSets(MemoryStack stack) {
         LongBuffer layouts = MemoryUtil.memAllocLong(this.poolSize);
-
-        for (int i = 0; i < this.poolSize; ++i) {
-            layouts.put(i, pipeline.descriptorSetLayout);
+        try {
+            for (int i = 0; i < this.poolSize; ++i) {
+                layouts.put(i, pipeline.descriptorSetLayout);
+            }
+            VkDescriptorSetAllocateInfo allocInfo = VkDescriptorSetAllocateInfo.calloc(stack)
+                    .sType$Default().descriptorPool(descriptorPool).pSetLayouts(layouts);
+            this.sets = new long[this.poolSize];
+            int result = vkAllocateDescriptorSets(DEVICE, allocInfo, this.sets);
+            if (result != VK_SUCCESS) {
+                throw new RuntimeException("Failed to allocate descriptor sets. Result:" + result);
+            }
+        } finally {
+            MemoryUtil.memFree(layouts);
         }
-
-        VkDescriptorSetAllocateInfo allocInfo = VkDescriptorSetAllocateInfo.calloc(stack);
-        allocInfo.sType$Default();
-        allocInfo.descriptorPool(descriptorPool);
-        allocInfo.pSetLayouts(layouts);
-
-        // Not hotspot code, use heap array
-        this.sets = new long[this.poolSize];
-
-        int result = vkAllocateDescriptorSets(DEVICE, allocInfo, this.sets);
-        if (result != VK_SUCCESS) {
-            throw new RuntimeException("Failed to allocate descriptor sets. Result:" + result);
-        }
-
-        MemoryUtil.memFree(layouts);
     }
 
     private void createDescriptorPool(MemoryStack stack) {

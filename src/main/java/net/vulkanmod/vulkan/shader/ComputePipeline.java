@@ -32,13 +32,17 @@ public class ComputePipeline extends Pipeline {
         this.localSizeY = builder.computeLocalSizeY;
         this.localSizeZ = builder.computeLocalSizeZ;
 
-        createDescriptorSetLayout();
-        createPipelineLayout();
-        createShaderModule(builder.computeShaderSPIRV);
-        createComputePipeline();
-        createDescriptorSets(Renderer.getFramesNum());
-
-        PIPELINES.add(this);
+        try (var spirv = builder.computeShaderSPIRV) {
+            createDescriptorSetLayout();
+            createPipelineLayout();
+            computeShaderModule = createShaderModule(spirv.bytecode());
+            createComputePipeline();
+            createDescriptorSets(Renderer.getFramesNum());
+            PIPELINES.add(this);
+        } catch (RuntimeException | Error failure) {
+            cleanUp();
+            throw failure;
+        }
     }
 
     public int localSizeX() {
@@ -75,14 +79,6 @@ public class ComputePipeline extends Pipeline {
         Renderer.getInstance().addUsedPipeline(this);
     }
 
-    private void createShaderModule(SPIRVUtils.SPIRV spirv) {
-        try {
-            this.computeShaderModule = createShaderModule(spirv.bytecode());
-        } finally {
-            spirv.free();
-        }
-    }
-
     private void createComputePipeline() {
         try (MemoryStack stack = stackPush()) {
             ByteBuffer entryPoint = stack.UTF8("main");
@@ -110,7 +106,7 @@ public class ComputePipeline extends Pipeline {
     @Override
     public void cleanUp() {
         vkDestroyShaderModule(DeviceManager.vkDevice, computeShaderModule, null);
-        destroyDescriptorSets();
+        if (descriptorSets != null) destroyDescriptorSets();
         vkDestroyPipeline(DeviceManager.vkDevice, computePipeline, null);
         vkDestroyDescriptorSetLayout(DeviceManager.vkDevice, descriptorSetLayout, null);
         vkDestroyPipelineLayout(DeviceManager.vkDevice, pipelineLayout, null);

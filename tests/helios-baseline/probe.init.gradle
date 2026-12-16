@@ -6,6 +6,9 @@ allprojects {
         def backend = project.findProperty('heliosBaselineBackend')
         def frameLimit = project.findProperty('heliosBaselineFrameLimit') ?: '260'
         def frames = project.findProperty('heliosBaselineFrames') ?: '720'
+        def distance = (project.findProperty('baselineDistance') ?: '6').toInteger()
+        def profile = (project.findProperty('terrainProfile') ?: 'false').toBoolean()
+        def validation = (project.findProperty('syncValidation') ?: 'false').toBoolean()
         def jfr = (project.findProperty('heliosBaselineJfr') ?: 'false').toString().toLowerCase()
         if (!(run ==~ /[A-Za-z0-9_-]+/) || !(repeat ==~ /[0-9]+/) ||
                 !(backend in ['vulkan', 'opengl']) || !(frameLimit ==~ /[0-9]+/) ||
@@ -24,9 +27,15 @@ allprojects {
         client.args '--width', '960', '--height', '540', '--username', 'Baseline'
         [
                 'vulkanmod.backend': backend,
-                'vulkanmod.validation': false,
-                'vulkanmod.devMode': false,
-                'vulkanmod.performance': false,
+                'vulkanmod.validation': validation,
+                'vulkanmod.syncValidation': validation,
+                'vulkanmod.gpuChunkCulling': project.findProperty('gpuChunkCulling') ?: 'false',
+                'vulkanmod.devMode': profile,
+                'vulkanmod.performance': profile,
+                'vulkanmod.performance.frames': frames,
+                'vulkanmod.devPerformanceDir': directory.absolutePath,
+                'helios.baseline.distance': distance,
+                'helios.baseline.sweep': project.findProperty('baselineSweep') ?: 'false',
                 'vulkanmod.glRedirect.diagnostics': false,
                 'helios.baseline.directory': directory.absolutePath,
                 'helios.baseline.backend': backend,
@@ -57,7 +66,7 @@ allprojects {
 onboardAccessibility:false
 pauseOnLostFocus:false
 tutorialStep:none
-renderDistance:6
+renderDistance:${distance}
 simulationDistance:5
 guiScale:2
 enableVsync:false

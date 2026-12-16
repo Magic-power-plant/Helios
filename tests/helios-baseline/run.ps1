@@ -10,7 +10,13 @@ param(
     [int]$FrameLimit = 260,
     [ValidateRange(1, 100000)]
     [int]$Frames = 0,
-    [switch]$Jfr
+    [switch]$Jfr,
+    [switch]$TerrainProfile,
+    [switch]$GpuChunkCulling,
+    [switch]$SyncValidation,
+    [switch]$SweepCamera,
+    [ValidateRange(2, 32)]
+    [int]$RenderDistance = 6
 )
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
@@ -20,6 +26,7 @@ $utf8 = [System.Text.UTF8Encoding]::new($false)
 $OutputEncoding = $utf8
 $repo = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
 $root = Join-Path $repo "run/helios-baseline/$Run"
+if ($GpuChunkCulling) { $SyncValidation = $true }
 if ($Frames -eq 0) { $Frames = if ($Jfr) { 20000 } else { 720 } }
 
 function Get-SaveManifest([string]$Directory) {
@@ -69,6 +76,8 @@ try {
                 "-PheliosBaselineRun=$Run" "-PheliosBaselineRepeat=$repeat" `
                 "-PheliosBaselineBackend=$Backend" "-PheliosBaselineFrameLimit=$FrameLimit" `
                 "-PheliosBaselineFrames=$Frames" "-PheliosBaselineJfr=$($Jfr.IsPresent)" `
+                "-PterrainProfile=$($TerrainProfile.IsPresent)" "-PgpuChunkCulling=$($GpuChunkCulling.IsPresent)" `
+                "-PsyncValidation=$($SyncValidation.IsPresent)" "-PbaselineDistance=$RenderDistance" "-PbaselineSweep=$($SweepCamera.IsPresent)" `
                 runClient 2>&1 | Out-File -LiteralPath $log -Encoding UTF8
             $exitCode = $LASTEXITCODE
         } finally {
@@ -78,7 +87,10 @@ try {
             Get-Content -LiteralPath $log -Encoding UTF8 -Tail 40
             throw "Gradle failed in $stage ($exitCode)"
         }
-        & "$PSScriptRoot/verify.ps1" -Root $directory -Backend $Backend -FrameLimit $FrameLimit -Frames $Frames -Jfr $($Jfr.IsPresent)
+        & "$PSScriptRoot/verify.ps1" -Root $directory -Backend $Backend -FrameLimit $FrameLimit -Frames $Frames -Jfr $($Jfr.IsPresent) -RenderDistance $RenderDistance
+        if ($TerrainProfile -and !(Test-Path "$directory/terrain_performance.json")) { throw 'Missing terrain profile' }
+        if ($GpuChunkCulling -and !(Select-String -Path $log -Encoding UTF8 -SimpleMatch 'GPU_CHUNK_CULLING final state=ACTIVE' -Quiet)) { throw 'GPU culling failed verification' }
+        if ($SyncValidation -and !(Select-String -Path $log -Encoding UTF8 -Pattern 'VULKANMOD_VALIDATION_FINAL warnings=\d+ errors=0\b' -Quiet)) { throw 'Validation did not finish cleanly' }
         $capture = Get-Content -Raw -Encoding UTF8 -LiteralPath "$directory/capture.json" | ConvertFrom-Json
         $summaries += [ordered]@{
             run = $stage
@@ -87,7 +99,7 @@ try {
             driver = $capture.driver
             worldCamera = $capture.worldCamera
             entities = $capture.entities
-            jfr = $capture.jfr
+            jfr = if ($Jfr) { $capture.jfr } else { $null }
         }
     }
 
@@ -107,6 +119,11 @@ try {
         frameLimit = $FrameLimit
         frames = $Frames
         jfr = $Jfr.IsPresent
+        gpuChunkCulling = $GpuChunkCulling.IsPresent
+        syncValidation = $SyncValidation.IsPresent
+        terrainProfile = $TerrainProfile.IsPresent
+        renderDistance = $RenderDistance
+        sweepCamera = $SweepCamera.IsPresent
         drivers = @(Get-CimInstance Win32_VideoController | Select-Object Name,DriverVersion)
         summary = $aggregate
         runs = $summaries

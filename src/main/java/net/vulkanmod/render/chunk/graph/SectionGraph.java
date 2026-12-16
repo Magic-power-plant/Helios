@@ -15,6 +15,7 @@ import net.vulkanmod.render.chunk.*;
 import net.vulkanmod.render.chunk.build.RenderRegionBuilder;
 import net.vulkanmod.render.chunk.build.task.TaskDispatcher;
 import net.vulkanmod.render.chunk.frustum.VFrustum;
+import net.vulkanmod.render.chunk.cull.ChunkCullingProtocol;
 import net.vulkanmod.render.chunk.util.AreaSetQueue;
 import net.vulkanmod.render.chunk.util.ResettableQueue;
 import net.vulkanmod.render.profiling.Profiler;
@@ -37,6 +38,18 @@ public class SectionGraph {
     private final ResettableQueue<RenderSection> rebuildQueue = new ResettableQueue<>();
 
     private VFrustum frustum;
+    private final ChunkCullingProtocol.Frustum cullingFrustum = Boolean.getBoolean("vulkanmod.gpuChunkCulling")
+            ? new ChunkCullingProtocol.Frustum() : null;
+
+    public ChunkCullingProtocol.Frustum cullingFrustum() {
+        return cullingFrustum;
+    }
+
+    private int candidateCount;
+
+    public int candidateCount() {
+        return candidateCount;
+    }
 
     public RenderRegionBuilder renderRegionCache;
     int nonEmptyChunks;
@@ -68,6 +81,7 @@ public class SectionGraph {
 
         profiler.push("frustum");
         this.frustum = (((FrustumMixed) (frustum)).customFrustum()).offsetToFullyIncludeCameraCube(8);
+        if (cullingFrustum != null) this.frustum.snapshot(cullingFrustum);
         this.sectionGrid.updateFrustumVisibility(this.frustum);
         profiler.pop();
 
@@ -151,6 +165,7 @@ public class SectionGraph {
 
         this.lastFrame++;
         this.nonEmptyChunks = 0;
+        this.candidateCount = 0;
     }
 
     private void resetUpdateQueues() {
@@ -237,7 +252,14 @@ public class SectionGraph {
         byte frustumRes = renderSection.getChunkArea().inFrustum(renderSection.frustumIndex);
         if (frustumRes > FrustumIntersection.INTERSECT) {
             return true;
-        } else if (frustumRes == FrustumIntersection.INTERSECT) {
+        }
+        // Collect once after the octree test but before the per-section plane test. The CPU
+        // still needs exact visibility for traversal, block entities and rebuild scheduling.
+        if (cullingFrustum != null && !renderSection.isCompletelyEmpty()
+                && renderSection.getChunkArea().addCullingCandidate(renderSection)) {
+            candidateCount++;
+        }
+        if (frustumRes == FrustumIntersection.INTERSECT) {
             return !frustum.testFrustum(renderSection.xOffset, renderSection.yOffset, renderSection.zOffset,
                     renderSection.xOffset + 16, renderSection.yOffset + 16, renderSection.zOffset + 16);
         }

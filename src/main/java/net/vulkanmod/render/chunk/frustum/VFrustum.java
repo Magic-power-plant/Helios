@@ -1,6 +1,7 @@
 package net.vulkanmod.render.chunk.frustum;
 
 import net.minecraft.world.phys.AABB;
+import net.vulkanmod.render.chunk.cull.ChunkCullingProtocol;
 import org.joml.FrustumIntersection;
 import org.joml.Matrix4f;
 import org.joml.Vector4f;
@@ -13,6 +14,10 @@ public class VFrustum {
 
     private final FrustumIntersection frustum = new FrustumIntersection();
     private final Matrix4f matrix = new Matrix4f();
+
+    public void snapshot(ChunkCullingProtocol.Frustum destination) {
+        destination.capture(matrix, camX, camY, camZ);
+    }
 
     public VFrustum offsetToFullyIncludeCameraCube(int offset) {
         double d0 = Math.floor(this.camX / (double) offset) * (double) offset;

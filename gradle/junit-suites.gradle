@@ -47,6 +47,12 @@ def javaTree = { String path -> rootProject.fileTree(path) { include '**/*.java'
 isolatedJUnitSuite('cpuInfo', ['**/CpuInfoTest.class'], [test('cpu-info/net/vulkanmod/debug/CpuInfoTest.java')],
         mainSource.output + mainSource.compileClasspath, mainSource.output + mainSource.runtimeClasspath)
 
+isolatedJUnitSuite('biomeColor', ['**/BiomeColorSamplerTest.class'], [test('biome-color/BiomeColorSamplerTest.java')],
+        mainSource.output + mainSource.compileClasspath, mainSource.output + mainSource.runtimeClasspath)
+
+isolatedJUnitSuite('chunkCulling', ['**/ChunkCullingProtocolTest.class'], [test('chunk-culling/ChunkCullingProtocolTest.java')],
+        mainSource.output + mainSource.compileClasspath, mainSource.output + mainSource.runtimeClasspath)
+
 isolatedJUnitSuite('flywheelCompat', ['**/FlywheelCompatAdapterTest.class'],
         javaTree('tests/flywheel') + files(
                 production('fws/src/main/java/net/vulkanmod/integration/flywheel/FlywheelCompatAdapter.java'),
@@ -455,7 +461,8 @@ renderPlanSuite.configure {
 }
 
 def suiteTasks = [
-        'cpuInfoTest', 'flywheelCompatTest', 'renderTargetAllocationTest', 'indexedScopeTest',
+        'chunkCullingTest',
+        'cpuInfoTest', 'biomeColorTest', 'flywheelCompatTest', 'renderTargetAllocationTest', 'indexedScopeTest',
         'glSyncTest', 'glDepthTest', 'glslConverterTest', 'guiRenderTest', 'shaderApplyTest',
         'immediatelyFastTest', 'glProgramTest', 'glNativeDrawTest', 'glProgramProviderTest',
         'glRedirectCoreTest', 'glRedirectBufferTest', 'glRedirectSamplerTest',

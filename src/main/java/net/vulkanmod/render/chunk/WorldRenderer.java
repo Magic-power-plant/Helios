@@ -41,6 +41,10 @@ import net.vulkanmod.render.chunk.build.RenderRegionBuilder;
 import net.vulkanmod.render.chunk.build.task.TaskDispatcher;
 import net.vulkanmod.render.chunk.build.task.ChunkTask;
 import net.vulkanmod.render.chunk.graph.SectionGraph;
+import net.vulkanmod.render.chunk.cull.ChunkCuller;
+import net.vulkanmod.config.SharedRenderSettings;
+import net.vulkanmod.vulkan.VulkanChunkCuller;
+import net.vulkanmod.vulkan.device.DeviceManager;
 import net.vulkanmod.render.invalidation.ExternalVisualInvalidationService;
 import net.vulkanmod.render.profiling.BuildTimeProfiler;
 import net.vulkanmod.render.profiling.Profiler;
@@ -117,6 +121,8 @@ public class WorldRenderer {
     private double zTransparentOld;
 
     IndirectBuffer[] indirectBuffers;
+    private ChunkCuller chunkCuller;
+    private boolean capturedFrustum;
 
     public RenderRegionBuilder renderRegionCache;
 
@@ -146,6 +152,8 @@ public class WorldRenderer {
     }
 
     private void allocateIndirectBuffers() {
+        if (chunkCuller != null) chunkCuller.close();
+        if (Boolean.getBoolean("vulkanmod.gpuChunkCulling")) chunkCuller = new VulkanChunkCuller();
         if (this.indirectBuffers != null)
             Arrays.stream(this.indirectBuffers).forEach(Buffer::scheduleFree);
 
@@ -161,6 +169,7 @@ public class WorldRenderer {
     }
 
     public void setupRenderer(Camera camera, Frustum frustum, boolean isCapturedFrustum, boolean spectator) {
+        this.capturedFrustum = isCapturedFrustum;
         Profiler profiler = Profiler.getMainProfiler();
         profiler.push("Setup_Renderer");
 
@@ -386,6 +395,13 @@ public class WorldRenderer {
         final boolean isTranslucent = renderType == TerrainRenderType.TRANSLUCENT
                 || renderType == TerrainRenderType.WATER;
         final boolean indirectDraw = this.shouldUseIndirectDraw();
+        Set<TerrainRenderType> allowedRenderTypes = Initializer.CONFIG.uniqueOpaqueLayer
+                ? TerrainRenderType.COMPACT_RENDER_TYPES : TerrainRenderType.SEMI_COMPACT_RENDER_TYPES;
+        ChunkCuller.Batch gpuBatch = null;
+        if (chunkCuller != null && Initializer.CONFIG.indirectDraw && rebindMainTarget && !capturedFrustum
+                && !isTranslucent && allowedRenderTypes.contains(renderType) && !net.vulkanmod.dev.IceWaterProbe.ACTIVE) {
+            gpuBatch = chunkCuller.prepare(sectionGraph, cameraPos, renderType, SharedRenderSettings.backFaceCulling());
+        }
 
         if (!isTranslucent) {
             GlStateManager._disableBlend();
@@ -437,8 +453,6 @@ public class WorldRenderer {
         Renderer.getDrawer().bindIndexBuffer(Renderer.getCommandBuffer(), indexBuffer, indexBuffer.indexType.value);
 
         int currentFrame = Renderer.getCurrentFrame();
-        Set<TerrainRenderType> allowedRenderTypes = Initializer.CONFIG.uniqueOpaqueLayer
-                ? TerrainRenderType.COMPACT_RENDER_TYPES : TerrainRenderType.SEMI_COMPACT_RENDER_TYPES;
         int submittedAreas = 0;
         int submittedSections = 0;
         int availableAreas = 0;
@@ -462,7 +476,9 @@ public class WorldRenderer {
                     drawBuffers.bindBuffers(Renderer.getCommandBuffer(), pipeline, renderType, camX, camY, camZ);
                     renderer.uploadAndBindUBOs(pipeline);
 
-                    if (indirectDraw)
+                    if (gpuBatch != null)
+                        gpuBatch.draw(chunkArea.index);
+                    else if (indirectDraw)
                         drawBuffers.buildDrawBatchesIndirect(cameraPos, indirectBuffers[currentFrame], queue, renderType);
                     else
                         drawBuffers.buildDrawBatchesDirect(cameraPos, queue, renderType);
@@ -478,7 +494,7 @@ public class WorldRenderer {
         }
 
         // Need to reset push constants in case the pipeline will still be used for rendering
-        if (!indirectDraw) {
+        if (!indirectDraw && gpuBatch == null) {
             VRenderSystem.setModelOffset(0, 0, 0);
             renderer.pushConstants(pipeline);
         }
@@ -493,6 +509,7 @@ public class WorldRenderer {
 
     private boolean shouldUseIndirectDraw() {
         return Initializer.CONFIG.indirectDraw
+                && DeviceManager.device.isDrawIndirectSupported()
                 && this.directDrawFrames <= 0
                 && !this.graphNeedsUpdate
                 && !this.taskDispatcher.hasPendingWork();
@@ -831,7 +848,12 @@ public class WorldRenderer {
         return this.sectionGraph.getStatistics();
     }
 
+    public void retireChunkCulling(int slot) {
+        if (chunkCuller != null) chunkCuller.retire(slot);
+    }
+
     public void cleanUp() {
+        if (chunkCuller != null) chunkCuller.close();
         TerrainSurfaceSmokeHarness.shutdown();
         TerrainSurfaceManager.INSTANCE.resetWorld();
         SceneManager.INSTANCE.resetWorld();

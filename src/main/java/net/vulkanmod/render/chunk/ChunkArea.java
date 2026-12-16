@@ -9,6 +9,7 @@ import org.joml.FrustumIntersection;
 import org.joml.Vector3i;
 
 import java.util.Arrays;
+import java.util.BitSet;
 
 public class ChunkArea {
     public final int index;
@@ -20,6 +21,23 @@ public class ChunkArea {
 
     //Help JIT optimisations by hardcoding the queue size to the max possible ChunkArea limit
     public final StaticQueue<RenderSection> sectionQueue = new StaticQueue<>(512);
+    private StaticQueue<RenderSection> cullingCandidates;
+    private BitSet candidateIndices;
+
+    public boolean addCullingCandidate(RenderSection section) {
+        if (cullingCandidates == null) {
+            cullingCandidates = new StaticQueue<>(ChunkAreaManager.AREA_SIZE);
+            candidateIndices = new BitSet(ChunkAreaManager.AREA_SIZE);
+        }
+        if (candidateIndices.get(section.inAreaIndex)) return false;
+        candidateIndices.set(section.inAreaIndex);
+        cullingCandidates.add(section);
+        return true;
+    }
+
+    public StaticQueue<RenderSection> cullingCandidates() {
+        return cullingCandidates;
+    }
 
     public ChunkArea(int i, Vector3i origin, int minHeight) {
         this.index = i;
@@ -125,6 +143,10 @@ public class ChunkArea {
 
     public void resetQueue() {
         this.sectionQueue.clear();
+        if (cullingCandidates != null) {
+            cullingCandidates.clear();
+            candidateIndices.clear();
+        }
     }
 
     public void setPosition(int x, int y, int z) {
@@ -154,7 +176,7 @@ public class ChunkArea {
                 section.resetDrawParameters(renderType);
             }
         }
-        this.sectionQueue.clear();
+        this.resetQueue();
         this.drawBuffers.releaseBuffers();
     }
 

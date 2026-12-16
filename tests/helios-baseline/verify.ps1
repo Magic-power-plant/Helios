@@ -3,7 +3,8 @@ param(
     [Parameter(Mandatory)][ValidateSet('vulkan', 'opengl')][string]$Backend,
     [Parameter(Mandatory)][int]$FrameLimit,
     [int]$Frames = 720,
-    [string]$Jfr = 'False'
+    [string]$Jfr = 'False',
+    [int]$RenderDistance = 6
 )
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
@@ -14,7 +15,7 @@ if ($capture.mods.vulkanmod -ne '0.8-alpha') { throw "Unexpected Helios version:
 foreach ($forbidden in 'embeddium', 'ldlib') {
     if ($capture.mods.PSObject.Properties.Name -contains $forbidden) { throw "Forbidden mod loaded: $forbidden" }
 }
-if (($capture.resolution -join 'x') -ne '960x540' -or $capture.distance -ne 6 -or
+if (($capture.resolution -join 'x') -ne '960x540' -or $capture.distance -ne $RenderDistance -or
     $capture.simulationDistance -ne 5 -or $capture.fov -ne 70 -or
     $capture.frameLimit -ne $FrameLimit -or $capture.vsync) {
     throw 'Unexpected render settings'
@@ -32,13 +33,13 @@ for ($i = 0; $i -lt $capture.samples.Count; $i++) {
 }
 if (!(Test-Path -LiteralPath (Join-Path $Root 'world.png'))) { throw 'Missing world screenshot' }
 if ($Jfr -eq 'True') {
-    $jfr = Join-Path $Root 'benchmark.jfr'
-    if (!(Test-Path -LiteralPath $jfr) -or (Get-Item -LiteralPath $jfr).Length -le 0) { throw 'Missing JFR recording' }
+    $recording = Join-Path $Root 'benchmark.jfr'
+    if (!(Test-Path -LiteralPath $recording) -or (Get-Item -LiteralPath $recording).Length -le 0) { throw 'Missing JFR recording' }
     if ($null -eq $capture.jfr -or $capture.jfr.file -ne 'benchmark.jfr' -or
         $capture.jfr.sampleFrames -ne $Frames -or $capture.jfr.durationMs -le 0) {
         throw 'Invalid JFR metadata'
     }
-    if ((Get-FileHash -LiteralPath $jfr -Algorithm SHA256).Hash -ne $capture.jfr.sha256) {
+    if ((Get-FileHash -LiteralPath $recording -Algorithm SHA256).Hash -ne $capture.jfr.sha256) {
         throw 'JFR hash mismatch'
     }
 }
@@ -54,7 +55,7 @@ $verified = [ordered]@{
     worldTime = $capture.worldTime
     entities = $capture.entities
     mods = $capture.mods
-    jfr = $capture.jfr
+    jfr = if ($Jfr -eq 'True') { $capture.jfr } else { $null }
 }
 $verified | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $Root 'verified.json') -Encoding UTF8
 Write-Host "Verified Helios baseline: $Root"

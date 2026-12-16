@@ -193,8 +193,6 @@ public abstract class Queue {
                 throw new RuntimeException("Unable to find queue family with graphics support.");
             if (indices.presentFamily == VK_QUEUE_FAMILY_IGNORED)
                 throw new RuntimeException("Unable to find queue family with present support.");
-            if (indices.computeFamily == VK_QUEUE_FAMILY_IGNORED)
-                throw new RuntimeException("Unable to find queue family with compute support.");
 
             return indices;
         }
@@ -215,7 +213,8 @@ public abstract class Queue {
         }
 
         public int[] unique() {
-            return IntStream.of(graphicsFamily, presentFamily, transferFamily, computeFamily).distinct().toArray();
+            return IntStream.of(graphicsFamily, presentFamily, transferFamily, computeFamily)
+                    .filter(index -> index != VK_QUEUE_FAMILY_IGNORED).distinct().toArray();
         }
 
         public int[] array() {

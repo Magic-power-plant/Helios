@@ -510,6 +510,11 @@ public class Renderer {
             throw new RuntimeException("Frame fence wait failed: VK_ERROR_DEVICE_LOST");
         }
 
+        if (frameFenceResult != VK_SUCCESS) {
+            throw new RuntimeException("Frame fence wait failed: " + VkResult.decode(frameFenceResult));
+        }
+        WorldRenderer worldRenderer = WorldRenderer.getInstance();
+        if (worldRenderer != null) worldRenderer.retireChunkCulling(currentFrame);
         if (frameSubmissionSerials[currentFrame] > 0L) {
             MemoryManager.getInstance().drainCompletedSubmission(frameSubmissionSerials[currentFrame]);
         }

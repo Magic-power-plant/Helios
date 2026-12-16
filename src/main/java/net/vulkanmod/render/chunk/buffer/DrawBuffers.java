@@ -1,17 +1,19 @@
 package net.vulkanmod.render.chunk.buffer;
 
 import net.minecraft.world.phys.Vec3;
-import net.vulkanmod.Initializer;
+import net.vulkanmod.dev.PerformanceProbe;
 import net.vulkanmod.render.PipelineManager;
 import net.vulkanmod.render.chunk.ChunkArea;
 import net.vulkanmod.render.chunk.ChunkAreaManager;
 import net.vulkanmod.render.chunk.RenderSection;
 import net.vulkanmod.render.chunk.build.UploadBuffer;
 import net.vulkanmod.render.chunk.cull.QuadFacing;
+import net.vulkanmod.render.chunk.cull.ChunkCullingProtocol;
 import net.vulkanmod.render.chunk.util.StaticQueue;
 import net.vulkanmod.render.vertex.CustomVertexFormat;
 import net.vulkanmod.render.vertex.TerrainRenderType;
 import net.vulkanmod.vulkan.Renderer;
+import net.vulkanmod.vulkan.device.DeviceManager;
 import net.vulkanmod.vulkan.memory.buffer.IndexBuffer;
 import net.vulkanmod.vulkan.memory.buffer.IndirectBuffer;
 import net.vulkanmod.vulkan.memory.buffer.index.AutoIndexBuffer;
@@ -273,12 +275,26 @@ public class DrawBuffers {
 
         ByteBuffer byteBuffer = MemoryUtil.memByteBuffer(CMD_BUFFER_PTR, drawCount * CMD_STRIDE);
         indirectBuffer.recordCopyCmd(byteBuffer.position(0));
-        net.vulkanmod.dev.PerformanceProbe.count(net.vulkanmod.dev.PerformanceProbe.Count.DRAWS);
-        net.vulkanmod.dev.PerformanceProbe.count(net.vulkanmod.dev.PerformanceProbe.Count.INDIRECT_DRAW_CALLS);
-        net.vulkanmod.dev.PerformanceProbe.count(net.vulkanmod.dev.PerformanceProbe.Count.INDIRECT_DRAW_ITEMS, drawCount);
-        { long commandStart = net.vulkanmod.dev.PerformanceProbe.start(net.vulkanmod.dev.PerformanceProbe.Cpu.COMMAND_DRAW);
-        try { if (Renderer.isDrawReady()) vkCmdDrawIndexedIndirect(Renderer.getCommandBuffer(), indirectBuffer.getId(), indirectBuffer.getOffset(), drawCount, CMD_STRIDE); }
-        finally { net.vulkanmod.dev.PerformanceProbe.stop(net.vulkanmod.dev.PerformanceProbe.Cpu.COMMAND_DRAW, commandStart); } }
+        drawIndirect(indirectBuffer.getId(), indirectBuffer.getOffset(), drawCount, CMD_STRIDE);
+    }
+
+    public static void drawIndirect(long buffer, long offset, int drawCount, int stride) {
+        if (drawCount == 0 || !Renderer.isDrawReady()) return;
+        long limit = Integer.toUnsignedLong(DeviceManager.deviceProperties.limits().maxDrawIndirectCount());
+        long start = PerformanceProbe.start(PerformanceProbe.Cpu.COMMAND_DRAW);
+        try {
+            while (drawCount > 0) {
+                int count = (int) Math.min(drawCount, limit);
+                vkCmdDrawIndexedIndirect(Renderer.getCommandBuffer(), buffer, offset, count, stride);
+                PerformanceProbe.count(PerformanceProbe.Count.DRAWS);
+                PerformanceProbe.count(PerformanceProbe.Count.INDIRECT_DRAW_CALLS);
+                PerformanceProbe.count(PerformanceProbe.Count.INDIRECT_DRAW_ITEMS, count);
+                offset += (long) count * stride;
+                drawCount -= count;
+            }
+        } finally {
+            PerformanceProbe.stop(PerformanceProbe.Cpu.COMMAND_DRAW, start);
+        }
     }
 
     public void buildDrawBatchesDirect(Vec3 cameraPos, StaticQueue<RenderSection> queue, TerrainRenderType terrainRenderType) {
@@ -344,19 +360,8 @@ public class DrawBuffers {
     }
 
     private int getMask(Vec3 camera, RenderSection section) {
-        final int secX = section.xOffset;
-        final int secY = section.yOffset;
-        final int secZ = section.zOffset;
-
-        int mask = 1 << UNDEFINED_FACING_IDX;
-        mask |= camera.x - secX >= 0 ? 1 << QuadFacing.X_POS.ordinal() : 0;
-        mask |= camera.y - secY >= 0 ? 1 << QuadFacing.Y_POS.ordinal() : 0;
-        mask |= camera.z - secZ >= 0 ? 1 << QuadFacing.Z_POS.ordinal() : 0;
-        mask |= camera.x - (secX + 16) < 0 ? 1 << QuadFacing.X_NEG.ordinal() : 0;
-        mask |= camera.y - (secY + 16) < 0 ? 1 << QuadFacing.Y_NEG.ordinal() : 0;
-        mask |= camera.z - (secZ + 16) < 0 ? 1 << QuadFacing.Z_NEG.ordinal() : 0;
-
-        return mask;
+        return ChunkCullingProtocol.visibleFaces(camera.x, camera.y, camera.z,
+                section.xOffset, section.yOffset, section.zOffset);
     }
 
     public void bindBuffers(VkCommandBuffer commandBuffer, Pipeline pipeline, TerrainRenderType terrainRenderType, double camX, double camY, double camZ) {

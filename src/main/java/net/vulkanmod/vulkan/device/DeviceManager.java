@@ -206,12 +206,20 @@ public abstract class DeviceManager {
         return features12.hostQueryReset();
     }
 
-    private static int timestampValidBits(MemoryStack stack, int family) {
+    private static boolean graphicsCompute;
+
+    public static boolean graphicsComputeEnabled() {
+        return vkDevice != null && graphicsCompute;
+    }
+
+    private static void queryGraphicsFamily(MemoryStack stack, int family) {
         var count = stack.mallocInt(1);
         vkGetPhysicalDeviceQueueFamilyProperties(physicalDevice, count, null);
         var properties = org.lwjgl.vulkan.VkQueueFamilyProperties.malloc(count.get(0), stack);
         vkGetPhysicalDeviceQueueFamilyProperties(physicalDevice, count, properties);
-        return family >= 0 && family < properties.capacity() ? properties.get(family).timestampValidBits() : 0;
+        var graphics = properties.get(family);
+        graphicsTimestampValidBits = graphics.timestampValidBits();
+        graphicsCompute = (graphics.queueFlags() & VK_QUEUE_COMPUTE_BIT) != 0;
     }
 
     public static void createLogicalDevice() {
@@ -329,6 +337,7 @@ public abstract class DeviceManager {
 
             boolean indirectDrawEnabled = device.isDrawIndirectSupported();
             deviceFeatures.features().multiDrawIndirect(indirectDrawEnabled);
+            deviceFeatures.features().drawIndirectFirstInstance(indirectDrawEnabled);
 
             if (!indirectDrawEnabled && Initializer.CONFIG != null && Initializer.CONFIG.indirectDraw) {
                 Initializer.LOGGER.warn("Disabling indirect draw because the selected Vulkan device does not support it.");
@@ -440,7 +449,8 @@ public abstract class DeviceManager {
             graphicsQueue = new GraphicsQueue(stack, indices.graphicsFamily);
             transferQueue = new TransferQueue(stack, indices.transferFamily);
             presentQueue = new PresentQueue(stack, indices.presentFamily);
-            computeQueue = new ComputeQueue(stack, indices.computeFamily);
+            computeQueue = indices.computeFamily == VK_QUEUE_FAMILY_IGNORED
+                    ? null : new ComputeQueue(stack, indices.computeFamily);
             compressionBCEnabled = deviceFeatures.features().textureCompressionBC();
             compressionETC2Enabled = deviceFeatures.features().textureCompressionETC2();
             fillModeNonSolidEnabled = deviceFeatures.features().fillModeNonSolid();
@@ -449,7 +459,7 @@ public abstract class DeviceManager {
             dualSourceDrawBuffers = deviceFeatures.features().dualSrcBlend() && deviceProperties != null
                     ? Math.max(0, deviceProperties.limits().maxFragmentDualSrcAttachments()) : 0;
             hostQueryResetEnabled = hostQueryReset;
-            graphicsTimestampValidBits = timestampValidBits(stack, indices.graphicsFamily);
+            queryGraphicsFamily(stack, indices.graphicsFamily);
             VRenderSystem.getCompatState().configureDrawBufferLimit(Math.min(
                     net.vulkanmod.integration.opengl.GlCompatState.MAX_DRAW_BUFFERS,
                     deviceProperties.limits().maxColorAttachments()));
@@ -644,7 +654,8 @@ public abstract class DeviceManager {
         compressionBCEnabled = compressionETC2Enabled = fillModeNonSolidEnabled = false;
         graphicsQueue.cleanUp();
         transferQueue.cleanUp();
-        computeQueue.cleanUp();
+        if (computeQueue != null) computeQueue.cleanUp();
+        graphicsCompute = false;
 
         vkDestroyDevice(vkDevice, null);
         DeviceRequirementRegistry.INSTANCE.shutdown();

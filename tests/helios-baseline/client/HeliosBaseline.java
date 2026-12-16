@@ -18,6 +18,7 @@ import net.minecraftforge.fml.ModList;
 import net.minecraftforge.fml.common.Mod;
 import net.minecraftforge.forgespi.language.IModInfo;
 import net.vulkanmod.backend.BackendSelection;
+import net.vulkanmod.dev.PerformanceProbe;
 import net.vulkanmod.vulkan.Renderer;
 import net.vulkanmod.vulkan.device.DeviceManager;
 import net.vulkanmod.vulkan.util.ScreenshotUtil;
@@ -39,7 +40,7 @@ import java.util.TreeMap;
 
 @Mod.EventBusSubscriber(modid = "vulkanmod", value = Dist.CLIENT)
 public final class HeliosBaseline {
-    private enum Phase { TITLE, LOAD, SETTLE, MEASURE, DONE }
+    private enum Phase { TITLE, LOAD, SETTLE, MEASURE, DRAIN, DONE }
 
     private static final Logger LOGGER = LogManager.getLogger("HeliosBaseline");
     private static final String WORLD = "Baseline";
@@ -48,6 +49,7 @@ public final class HeliosBaseline {
     private static final int WARMUP = Integer.getInteger("helios.baseline.warmup", 240);
     private static final int SAMPLES = Integer.getInteger("helios.baseline.frames", 720);
     private static final int FRAME_LIMIT = Integer.getInteger("helios.baseline.frameLimit", 240);
+    private static final boolean SWEEP = Boolean.getBoolean("helios.baseline.sweep");
     private static final long DEADLINE = System.nanoTime() + Duration.ofMinutes(6).toNanos();
     private static final com.sun.management.ThreadMXBean THREADS =
             (com.sun.management.ThreadMXBean) ManagementFactory.getThreadMXBean();
@@ -101,6 +103,7 @@ public final class HeliosBaseline {
             case SETTLE -> {
                 pinCamera(mc);
                 if (System.nanoTime() < settleUntil) return;
+                if (PerformanceProbe.ENABLED) PerformanceProbe.arm("terrain");
                 previousFrame = now;
                 previousCpu = cpu;
                 previousAllocation = allocation;
@@ -119,7 +122,15 @@ public final class HeliosBaseline {
                 previousAllocation = allocation;
                 if (frame >= WARMUP) samples.add(new Sample(frame - WARMUP, interval, threadCpu, allocated));
                 frame++;
-                if (frame >= WARMUP + SAMPLES) finish(mc);
+                if (frame >= WARMUP + SAMPLES) {
+                    evidence.put("jfr", JfrRecorder.stop());
+                    if (PerformanceProbe.ENABLED) phase = Phase.DRAIN;
+                    else finish(mc);
+                }
+            }
+            case DRAIN -> {
+                pinCamera(mc);
+                if (PerformanceProbe.complete()) finish(mc);
             }
         }
     }
@@ -160,20 +171,22 @@ public final class HeliosBaseline {
         mc.options.hideGui = true;
         mc.options.enableVsync().set(false);
         mc.options.framerateLimit().set(FRAME_LIMIT);
-        mc.options.renderDistance().set(6);
+        mc.options.renderDistance().set(Integer.getInteger("helios.baseline.distance", 6));
         mc.options.simulationDistance().set(5);
         mc.options.fov().set(70);
     }
 
     private static void pinCamera(Minecraft mc) {
-        mc.player.setYRot(0);
+        mc.player.setYRot(SWEEP ? frame * 0.5f : 0);
         mc.player.setXRot(30);
         mc.player.setDeltaMovement(Vec3.ZERO);
     }
 
     private static void finish(Minecraft mc) throws Exception {
         phase = Phase.DONE;
-        evidence.put("jfr", JfrRecorder.stop());
+        evidence.put("gpuChunkCulling", Boolean.getBoolean("vulkanmod.gpuChunkCulling"));
+        evidence.put("syncValidation", Boolean.getBoolean("vulkanmod.syncValidation"));
+        evidence.put("sweepCamera", SWEEP);
         var camera = mc.gameRenderer.getMainCamera();
         boolean vulkan = BackendSelection.isVulkan();
         evidence.put("backend", vulkan ? "vulkan" : "opengl");

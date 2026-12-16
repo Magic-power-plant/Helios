@@ -61,7 +61,9 @@ public class Device {
 
         vkGetPhysicalDeviceFeatures2(this.physicalDevice, this.availableFeatures);
 
-        if (this.availableFeatures.features().multiDrawIndirect() && this.availableFeatures11.shaderDrawParameters())
+        if (this.availableFeatures.features().multiDrawIndirect()
+                && this.availableFeatures.features().drawIndirectFirstInstance()
+                && this.availableFeatures11.shaderDrawParameters())
             this.drawIndirectSupported = true;
 
     }

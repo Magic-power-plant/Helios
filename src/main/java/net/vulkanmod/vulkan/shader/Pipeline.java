@@ -204,7 +204,7 @@ public abstract class Pipeline {
 
     protected void destroyDescriptorSets() {
         for (DescriptorSets descriptorSets : this.descriptorSets) {
-            descriptorSets.cleanUp();
+            if (descriptorSets != null) descriptorSets.cleanUp();
         }
 
         this.descriptorSets = null;
