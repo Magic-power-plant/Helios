@@ -10,6 +10,7 @@ import net.vulkanmod.vulkan.memory.buffer.Buffer;
 import net.vulkanmod.vulkan.memory.buffer.IndexBuffer;
 import net.vulkanmod.vulkan.memory.buffer.VertexBuffer;
 import org.apache.logging.log4j.Logger;
+import org.lwjgl.system.MemoryUtil;
 
 import java.nio.ByteBuffer;
 
@@ -18,7 +19,7 @@ public class AreaBuffer {
     private static final Logger LOGGER = Initializer.LOGGER;
     private static final MemoryType MEMORY_TYPE = MemoryTypes.GPU_MEM;
 
-    private final int usage;
+    private final Usage usage;
     private final int elementSize;
     private final Int2ReferenceOpenHashMap<Segment> usedSegments = new Int2ReferenceOpenHashMap<>();
 
@@ -31,10 +32,10 @@ public class AreaBuffer {
     int segments = 0;
 
     public AreaBuffer(Usage usage, int elementCount, int elementSize) {
-        this.usage = usage.usage;
+        this.usage = usage;
         this.elementSize = elementSize;
         this.size = elementCount * elementSize;
-        this.buffer = this.allocateBuffer();
+        this.buffer = allocateBuffer(size);
 
         Segment segment = new Segment(0, this.size);
         this.segments++;
@@ -42,12 +43,44 @@ public class AreaBuffer {
         this.last = segment;
     }
 
-    private Buffer allocateBuffer() {
-        if (this.usage == Usage.VERTEX.usage) {
-            return new VertexBuffer(this.size, MEMORY_TYPE);
+    private Buffer allocateBuffer(int bytes) {
+        return switch (usage) {
+            case VERTEX -> new VertexBuffer(bytes, MEMORY_TYPE);
+            case INDEX -> new IndexBuffer(bytes, MEMORY_TYPE);
+            case MAPPED_INDEX -> new IndexBuffer(bytes, MemoryTypes.HOST_MEM,
+                    elementSize == Short.BYTES ? IndexBuffer.IndexType.UINT16 : IndexBuffer.IndexType.UINT32);
+        };
+    }
+
+    static final class MappedIndices extends AreaBuffer implements SectionIndexStream.Storage {
+        MappedIndices(int indexSize) {
+            super(Usage.MAPPED_INDEX, 16384, indexSize);
         }
 
-        return new IndexBuffer(this.size, MEMORY_TYPE);
+        IndexBuffer indices() {
+            return (IndexBuffer) super.buffer;
+        }
+
+        @Override
+        public int indexSize() {
+            return super.elementSize;
+        }
+
+        @Override
+        public int reserve(int indices) {
+            return allocateSegment(Math.multiplyExact(indices, indexSize())).offset / indexSize();
+        }
+
+        @Override
+        public ByteBuffer range(int firstIndex, int indices) {
+            long address = indices().getDataPtr() + (long) firstIndex * indexSize();
+            return MemoryUtil.memByteBuffer(address, indices * indexSize());
+        }
+
+        @Override
+        public void retire(int firstIndex) {
+            freeSegment(firstIndex);
+        }
     }
 
     public Segment allocateSegment(int size) {
@@ -150,17 +183,23 @@ public class AreaBuffer {
 
     public Segment reallocate(int uploadSize) {
         int oldSize = this.size;
-        int minIncrement = (int) Util.align(this.size >> 3, this.elementSize);
+        int growth = usage == Usage.MAPPED_INDEX ? size / 2 : size >> 3;
+        int minIncrement = (int) Util.align(growth, this.elementSize);
         int increment = Math.max(minIncrement, uploadSize << 1);
 
         if (increment < uploadSize) {
             throw new RuntimeException(String.format("Size increment %d < %d (Upload size)", increment, uploadSize));
         }
 
-        int newSize = oldSize + increment;
+        int newSize = Math.addExact(oldSize, increment);
+        Buffer dst = allocateBuffer(newSize);
+        if (usage == Usage.MAPPED_INDEX) {
+            // The current draw can use the new buffer immediately. Keep old bindings alive until the fence.
+            MemoryUtil.memCopy(buffer.getDataPtr(), dst.getDataPtr(), oldSize);
+        } else {
+            UploadManager.INSTANCE.copyBuffer(this.buffer, dst);
+        }
         this.size = newSize;
-        Buffer dst = this.allocateBuffer();
-        UploadManager.INSTANCE.copyBuffer(this.buffer, dst);
         this.buffer.scheduleFree();
         this.buffer = dst;
 
@@ -335,13 +374,6 @@ public class AreaBuffer {
     }
 
     public enum Usage {
-        VERTEX(0),
-        INDEX(1);
-
-        final int usage;
-
-        Usage(int usage) {
-            this.usage = usage;
-        }
+        VERTEX, INDEX, MAPPED_INDEX
     }
 }

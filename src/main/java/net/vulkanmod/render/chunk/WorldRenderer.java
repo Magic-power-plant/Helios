@@ -439,12 +439,17 @@ public class WorldRenderer {
 
         this.sortTranslucentSections(camX, camY, camZ);
 
+        // Match the view used by the area origin push constants, including secondary views.
+        Vec3 view = cameraPos != null && cameraPos.x == camX && cameraPos.y == camY && cameraPos.z == camZ
+                ? cameraPos : new Vec3(camX, camY, camZ);
+
         ProfilerFiller mcProfiler = this.minecraft.getProfiler();
         mcProfiler.push("render_" + renderType);
 
         final boolean isTranslucent = renderType == TerrainRenderType.TRANSLUCENT
                 || renderType == TerrainRenderType.WATER;
         final boolean indirectDraw = this.shouldUseIndirectDraw();
+        final boolean directional = !isTranslucent && SharedRenderSettings.backFaceCulling();
         Set<TerrainRenderType> allowedRenderTypes = Initializer.CONFIG.uniqueOpaqueLayer
                 ? TerrainRenderType.COMPACT_RENDER_TYPES : TerrainRenderType.SEMI_COMPACT_RENDER_TYPES;
         ChunkCuller.Batch gpuBatch = null;
@@ -457,7 +462,7 @@ public class WorldRenderer {
         boolean cpuTrial = CPU_INDIRECT && firstView && chunkCuller == null && Initializer.CONFIG.indirectDraw
                 && DeviceManager.device.isDrawIndirectSupported() && indirectFrame == Renderer.getInstance().getFrameSerial();
         if (chunkCuller != null && Initializer.CONFIG.indirectDraw && firstView) {
-            gpuBatch = chunkCuller.prepare(sectionGraph, cameraPos, renderType, SharedRenderSettings.backFaceCulling());
+            gpuBatch = chunkCuller.prepare(sectionGraph, view, renderType, directional);
         }
 
         if (!isTranslucent) {
@@ -533,19 +538,21 @@ public class WorldRenderer {
                     submittedAreas++;
                     submittedSections += queue.size();
 
-                    drawBuffers.bindBuffers(Renderer.getCommandBuffer(), pipeline, renderType, camX, camY, camZ);
+                    boolean useSides = drawBuffers.usesSideIndices(renderType, directional);
+                    if (useSides && gpuBatch == null) drawBuffers.prepareSideDraws(queue, view);
+                    drawBuffers.bindBuffers(Renderer.getCommandBuffer(), pipeline, renderType, camX, camY, camZ, useSides);
                     renderer.uploadAndBindUBOs(pipeline);
 
                     if (gpuBatch != null && drawBuffers.opaqueBindingMatches(renderType))
                         gpuBatch.draw(chunkArea.index);
                     else if (cpuTrial) {
-                        if (!drawBuffers.tryReadyIndirect(cameraPos, indirectBuffers[currentFrame], queue, renderType)) {
-                            drawBuffers.buildDrawBatchesDirect(cameraPos, queue, renderType);
+                        if (!drawBuffers.tryReadyIndirect(view, indirectBuffers[currentFrame], queue, renderType)) {
+                            drawBuffers.buildDrawBatchesDirect(view, queue, renderType);
                         }
                     } else if (indirectDraw)
-                        drawBuffers.buildDrawBatchesIndirect(cameraPos, indirectBuffers[currentFrame], queue, renderType);
+                        drawBuffers.buildDrawBatchesIndirect(view, indirectBuffers[currentFrame], queue, renderType);
                     else
-                        drawBuffers.buildDrawBatchesDirect(cameraPos, queue, renderType);
+                        drawBuffers.buildDrawBatchesDirect(view, queue, renderType);
                 }
             }
             } finally {

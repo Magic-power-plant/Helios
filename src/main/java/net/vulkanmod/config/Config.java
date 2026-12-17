@@ -13,6 +13,7 @@ import java.lang.reflect.Modifier;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Collections;
+import java.util.List;
 
 public class Config {
     public VideoModeSet.VideoMode videoMode = VideoModeManager.getFirstAvailable().getVideoMode();
@@ -27,7 +28,8 @@ public class Config {
 
     public int ambientOcclusion = 1;
     public int frameQueueSize = 2;
-    /** Zero selects the surface default. Four requests at least four images where supported. */
+    /** Zero selects the surface default. Positive choices request a minimum where supported. */
+    private static final List<Integer> SWAPCHAIN_IMAGE_COUNTS = List.of(0, 4, 6);
     public int swapchainImages = 0;
     public int builderThreads = 0;
 
@@ -55,6 +57,10 @@ public class Config {
 
     private static Path CONFIG_PATH;
 
+    public static Integer[] swapchainImageChoices() {
+        return SWAPCHAIN_IMAGE_COUNTS.toArray(Integer[]::new);
+    }
+
     private static final Gson GSON = new GsonBuilder()
             .setPrettyPrinting()
             .excludeFieldsWithModifiers(Modifier.PRIVATE)
@@ -71,7 +77,9 @@ public class Config {
                     root = JsonParser.parseString(root.getAsString());
                 }
                 config = GSON.fromJson(root, Config.class);
-                if (config != null && config.swapchainImages != 4) config.swapchainImages = 0;
+                if (config != null && !SWAPCHAIN_IMAGE_COUNTS.contains(config.swapchainImages)) {
+                    config.swapchainImages = 0;
+                }
             }
             catch (IOException | JsonParseException exception) {
                 throw new RuntimeException(exception.getMessage());

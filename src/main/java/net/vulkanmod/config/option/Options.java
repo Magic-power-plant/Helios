@@ -403,7 +403,7 @@ public abstract class Options {
                                 .setTooltip(Component.translatable("vulkanmod.options.frameQueue.tooltip"))
                                 .markSharedWithEmbeddium()),
                         vulkanOnly(new CyclingOption<>(Component.translatable("vulkanmod.options.swapchainImages"),
-                                        new Integer[]{0, 4},
+                                        Config.swapchainImageChoices(),
                                         value -> {
                                             config.swapchainImages = value;
                                             Renderer.scheduleSwapChainUpdate();

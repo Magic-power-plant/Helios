@@ -54,7 +54,7 @@ isolatedJUnitSuite('terrainVertex', ['**/TerrainVertexTest.class'], javaTree('te
         mainSource.output + mainSource.compileClasspath, mainSource.output + mainSource.runtimeClasspath)
 
 isolatedJUnitSuite('chunkCulling', ['**/ChunkCullingProtocolTest.class', '**/DeferredRebuildTest.class', '**/SectionTaskQueueTest.class',
-        '**/VanillaCubeTest.class', '**/TerrainCommandsTest.class'],
+        '**/VanillaCubeTest.class', '**/TerrainCommandsTest.class', '**/OrderedSideCullingTest.class'],
         javaTree('tests/chunk-culling'),
         mainSource.output + mainSource.compileClasspath, mainSource.output + mainSource.runtimeClasspath)
 

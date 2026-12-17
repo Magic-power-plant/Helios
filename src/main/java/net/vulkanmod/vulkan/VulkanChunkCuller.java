@@ -162,17 +162,24 @@ public final class VulkanChunkCuller extends ChunkCuller {
                 var area = areas.next();
                 starts[area.index] = commands;
                 counts[area.index] = 0;
-                if (area.getDrawBuffers().getAreaBuffer(layer) == null) continue;
+                var buffers = area.getDrawBuffers();
+                if (buffers.getAreaBuffer(layer) == null) continue;
+                boolean merged = buffers.usesSideIndices(layer, directional);
+                if (merged) buffers.prepareSideDraws(area.cullingCandidates(), camera);
                 for (var iterator = area.cullingCandidates().iterator(); iterator.hasNext(); ) {
                     var section = iterator.next();
                     int mask = section.drawableFaces(layer);
                     if (!directional) mask &= UNDEFINED_BIT;
+                    if (merged && mask != 0) {
+                        // The merged stream already includes the facing test. GPU frustum rejection still applies.
+                        mask = DrawBuffers.sideDraw(section).getIndexCount() == 0 ? 0 : UNDEFINED_BIT;
+                    }
                     if (mask == 0) continue;
                     cpuVisible[sections] = section.getLastFrame2() == graph.getLastFrame();
                     int base = frustum.writeSection(data, sections++, section.xOffset, section.yOffset, section.zOffset, mask, commands);
                     for (int faces = mask; faces != 0; faces &= faces - 1) {
                         int face = Integer.numberOfTrailingZeros(faces);
-                        var draw = section.getDrawParameters(layer, face);
+                        var draw = merged ? DrawBuffers.sideDraw(section) : section.getDrawParameters(layer, face);
                         writeFace(data, base, face, draw.getIndexCount(), draw.getFirstIndex(), draw.getVertexOffset(), draw.getBaseInstance());
                         commands++;
                     }

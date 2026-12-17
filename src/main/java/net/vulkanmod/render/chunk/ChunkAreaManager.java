@@ -237,6 +237,12 @@ public class ChunkAreaManager {
                     ibUsed += indexBuffer.getUsed();
                     frag += indexBuffer.fragmentation();
                 }
+                var sideIndices = drawBuffers.getSideIndexBuffer();
+                if (sideIndices != null) {
+                    ibSize += sideIndices.getSize();
+                    ibUsed += sideIndices.getUsed();
+                    frag += sideIndices.fragmentation();
+                }
 
                 count++;
             }

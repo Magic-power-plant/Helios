@@ -1,6 +1,7 @@
 package net.vulkanmod.render.chunk.buffer;
 
 import net.minecraft.world.phys.Vec3;
+import net.vulkanmod.config.SharedRenderSettings;
 import net.vulkanmod.dev.PerformanceProbe;
 import net.vulkanmod.render.PipelineManager;
 import net.vulkanmod.render.chunk.ChunkArea;
@@ -49,6 +50,9 @@ public class DrawBuffers {
     private int boundIndexType;
     private boolean allocated = false;
     AreaBuffer indexBuffer;
+    private AreaBuffer.MappedIndices sideIndices;
+    private int sideIndexSize = INDEX_SIZE;
+    private boolean boundSides;
     private final EnumMap<TerrainRenderType, AreaBuffer> vertexBuffers = new EnumMap<>(TerrainRenderType.class);
 
     public DrawBuffers(int index, Vector3i origin, int minHeight) {
@@ -93,93 +97,130 @@ public class DrawBuffers {
             return;
         }
 
-        int oldOffset = -1;
-        int totalSize = 0;
-        for (int i = 0; i < QuadFacing.COUNT; i++) {
-            DrawParameters drawParameters = section.getDrawParameters(renderType, i);
-            if (oldOffset == -1 && drawParameters.vertexOffset != -1) {
-                oldOffset = drawParameters.vertexOffset;
-            }
-
-            var vertexBuffer = vertexBuffers[i];
-            if (vertexBuffer != null) {
-                if (vertexBuffer.remaining() % (4 * buffer.vertexSize()) != 0) {
-                    throw new IllegalArgumentException("Terrain upload is not quad-aligned");
-                }
-                totalSize += vertexBuffer.remaining();
-            }
-        }
-
-        if (totalSize == 0 && buffer.autoIndices) {
-            AreaBuffer existingBuffer = this.getAreaBuffer(renderType);
-            if (existingBuffer != null && oldOffset != -1) {
-                existingBuffer.freeSegment(oldOffset);
-            }
-
-            for (int i = 0; i < QuadFacing.COUNT; i++) {
-                section.getDrawParameters(renderType, i).set(0, -1, -1, 0);
-                section.setDrawable(renderType, i, false);
-            }
-
+        if (!buffer.hasGeometry()) {
+            section.resetDrawParameters(renderType);
             return;
         }
 
-        AreaBuffer areaBuffer = null;
-        AreaBuffer.Segment sharedSegment = null;
-        if (totalSize > 0) {
-            areaBuffer = this.getAreaBufferOrAlloc(renderType);
-            areaBuffer.freeSegment(oldOffset);
-            sharedSegment = areaBuffer.allocateSegment(totalSize);
+        int stride = buffer.vertexSize();
+        int totalSize = 0;
+        int[] vertexCounts = new int[QuadFacing.COUNT];
+        for (int i = 0; i < QuadFacing.COUNT; i++) {
+            ByteBuffer vertices = vertexBuffers[i];
+            if (vertices == null) continue;
+            if (vertices.remaining() % (4 * stride) != 0) {
+                throw new IllegalArgumentException("Terrain upload is not quad-aligned");
+            }
+            vertexCounts[i] = vertices.remaining() / stride;
+            totalSize = Math.addExact(totalSize, vertices.remaining());
         }
 
-        int uploadOffset = 0;
-
-        for (int i = 0; i < QuadFacing.COUNT; i++) {
-            DrawParameters drawParameters = section.getDrawParameters(renderType, i);
-            int vertexOffset = -1;
-            int firstIndex = -1;
-            int indexCount = 0;
-
-            var vertexBuffer = vertexBuffers[i];
-
-            if (vertexBuffer != null) {
-                areaBuffer.upload(sharedSegment, vertexBuffer, uploadOffset);
-                vertexOffset = (sharedSegment.offset + uploadOffset) / buffer.vertexSize();
-                uploadOffset += vertexBuffer.remaining();
-
-                indexCount = vertexBuffer.remaining() / buffer.vertexSize() / 4 * 6;
+        AreaBuffer area = getAreaBufferOrAlloc(renderType);
+        AreaBuffer.Segment segment = area.allocateSegment(totalSize);
+        int startVertex = segment.offset / stride;
+        int baseInstance = encodeSectionOffset(section.xOffset(), section.yOffset(), section.zOffset());
+        int firstIndex = -1;
+        int offset = 0;
+        OrderedSideCulling sides;
+        boolean compact = renderType == TerrainRenderType.CUTOUT_MIPPED
+                && encoding == TerrainGeometryEncoding.COMPACT_SHORT_XYZ;
+        try {
+            sides = compact && buffer.autoIndices && SharedRenderSettings.backFaceCulling()
+                    ? new OrderedSideCulling(vertexBuffers[UNDEFINED_FACING_IDX], vertexCounts, startVertex, baseInstance)
+                    : null;
+            for (int i = 0; i < QuadFacing.COUNT; i++) {
+                ByteBuffer vertices = vertexBuffers[i];
+                if (vertexCounts[i] == 0) continue;
+                area.upload(segment, vertices, offset);
+                offset += vertices.remaining();
+                if (i != UNDEFINED_FACING_IDX || buffer.autoIndices) {
+                    Renderer.getDrawer().getQuadsIndexBuffer().checkCapacity(vertexCounts[i]);
+                }
             }
-
-            if (i == UNDEFINED_FACING_IDX && !buffer.autoIndices) {
+            if (!buffer.autoIndices) {
                 if (this.indexBuffer == null) {
                     this.indexBuffer = new AreaBuffer(AreaBuffer.Usage.INDEX, 60000, INDEX_SIZE);
                 }
-
-                int oldIndexOffset = drawParameters.firstIndex > 0 ? drawParameters.firstIndex : -1;
-                AreaBuffer.Segment segment = this.indexBuffer.upload(buffer.getIndexBuffer(), oldIndexOffset, drawParameters);
-                firstIndex = segment.offset / INDEX_SIZE;
-            } else if (vertexBuffer != null) {
-                Renderer.getDrawer().getQuadsIndexBuffer().checkCapacity(vertexBuffer.remaining() / buffer.vertexSize());
+                DrawParameters draw = section.getDrawParameters(renderType, UNDEFINED_FACING_IDX);
+                int oldIndexOffset = draw.firstIndex > 0 ? draw.firstIndex : -1;
+                firstIndex = this.indexBuffer.upload(buffer.getIndexBuffer(), oldIndexOffset, draw).offset / INDEX_SIZE;
             }
-
-            int committedFirstIndex = firstIndex;
-            int committedVertexOffset = vertexOffset;
-            int committedIndexCount = indexCount;
-            int committedFacing = i;
-            int committedBaseInstance = vertexBuffer != null
-                    ? encodeSectionOffset(section.xOffset(), section.yOffset(), section.zOffset())
-                    : 0;
-            SectionUploadState uploadState = SectionUploadState.capture(section, false);
-            pendingTransfers++;
-            UploadManager.INSTANCE.addCompletionCallback(() -> {
-                pendingTransfers--;
-                if (uploadState.matches(section)) {
-                    drawParameters.set(committedIndexCount, committedFirstIndex, committedVertexOffset, committedBaseInstance);
-                    section.setDrawable(renderType, committedFacing, committedIndexCount > 0);
-                }
-            });
+        } catch (RuntimeException | Error failure) {
+            area.freeSegment(startVertex);
+            throw failure;
         }
 
+        // Publish the side classification only with the matching vertex allocation.
+        int totalVertices = totalSize / stride;
+        int committedFirstIndex = firstIndex;
+        SectionUploadState uploadState = SectionUploadState.capture(section, false);
+        pendingTransfers++;
+        UploadManager.INSTANCE.addCompletionCallback(() -> {
+            pendingTransfers--;
+            if (!uploadState.matches(section) || getAreaBuffer(renderType) != area) {
+                area.freeSegment(startVertex);
+                return;
+            }
+            if (compact) {
+                // All draws in an area must use the same index binding. Settings changes rebuild the areas.
+                if (sides == null) {
+                    sideIndexSize = 0;
+                } else if (sideIndexSize != 0 && totalVertices > AutoIndexBuffer.U16_MAX_VERTEX_COUNT) {
+                    sideIndexSize = Integer.BYTES;
+                }
+            }
+            int vertex = startVertex;
+            int previousStart = -1;
+            for (int i = 0; i < QuadFacing.COUNT; i++) {
+                DrawParameters draw = section.getDrawParameters(renderType, i);
+                if (previousStart == -1) previousStart = draw.vertexOffset;
+                int count = vertexCounts[i];
+                boolean undefined = i == UNDEFINED_FACING_IDX;
+                draw.set(count / 4 * 6, undefined ? committedFirstIndex : -1,
+                        count == 0 ? -1 : vertex, count == 0 ? 0 : baseInstance);
+                if (undefined) draw.side = sides;
+                section.setDrawable(renderType, i, count > 0);
+                vertex += count;
+            }
+            area.freeSegment(previousStart);
+        });
+    }
+
+    public boolean usesSideIndices(TerrainRenderType layer, boolean directional) {
+        return directional && layer == TerrainRenderType.CUTOUT_MIPPED && sideIndexSize != 0
+                && encoding == TerrainGeometryEncoding.COMPACT_SHORT_XYZ;
+    }
+
+    /** Finish all allocations before binding. Growth can replace the area's VkBuffer. */
+    public void prepareSideDraws(StaticQueue<RenderSection> queue, Vec3 camera) {
+        if (sideIndices == null || sideIndices.indexSize() != sideIndexSize) {
+            var replacement = new AreaBuffer.MappedIndices(sideIndexSize);
+            if (sideIndices != null) sideIndices.freeBuffer();
+            sideIndices = replacement;
+        }
+        for (var iterator = queue.iterator(false); iterator.hasNext(); ) {
+            RenderSection section = iterator.next();
+            int drawable = section.drawableFaces(TerrainRenderType.CUTOUT_MIPPED);
+            if (drawable == 0) continue;
+            OrderedSideCulling sides = section.getDrawParameters(TerrainRenderType.CUTOUT_MIPPED, UNDEFINED_FACING_IDX).side;
+            int visible = getMask(camera, section) & drawable;
+            int mask = OrderedSideCulling.mask(camera.x, camera.z, section.xOffset, section.zOffset);
+            int selection = sides.selection(visible, mask);
+            boolean changed = sides.update(sideIndices, selection);
+            if (PerformanceProbe.ENABLED && PerformanceProbe.DETAIL) {
+                int skipped = sides.skippedIndices(selection);
+                if (skipped > 0) PerformanceProbe.count(PerformanceProbe.Count.SIDE_HITS);
+                PerformanceProbe.count(PerformanceProbe.Count.SIDE_SKIPPED_INDICES, skipped);
+                if (changed) {
+                    PerformanceProbe.count(PerformanceProbe.Count.SIDE_UPDATES);
+                    PerformanceProbe.count(PerformanceProbe.Count.SIDE_INDEX_BYTES, (long) sides.draw.indexCount * sideIndexSize);
+                }
+            }
+        }
+    }
+
+    public static DrawParameters sideDraw(RenderSection section) {
+        return section.getDrawParameters(TerrainRenderType.CUTOUT_MIPPED, UNDEFINED_FACING_IDX).side.draw;
     }
 
     private AreaBuffer getAreaBufferOrAlloc(TerrainRenderType renderType) {
@@ -237,7 +278,7 @@ public class DrawBuffers {
             PerformanceProbe.count(PerformanceProbe.Count.INDIRECT_BINDING_CHANGED);
             return false;
         }
-        long upperBound = (long) queue.size() * QuadFacing.COUNT * TerrainCommands.STRIDE;
+        long upperBound = (long) queue.size() * (boundSides ? 1 : QuadFacing.COUNT) * TerrainCommands.STRIDE;
         if (queue.size() > ChunkAreaManager.AREA_SIZE || !buffer.type.mappable()
                 || upperBound > buffer.getBufferSize() - buffer.getUsedBytes()) {
             PerformanceProbe.count(PerformanceProbe.Count.INDIRECT_CAPACITY);
@@ -249,7 +290,7 @@ public class DrawBuffers {
     }
 
     public boolean opaqueBindingMatches(TerrainRenderType layer) {
-        IndexBuffer index = Renderer.getDrawer().getQuadsIndexBuffer().getIndexBuffer();
+        IndexBuffer index = boundSides ? sideIndices.indices() : Renderer.getDrawer().getQuadsIndexBuffer().getIndexBuffer();
         return boundVertex != 0 && boundVertex == getAreaBuffer(layer).getId()
                 && boundIndex != 0 && boundIndex == index.getId()
                 && boundIndexOffset == index.getOffset() && boundIndexType == index.indexType.value;
@@ -257,19 +298,19 @@ public class DrawBuffers {
 
     public void buildDrawBatchesIndirect(Vec3 cameraPos, IndirectBuffer indirectBuffer, StaticQueue<RenderSection> queue, TerrainRenderType terrainRenderType) {
         boolean sorted = terrainRenderType == TerrainRenderType.TRANSLUCENT || terrainRenderType == TerrainRenderType.WATER;
-        boolean directional = !sorted && net.vulkanmod.config.SharedRenderSettings.backFaceCulling();
+        boolean directional = !sorted && SharedRenderSettings.backFaceCulling();
         int capacity = Renderer.getDrawer().getQuadsIndexBuffer().quadIndexCapacity();
         COMMANDS.begin(capacity);
         int ranges = 0;
         long indices = 0;
         for (var iterator = queue.iterator(sorted); iterator.hasNext(); ) {
             RenderSection section = iterator.next();
-            int drawable = section.drawableFaces(terrainRenderType);
-            if (drawable == 0) continue;
-            int mask = directional ? getMask(cameraPos, section) : ChunkCullingProtocol.UNDEFINED_BIT;
+            int remaining = visibleDraws(section, terrainRenderType, cameraPos, directional);
             COMMANDS.beginSection();
-            for (int faces = mask & drawable; faces != 0; faces &= faces - 1) {
-                DrawParameters draw = section.getDrawParameters(terrainRenderType, Integer.numberOfTrailingZeros(faces));
+            for (int faces = remaining; faces != 0; faces &= faces - 1) {
+                int face = Integer.numberOfTrailingZeros(faces);
+                DrawParameters draw = selectDraw(section, terrainRenderType, face);
+                if (draw.indexCount == 0) continue;
                 COMMANDS.append(draw);
                 if (PerformanceProbe.ENABLED && PerformanceProbe.DETAIL) {
                     ranges++;
@@ -277,7 +318,8 @@ public class DrawBuffers {
                 }
                 if (net.vulkanmod.dev.IceWaterProbe.ACTIVE) {
                     net.vulkanmod.dev.IceWaterProbe.submission(section, terrainRenderType, COMMANDS.count() - 1,
-                            sorted, getMask(cameraPos, section), draw, getAreaBuffer(terrainRenderType), this.indexBuffer,
+                            sorted, getMask(cameraPos, section), draw, getAreaBuffer(terrainRenderType),
+                            boundSides ? sideIndices : this.indexBuffer,
                             directional ? "indirect_directional" : "indirect_sorted");
                 }
             }
@@ -300,10 +342,12 @@ public class DrawBuffers {
         var verifier = new TerrainCommands.Verifier(buffer.getDataPtr() + buffer.getOffset(), count, capacity);
         for (var iter = queue.iterator(false); iter.hasNext(); ) {
             RenderSection section = iter.next();
-            int mask = directional ? getMask(camera, section) : ChunkCullingProtocol.UNDEFINED_BIT;
-            for (int faces = mask & section.drawableFaces(layer); faces != 0; faces &= faces - 1) {
+            int remaining = visibleDraws(section, layer, camera, directional);
+            for (int faces = remaining; faces != 0; faces &= faces - 1) {
                 int face = Integer.numberOfTrailingZeros(faces);
-                if (!verifier.matches(section.getDrawParameters(layer, face))) {
+                DrawParameters draw = selectDraw(section, layer, face);
+                if (draw.indexCount == 0) continue;
+                if (!verifier.matches(draw)) {
                     PerformanceProbe.count(PerformanceProbe.Count.COMMAND_MISMATCHES);
                     throw new IllegalStateException("Invalid quad stream in " + layer + " face " + face);
                 }
@@ -344,7 +388,7 @@ public class DrawBuffers {
                 || terrainRenderType == TerrainRenderType.WATER;
         // Keep the directional-bucket visibility mask authoritative; translucent
         // WATER/TRANSLUCENT retains its sorted/undefined path below.
-        boolean backFaceCulling = net.vulkanmod.config.SharedRenderSettings.backFaceCulling() && !isTranslucent;
+        boolean backFaceCulling = SharedRenderSettings.backFaceCulling() && !isTranslucent;
 
         VkCommandBuffer commandBuffer = Renderer.getCommandBuffer();
         int drawCount = 0;
@@ -352,17 +396,16 @@ public class DrawBuffers {
         if (backFaceCulling) {
             for (var iterator = queue.iterator(false); iterator.hasNext(); ) {
                 final RenderSection section = iterator.next();
-                int drawable = section.drawableFaces(terrainRenderType);
-                if (drawable == 0) continue;
-                int mask = getMask(cameraPos, section);
-
-                for (int faces = mask & drawable; faces != 0; faces &= faces - 1) {
+                int remaining = visibleDraws(section, terrainRenderType, cameraPos, true);
+                for (int faces = remaining; faces != 0; faces &= faces - 1) {
                     int i = Integer.numberOfTrailingZeros(faces);
-                    DrawParameters drawParameters = section.getDrawParameters(terrainRenderType, i);
+                    DrawParameters drawParameters = selectDraw(section, terrainRenderType, i);
+                    if (drawParameters.indexCount == 0) continue;
 
                     if (net.vulkanmod.dev.IceWaterProbe.ACTIVE) {
                         net.vulkanmod.dev.IceWaterProbe.submission(section, terrainRenderType, drawCount,
-                                false, mask, drawParameters, this.getAreaBuffer(terrainRenderType), this.indexBuffer, "direct_directional");
+                                false, getMask(cameraPos, section), drawParameters, this.getAreaBuffer(terrainRenderType),
+                                boundSides ? sideIndices : this.indexBuffer, "direct_directional");
                     }
 
                     PerformanceProbe.count(PerformanceProbe.Count.OPAQUE_INDICES, drawParameters.indexCount);
@@ -399,12 +442,25 @@ public class DrawBuffers {
         }
     }
 
+    private int visibleDraws(RenderSection section, TerrainRenderType layer, Vec3 camera, boolean directional) {
+        int drawable = section.drawableFaces(layer);
+        if (drawable == 0) return 0;
+        if (boundSides) return ChunkCullingProtocol.UNDEFINED_BIT;
+        return drawable & (directional ? getMask(camera, section) : ChunkCullingProtocol.UNDEFINED_BIT);
+    }
+
+    private DrawParameters selectDraw(RenderSection section, TerrainRenderType layer, int face) {
+        return boundSides ? sideDraw(section) : section.getDrawParameters(layer, face);
+    }
+
     private int getMask(Vec3 camera, RenderSection section) {
         return ChunkCullingProtocol.visibleFaces(camera.x, camera.y, camera.z,
                 section.xOffset, section.yOffset, section.zOffset);
     }
 
-    public void bindBuffers(VkCommandBuffer commandBuffer, Pipeline pipeline, TerrainRenderType terrainRenderType, double camX, double camY, double camZ) {
+    public void bindBuffers(VkCommandBuffer commandBuffer, Pipeline pipeline, TerrainRenderType terrainRenderType,
+                            double camX, double camY, double camZ, boolean useSides) {
+        boundSides = useSides;
         if (net.vulkanmod.dev.IceWaterProbe.ACTIVE) {
             net.vulkanmod.dev.IceWaterProbe.areaOrigin(this, terrainRenderType, camX, camY, camZ);
         }
@@ -423,14 +479,13 @@ public class DrawBuffers {
                 net.vulkanmod.dev.IceWaterProbe.binding(this, terrainRenderType, this.indexBuffer.getId(), "sorted");
             }
         } else {
-            AutoIndexBuffer autoIndexBuffer = Renderer.getDrawer().getQuadsIndexBuffer();
-            IndexBuffer indexBuffer = autoIndexBuffer.getIndexBuffer();
+            IndexBuffer indexBuffer = useSides ? sideIndices.indices() : Renderer.getDrawer().getQuadsIndexBuffer().getIndexBuffer();
             boundIndex = indexBuffer.getId();
             boundIndexOffset = indexBuffer.getOffset();
             boundIndexType = indexBuffer.indexType.value;
             vkCmdBindIndexBuffer(commandBuffer, boundIndex, boundIndexOffset, boundIndexType);
             if (net.vulkanmod.dev.IceWaterProbe.ACTIVE) {
-                net.vulkanmod.dev.IceWaterProbe.binding(this, terrainRenderType, indexBuffer.getId(), "automatic");
+                net.vulkanmod.dev.IceWaterProbe.binding(this, terrainRenderType, boundIndex, useSides ? "side" : "automatic");
             }
         }
     }
@@ -447,6 +502,10 @@ public class DrawBuffers {
             this.indexBuffer.freeBuffer();
         }
         this.indexBuffer = null;
+        if (sideIndices != null) sideIndices.freeBuffer();
+        sideIndices = null;
+        sideIndexSize = INDEX_SIZE;
+        boundSides = false;
 
         this.allocated = false;
     }
@@ -467,11 +526,16 @@ public class DrawBuffers {
         return this.indexBuffer;
     }
 
+    public AreaBuffer getSideIndexBuffer() {
+        return sideIndices;
+    }
+
     public static class DrawParameters {
         int indexCount = 0;
         int firstIndex = -1;
         int vertexOffset = -1;
         int baseInstance;
+        private transient OrderedSideCulling side;
 
         public int getIndexCount() {
             return indexCount;
@@ -490,6 +554,10 @@ public class DrawBuffers {
         }
 
         void set(int indexCount, int firstIndex, int vertexOffset, int baseInstance) {
+            if (side != null) {
+                side.release();
+                side = null;
+            }
             this.indexCount = indexCount;
             this.firstIndex = firstIndex;
             this.vertexOffset = vertexOffset;
@@ -502,10 +570,7 @@ public class DrawBuffers {
                 areaBuffer.freeSegment(this.vertexOffset);
             }
 
-            this.indexCount = 0;
-            this.firstIndex = -1;
-            this.vertexOffset = -1;
-            this.baseInstance = 0;
+            set(0, -1, -1, 0);
         }
     }
 

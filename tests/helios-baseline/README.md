@@ -58,6 +58,8 @@ run/helios-baseline/<Run>/
 
 ## Vulkan 帧计时
 
+[第二轮帧耗时实验](GPU-SCHEDULING-2026-12-17.md) 记录了 Windows GPU 调度与 40 ms 长帧的关联、交换链和帧末拷贝对照，以及保持侧面绘制顺序的地形剔除实验。
+
 `-FrameTiming` 只采集帧边界与主通道。`-TerrainProfile` 还会采集逐绘制指标、地形分段和区段图计数器。下面三组运行分别对照帧队列长度和呈现模式。
 
 ```powershell
@@ -68,7 +70,7 @@ run/helios-baseline/<Run>/
 
 队列长度可选 2–5，默认 2。呈现模式可选 `auto`、`immediate`、`mailbox`、`fifo`。显式指定模式会启用计时并校验实际模式，驱动回退时该轮对照失败。普通 JFR 分配对照使用默认 `auto`，单独运行 `-Jfr`。
 
-交换链图像数独立于帧队列。游戏内在「其他」页选择「交换链图像数」，配置文件 `vulkanmod_settings.json` 中 `swapchainImages` 为 0 时自动选择表面最小值加一，为 4 时请求两者中的较大值。非零表面上限会限制请求。基准参数 `-SwapchainImages auto` 或 `-SwapchainImages 4` 可单独使用，记录 `requestedSwapchainImages` 和实际 `swapchainImages`。基准会拒绝将受限至三张的请求计入四张实验。
+交换链图像数独立于帧队列。游戏内在「其他」页选择「交换链图像数」。配置文件 `vulkanmod_settings.json` 中 `swapchainImages` 为 0 时自动选择表面最小值加一，为 4 或 6 时取自动值与指定值中的较大值。非零表面上限会限制请求。基准参数 `-SwapchainImages` 可单独使用，支持 `auto`、`4` 和 `6`，记录请求值 `requestedSwapchainImages` 与实际值 `swapchainImages`。若表面上限低于指定值，基准会拒绝该轮。参见 [Radeon 780M 的帧耗时与 P95 对照](FRAME-TIME-2026-12-17-e1fa6f7.md)。
 
 ```powershell
 $trial = Get-Date -Format 'yyyyMMdd-HHmmss'

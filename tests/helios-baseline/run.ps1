@@ -17,7 +17,7 @@ param(
     [switch]$FrameSyncStress,
     [ValidateRange(2, 5)]
     [int]$FrameQueueSize = 2,
-    [ValidateSet('auto', '4')]
+    [ValidateSet('auto', '4', '6')]
     [string]$SwapchainImages = 'auto',
     [ValidateSet('auto', 'immediate', 'mailbox', 'fifo')]
     [string]$PresentMode = 'auto',
@@ -86,7 +86,7 @@ if ($Offscreen -and ($PresentMode -ne 'auto' -or $SwapchainImages -ne 'auto')) {
     throw 'Offscreen controls have no presentation mode or swapchain image policy'
 }
 $measureTiming = $FrameTiming -or $TerrainProfile -or $PresentMode -ne 'auto' -or $Offscreen
-$imageCount = if ($SwapchainImages -eq '4') { 4 } else { 0 }
+$imageCount = if ($SwapchainImages -eq 'auto') { 0 } else { [int]$SwapchainImages }
 if ($Backend -ne 'vulkan' -and ($measureTiming -or $PSBoundParameters.ContainsKey('FrameQueueSize') -or $PSBoundParameters.ContainsKey('SwapchainImages'))) {
     throw 'Frame timing, present mode and frame queue experiments require Vulkan'
 }
