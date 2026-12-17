@@ -70,6 +70,12 @@ public class AutoIndexBuffer {
         return this.indexBuffer;
     }
 
+    /** Complete quad patterns in the live buffer, including after promotion to UINT32. */
+    public int quadIndexCapacity() {
+        long bytes = indexBuffer.getUsedBytes() - indexBuffer.getOffset();
+        return (int) (bytes / indexBuffer.indexType.size / 6 * 6);
+    }
+
     public void freeBuffer() {
         this.indexBuffer.scheduleFree();
     }

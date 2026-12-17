@@ -8,6 +8,7 @@ import net.minecraft.client.renderer.ItemBlockRenderTypes;
 import net.minecraft.client.renderer.RenderType;
 import net.minecraft.client.renderer.block.model.BakedQuad;
 import net.minecraft.client.resources.model.BakedModel;
+import net.minecraft.client.resources.model.SimpleBakedModel;
 import net.vulkanmod.integration.minecraft.client.renderer.block.model.BlockStateModel;
 import net.vulkanmod.integration.minecraft.client.renderer.chunk.ChunkSectionLayer;
 import net.minecraft.core.BlockPos;
@@ -23,15 +24,19 @@ import net.vulkanmod.render.chunk.build.light.LightPipeline;
 import net.vulkanmod.render.chunk.build.light.data.QuadLightData;
 import net.vulkanmod.render.chunk.build.thread.BuilderResources;
 import net.vulkanmod.render.chunk.cull.QuadFacing;
+import net.vulkanmod.render.chunk.cull.VanillaCube;
 import net.vulkanmod.render.model.quad.QuadUtils;
 import net.vulkanmod.render.model.quad.ModelQuadView;
 import net.vulkanmod.render.vertex.TerrainBufferBuilder;
 import net.vulkanmod.render.vertex.TerrainBuilder;
+import net.vulkanmod.render.vertex.TerrainGeometryEncoding;
 import net.vulkanmod.render.vertex.TerrainRenderType;
 import net.vulkanmod.vulkan.util.ColorUtil;
 import net.vulkanmod.dev.IceWaterProbe;
 import net.minecraftforge.client.model.data.ModelData;
 import org.joml.Vector3f;
+
+import java.util.WeakHashMap;
 
 @SuppressWarnings("deprecation")
 public class BlockRenderer extends AbstractBlockRenderContext {
@@ -40,6 +45,9 @@ public class BlockRenderer extends AbstractBlockRenderContext {
     private BuilderResources resources;
     private TerrainBuilder terrainBuilder;
     private boolean usingVanillaFallback;
+    // SimpleBakedModel owns fixed quad lists. Keep this cache local to the build worker.
+    private final WeakHashMap<SimpleBakedModel, Boolean> cubeModels = new WeakHashMap<>();
+    private QuadFacing vanillaFacing = QuadFacing.UNDEFINED;
     private BakedModel blockModel;
     private boolean nonEmissive;
     final boolean backFaceCulling = net.vulkanmod.config.SharedRenderSettings.backFaceCulling();
@@ -93,6 +101,7 @@ public class BlockRenderer extends AbstractBlockRenderContext {
             this.renderVanillaModel(bakedModel, blockState);
         } finally {
             this.usingVanillaFallback = false;
+            this.vanillaFacing = QuadFacing.UNDEFINED;
         }
     }
 
@@ -134,9 +143,9 @@ public class BlockRenderer extends AbstractBlockRenderContext {
 
     public void bufferQuad(TerrainBuilder terrainBuilder, TerrainRenderType renderType, Vector3f pos, ModelQuadView quad, QuadLightData quadLightData) {
         terrainBuilder.verifyBlockAttributes(this.blockState, this.blockPos);
-        QuadFacing quadFacing = quad.getQuadFacing();
+        QuadFacing quadFacing = this.usingVanillaFallback ? this.vanillaFacing : quad.getQuadFacing();
 
-        if (this.usingVanillaFallback || renderType == TerrainRenderType.TRANSLUCENT || !this.backFaceCulling) {
+        if (!this.backFaceCulling || renderType == TerrainRenderType.TRANSLUCENT || renderType == TerrainRenderType.WATER) {
             quadFacing = QuadFacing.UNDEFINED;
         }
 
@@ -198,21 +207,41 @@ public class BlockRenderer extends AbstractBlockRenderContext {
             this.terrainBuilder = this.resources.builderPack.builder(terrainRenderType);
             this.terrainBuilder.setBlockAttributes(blockState, this.blockPos);
 
+            boolean cube = canBucketCube(model, vanillaRenderType);
             for (Direction direction : Direction.values()) {
                 if (this.isFaceCulled(direction)) {
                     continue;
                 }
 
                 this.random.setSeed(seed);
+                // Preserve the relative order of side faces and unculled geometry at
+                // equal-depth edges. The two caps surround UNDEFINED in upload order.
+                this.vanillaFacing = cube && direction.getAxis() == Direction.Axis.Y
+                        ? QuadFacing.fromDirection(direction) : QuadFacing.UNDEFINED;
                 this.renderVanillaQuadList(model.getQuads(blockState, direction, this.random, modelData, vanillaRenderType));
             }
 
             this.random.setSeed(seed);
+            this.vanillaFacing = QuadFacing.UNDEFINED;
             this.renderVanillaQuadList(model.getQuads(blockState, null, this.random, modelData, vanillaRenderType));
         }
 
         this.renderType = originalRenderType;
         this.terrainBuilder = originalTerrainBuilder;
+    }
+
+    private boolean canBucketCube(BakedModel model, RenderType layer) {
+        if (!backFaceCulling || model.getClass() != SimpleBakedModel.class
+                || terrainBuilder.geometryEncoding() != TerrainGeometryEncoding.COMPACT_SHORT_XYZ
+                || (layer != RenderType.solid() && layer != RenderType.cutout() && layer != RenderType.cutoutMipped())
+                || !VanillaCube.insideSection(pos)) return false;
+        var simple = (SimpleBakedModel) model;
+        Boolean cube = cubeModels.get(simple);
+        if (cube == null) {
+            cube = VanillaCube.matches(simple, blockState, random);
+            cubeModels.put(simple, cube);
+        }
+        return cube;
     }
 
     private void renderVanillaQuadList(java.util.List<BakedQuad> quads) {

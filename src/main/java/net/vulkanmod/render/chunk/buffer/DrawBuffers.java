@@ -21,7 +21,6 @@ import net.vulkanmod.vulkan.memory.buffer.index.AutoIndexBuffer;
 import net.vulkanmod.vulkan.shader.Pipeline;
 import org.joml.Vector3i;
 import org.lwjgl.system.MemoryStack;
-import org.lwjgl.system.MemoryUtil;
 import org.lwjgl.vulkan.VkCommandBuffer;
 
 import java.nio.ByteBuffer;
@@ -39,11 +38,7 @@ public class DrawBuffers {
     public static final int INDEX_SIZE = Short.BYTES;
     public static final int UNDEFINED_FACING_IDX = QuadFacing.UNDEFINED.ordinal();
     public static final float POS_OFFSET = CustomVertexFormat.getPositionOffset();
-    private static final int CMD_STRIDE = 32;
-    private static final long CMD_BUFFER_PTR = MemoryUtil.nmemAlignedAlloc(
-            CMD_STRIDE,
-            (long) ChunkAreaManager.AREA_SIZE * QuadFacing.COUNT * CMD_STRIDE
-    );
+    private static final TerrainCommands COMMANDS = new TerrainCommands(ChunkAreaManager.AREA_SIZE * QuadFacing.COUNT);
 
     private final Vector3i origin;
     private final int minHeight;
@@ -242,7 +237,7 @@ public class DrawBuffers {
             PerformanceProbe.count(PerformanceProbe.Count.INDIRECT_BINDING_CHANGED);
             return false;
         }
-        long upperBound = (long) queue.size() * QuadFacing.COUNT * CMD_STRIDE;
+        long upperBound = (long) queue.size() * QuadFacing.COUNT * TerrainCommands.STRIDE;
         if (queue.size() > ChunkAreaManager.AREA_SIZE || !buffer.type.mappable()
                 || upperBound > buffer.getBufferSize() - buffer.getUsedBytes()) {
             PerformanceProbe.count(PerformanceProbe.Count.INDIRECT_CAPACITY);
@@ -261,96 +256,64 @@ public class DrawBuffers {
     }
 
     public void buildDrawBatchesIndirect(Vec3 cameraPos, IndirectBuffer indirectBuffer, StaticQueue<RenderSection> queue, TerrainRenderType terrainRenderType) {
-        long bufferPtr = CMD_BUFFER_PTR;
-
-        boolean isTranslucent = terrainRenderType == TerrainRenderType.TRANSLUCENT
-                || terrainRenderType == TerrainRenderType.WATER;
-        // Drawing every directional bucket defeats the RenderType cull contract and lets
-        // opposite faces overlap.  Keep the section visibility mask authoritative.
-        boolean backFaceCulling = net.vulkanmod.config.SharedRenderSettings.backFaceCulling() && !isTranslucent;
-
-        int drawCount = 0;
-
-        if (backFaceCulling) {
-            for (var iterator = queue.iterator(false); iterator.hasNext(); ) {
-                final RenderSection section = iterator.next();
-                int drawable = section.drawableFaces(terrainRenderType);
-                if (drawable == 0) continue;
-                int mask = getMask(cameraPos, section);
-                long ptr = bufferPtr + ((long) drawCount * CMD_STRIDE);
-
-                for (int faces = mask & drawable; faces != 0; faces &= faces - 1) {
-                    int i = Integer.numberOfTrailingZeros(faces);
-                    DrawParameters drawParameters = section.getDrawParameters(terrainRenderType, i);
-                    if (net.vulkanmod.dev.IceWaterProbe.ACTIVE) {
-                        net.vulkanmod.dev.IceWaterProbe.submission(section, terrainRenderType, drawCount,
-                                false, mask, drawParameters, this.getAreaBuffer(terrainRenderType), this.indexBuffer, "indirect_directional");
-                    }
-
-                    MemoryUtil.memPutInt(ptr, drawParameters.indexCount);
-                    MemoryUtil.memPutInt(ptr + 4, 1);
-                    MemoryUtil.memPutInt(ptr + 8, drawParameters.firstIndex == -1 ? 0 : drawParameters.firstIndex);
-                    MemoryUtil.memPutInt(ptr + 12, drawParameters.vertexOffset);
-                    MemoryUtil.memPutInt(ptr + 16, drawParameters.baseInstance);
-
-                    ptr += CMD_STRIDE;
-                    drawCount++;
+        boolean sorted = terrainRenderType == TerrainRenderType.TRANSLUCENT || terrainRenderType == TerrainRenderType.WATER;
+        boolean directional = !sorted && net.vulkanmod.config.SharedRenderSettings.backFaceCulling();
+        int capacity = Renderer.getDrawer().getQuadsIndexBuffer().quadIndexCapacity();
+        COMMANDS.begin(capacity);
+        int ranges = 0;
+        long indices = 0;
+        for (var iterator = queue.iterator(sorted); iterator.hasNext(); ) {
+            RenderSection section = iterator.next();
+            int drawable = section.drawableFaces(terrainRenderType);
+            if (drawable == 0) continue;
+            int mask = directional ? getMask(cameraPos, section) : ChunkCullingProtocol.UNDEFINED_BIT;
+            COMMANDS.beginSection();
+            for (int faces = mask & drawable; faces != 0; faces &= faces - 1) {
+                DrawParameters draw = section.getDrawParameters(terrainRenderType, Integer.numberOfTrailingZeros(faces));
+                COMMANDS.append(draw);
+                if (PerformanceProbe.ENABLED && PerformanceProbe.DETAIL) {
+                    ranges++;
+                    indices += draw.indexCount;
                 }
-            }
-        } else {
-            for (var iterator = queue.iterator(isTranslucent); iterator.hasNext(); ) {
-                final RenderSection section = iterator.next();
-                if ((section.drawableFaces(terrainRenderType) & (1 << UNDEFINED_FACING_IDX)) == 0) continue;
-                DrawParameters drawParameters = section.getDrawParameters(terrainRenderType, UNDEFINED_FACING_IDX);
                 if (net.vulkanmod.dev.IceWaterProbe.ACTIVE) {
-                    net.vulkanmod.dev.IceWaterProbe.submission(section, terrainRenderType, drawCount,
-                            isTranslucent, getMask(cameraPos, section), drawParameters,
-                            this.getAreaBuffer(terrainRenderType), this.indexBuffer, "indirect_sorted");
+                    net.vulkanmod.dev.IceWaterProbe.submission(section, terrainRenderType, COMMANDS.count() - 1,
+                            sorted, getMask(cameraPos, section), draw, getAreaBuffer(terrainRenderType), this.indexBuffer,
+                            directional ? "indirect_directional" : "indirect_sorted");
                 }
-
-                long ptr = bufferPtr + ((long) drawCount * CMD_STRIDE);
-                MemoryUtil.memPutInt(ptr, drawParameters.indexCount);
-                MemoryUtil.memPutInt(ptr + 4, 1);
-                MemoryUtil.memPutInt(ptr + 8, drawParameters.firstIndex == -1 ? 0 : drawParameters.firstIndex);
-                MemoryUtil.memPutInt(ptr + 12, drawParameters.vertexOffset);
-                MemoryUtil.memPutInt(ptr + 16, drawParameters.baseInstance);
-
-                drawCount++;
             }
         }
 
-        if (drawCount == 0) {
-            return;
+        int drawCount = COMMANDS.count();
+        if (drawCount == 0) return;
+        indirectBuffer.recordCopyCmd(COMMANDS.bytes());
+        PerformanceProbe.count(PerformanceProbe.Count.CPU_COMMAND_BYTES, (long) drawCount * TerrainCommands.STRIDE);
+        PerformanceProbe.count(PerformanceProbe.Count.CPU_VISIBLE_RANGES, ranges);
+        PerformanceProbe.count(sorted ? PerformanceProbe.Count.TRANSLUCENT_INDICES : PerformanceProbe.Count.OPAQUE_INDICES, indices);
+        if (PerformanceProbe.active() && !sorted && indirectBuffer.type.mappable()) {
+            verifyCommands(cameraPos, indirectBuffer, queue, terrainRenderType, directional, drawCount, capacity);
         }
-
-        ByteBuffer byteBuffer = MemoryUtil.memByteBuffer(CMD_BUFFER_PTR, drawCount * CMD_STRIDE);
-        indirectBuffer.recordCopyCmd(byteBuffer.position(0));
-        PerformanceProbe.count(PerformanceProbe.Count.CPU_COMMAND_BYTES, (long) drawCount * CMD_STRIDE);
-        if (PerformanceProbe.active() && !isTranslucent && indirectBuffer.type.mappable()) {
-            verifyCommands(cameraPos, indirectBuffer, queue, terrainRenderType, backFaceCulling, drawCount);
-        }
-        drawIndirect(indirectBuffer.getId(), indirectBuffer.getOffset(), drawCount, CMD_STRIDE);
+        drawIndirect(indirectBuffer.getId(), indirectBuffer.getOffset(), drawCount, TerrainCommands.STRIDE);
     }
 
     private void verifyCommands(Vec3 camera, IndirectBuffer buffer, StaticQueue<RenderSection> queue,
-                                TerrainRenderType layer, boolean directional, int expected) {
-        int count = 0;
+                                TerrainRenderType layer, boolean directional, int count, int capacity) {
+        var verifier = new TerrainCommands.Verifier(buffer.getDataPtr() + buffer.getOffset(), count, capacity);
         for (var iter = queue.iterator(false); iter.hasNext(); ) {
             RenderSection section = iter.next();
-            int mask = directional ? getMask(camera, section) : 1 << UNDEFINED_FACING_IDX;
+            int mask = directional ? getMask(camera, section) : ChunkCullingProtocol.UNDEFINED_BIT;
             for (int faces = mask & section.drawableFaces(layer); faces != 0; faces &= faces - 1) {
-                DrawParameters draw = section.getDrawParameters(layer, Integer.numberOfTrailingZeros(faces));
-                long ptr = buffer.getDataPtr() + buffer.getOffset() + (long) count * CMD_STRIDE;
-                if (count >= expected || MemoryUtil.memGetInt(ptr) != draw.indexCount
-                        || MemoryUtil.memGetInt(ptr + 4) != 1 || MemoryUtil.memGetInt(ptr + 8) != Math.max(0, draw.firstIndex)
-                        || MemoryUtil.memGetInt(ptr + 12) != draw.vertexOffset || MemoryUtil.memGetInt(ptr + 16) != draw.baseInstance) {
+                int face = Integer.numberOfTrailingZeros(faces);
+                if (!verifier.matches(section.getDrawParameters(layer, face))) {
                     PerformanceProbe.count(PerformanceProbe.Count.COMMAND_MISMATCHES);
-                    throw new IllegalStateException("Invalid indexed command " + count + " in " + layer);
+                    throw new IllegalStateException("Invalid quad stream in " + layer + " face " + face);
                 }
-                count++;
+            }
+            if (!verifier.atBoundary()) {
+                PerformanceProbe.count(PerformanceProbe.Count.COMMAND_MISMATCHES);
+                throw new IllegalStateException("Indirect command spans sections in " + layer);
             }
         }
-        if (count != expected || !opaqueBindingMatches(layer)) {
+        if (!verifier.complete() || !opaqueBindingMatches(layer)) {
             PerformanceProbe.count(PerformanceProbe.Count.COMMAND_MISMATCHES);
             throw new IllegalStateException("Invalid opaque draw bindings or count in " + layer);
         }
@@ -402,6 +365,7 @@ public class DrawBuffers {
                                 false, mask, drawParameters, this.getAreaBuffer(terrainRenderType), this.indexBuffer, "direct_directional");
                     }
 
+                    PerformanceProbe.count(PerformanceProbe.Count.OPAQUE_INDICES, drawParameters.indexCount);
                     int firstIndex = drawParameters.firstIndex == -1 ? 0 : drawParameters.firstIndex;
                     net.vulkanmod.dev.PerformanceProbe.count(net.vulkanmod.dev.PerformanceProbe.Count.DRAWS);
                     net.vulkanmod.dev.PerformanceProbe.count(net.vulkanmod.dev.PerformanceProbe.Count.DIRECT_DRAW_CALLS);
@@ -423,6 +387,7 @@ public class DrawBuffers {
                             this.getAreaBuffer(terrainRenderType), this.indexBuffer, "direct_sorted");
                 }
 
+                PerformanceProbe.count(isTranslucent ? PerformanceProbe.Count.TRANSLUCENT_INDICES : PerformanceProbe.Count.OPAQUE_INDICES, drawParameters.indexCount);
                 int firstIndex = drawParameters.firstIndex == -1 ? 0 : drawParameters.firstIndex;
                 net.vulkanmod.dev.PerformanceProbe.count(net.vulkanmod.dev.PerformanceProbe.Count.DRAWS);
                 net.vulkanmod.dev.PerformanceProbe.count(net.vulkanmod.dev.PerformanceProbe.Count.DIRECT_DRAW_CALLS);

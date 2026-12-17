@@ -53,7 +53,8 @@ isolatedJUnitSuite('biomeColor', ['**/BiomeColorSamplerTest.class'], [test('biom
 isolatedJUnitSuite('terrainVertex', ['**/TerrainVertexTest.class'], javaTree('tests/terrain-vertex'),
         mainSource.output + mainSource.compileClasspath, mainSource.output + mainSource.runtimeClasspath)
 
-isolatedJUnitSuite('chunkCulling', ['**/ChunkCullingProtocolTest.class', '**/DeferredRebuildTest.class', '**/SectionTaskQueueTest.class'],
+isolatedJUnitSuite('chunkCulling', ['**/ChunkCullingProtocolTest.class', '**/DeferredRebuildTest.class', '**/SectionTaskQueueTest.class',
+        '**/VanillaCubeTest.class', '**/TerrainCommandsTest.class'],
         javaTree('tests/chunk-culling'),
         mainSource.output + mainSource.compileClasspath, mainSource.output + mainSource.runtimeClasspath)
 
