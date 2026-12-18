@@ -9,6 +9,8 @@ param(
     [ValidateRange(1, 100000)]
     [int]$Frames = 0,
     [switch]$Jfr,
+    [switch]$PresentMon,
+    [string]$PresentMonPath = '',
     [switch]$GpuTiming
 )
 $ErrorActionPreference = 'Stop'
@@ -18,6 +20,7 @@ $utf8 = [System.Text.UTF8Encoding]::new($false)
 [Console]::OutputEncoding = $utf8
 $OutputEncoding = $utf8
 $repo = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
+. (Join-Path $PSScriptRoot '../performance/presentmon.ps1')
 $root = Join-Path $repo "run/embeddium-baseline/$Run"
 if ($Frames -eq 0) { $Frames = if ($Jfr) { 20000 } else { 720 } }
 $embeddium = Join-Path $repo 'libs/embeddium-0.3.31+mc1.20.1.jar'
@@ -68,13 +71,22 @@ try {
         $previousErrorActionPreference = $ErrorActionPreference
         try {
             $ErrorActionPreference = 'Continue'
-            & .\gradlew.bat --offline -PglRedirectService=false -PwithCreate=false `
-                -I tests/embeddium-baseline/probe.init.gradle `
-                "-PembeddiumBaselineRun=$Run" "-PembeddiumBaselineRepeat=$repeat" `
-                "-PembeddiumBaselineFrameLimit=$FrameLimit" "-PembeddiumBaselineFrames=$Frames" `
-                "-PembeddiumBaselineJfr=$($Jfr.IsPresent)" "-PembeddiumBaselineGpuTiming=$($GpuTiming.IsPresent)" runEmbeddiumBaseline 2>&1 |
-                Out-File -LiteralPath $log -Encoding UTF8
-            $exitCode = $LASTEXITCODE
+            $gradleArgs = @(
+                '--offline', '-PglRedirectService=false', '-PwithCreate=false',
+                '-I', 'tests/embeddium-baseline/probe.init.gradle',
+                "-PembeddiumBaselineRun=$Run", "-PembeddiumBaselineRepeat=$repeat",
+                "-PembeddiumBaselineFrameLimit=$FrameLimit", "-PembeddiumBaselineFrames=$Frames",
+                "-PembeddiumBaselineJfr=$($Jfr.IsPresent)", "-PembeddiumBaselineGpuTiming=$($GpuTiming.IsPresent)",
+                'runEmbeddiumBaseline'
+            )
+            if ($PresentMon) {
+                $exitCode = Invoke-GradleWithPresentMon -FilePath (Join-Path $repo 'gradlew.bat') `
+                    -ArgumentList $gradleArgs -WorkingDirectory $repo -PidPath (Join-Path $directory 'presentmon.pid') `
+                    -Directory $directory -RepoRoot $repo -SessionName "embeddium-$Run-$repeat" -PresentMonPath $PresentMonPath
+            } else {
+                & .\gradlew.bat @gradleArgs 2>&1 | Out-File -LiteralPath $log -Encoding UTF8
+                $exitCode = $LASTEXITCODE
+            }
         } finally {
             $ErrorActionPreference = $previousErrorActionPreference
         }
@@ -84,6 +96,9 @@ try {
         }
         & "$PSScriptRoot/verify.ps1" -Root $directory -FrameLimit $FrameLimit -Frames $Frames -Jfr $($Jfr.IsPresent) -GpuTiming:$($GpuTiming.IsPresent)
         $capture = Get-Content -Raw -Encoding UTF8 -LiteralPath "$directory/capture.json" | ConvertFrom-Json
+        $presentMonSummary = if ($PresentMon) {
+            Get-Content -Raw -Encoding UTF8 -LiteralPath (Join-Path $directory 'presentmon-summary.json') | ConvertFrom-Json
+        } else { $null }
         $summaries += [ordered]@{
             run = $stage
             summary = $capture.summary
@@ -93,6 +108,7 @@ try {
             entities = $capture.entities
             jfr = $(if ($Jfr) { $capture.jfr } else { $null })
             gpuTiming = $(if ($GpuTiming) { $capture.gpuTiming } else { $null })
+            presentMon = $presentMonSummary
         }
     }
 
@@ -111,6 +127,7 @@ try {
         frameLimit = $FrameLimit
         frames = $Frames
         jfr = $Jfr.IsPresent
+        presentMon = $PresentMon.IsPresent
         gpuTiming = $GpuTiming.IsPresent
         embeddium = [ordered]@{
             version = '0.3.31+mc1.20.1'

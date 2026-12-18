@@ -111,6 +111,7 @@ public final class HeliosBaseline {
             case TITLE -> {
                 if (!(mc.screen instanceof TitleScreen)) return;
                 validateLaunch(mc);
+                PresentMonMarkers.pid(ROOT);
                 if (EXPERIMENT) {
                     Files.writeString(ROOT.resolve("startup.json"), new GsonBuilder().setPrettyPrinting().create().toJson(AtlasTrial.finish()));
                 }
@@ -150,7 +151,10 @@ public final class HeliosBaseline {
                 if (QUEUE_STRESS) stressQueue(mc, frame - WARMUP);
                 if (GRAPH_STRESS) stressGraph(mc, frame - WARMUP);
                 pinCamera(mc);
-                if (frame == WARMUP) JfrRecorder.mark("SAMPLE_START");
+                if (frame == WARMUP) {
+                    JfrRecorder.mark("SAMPLE_START");
+                    PresentMonMarkers.sampleStart(output);
+                }
                 long interval = now - previousFrame;
                 long threadCpu = cpu - previousCpu;
                 long allocated = allocation - previousAllocation;
@@ -160,6 +164,7 @@ public final class HeliosBaseline {
                 if (frame >= WARMUP) samples.add(new Sample(frame - WARMUP, interval, threadCpu, allocated));
                 frame++;
                 if (frame >= WARMUP + SAMPLES) {
+                    PresentMonMarkers.sampleStop(output);
                     evidence.put("jfr", JfrRecorder.stop());
                     if (PerformanceProbe.ENABLED) phase = Phase.DRAIN;
                     else finish(mc);

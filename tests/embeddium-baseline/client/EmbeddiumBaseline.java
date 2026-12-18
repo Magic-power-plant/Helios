@@ -82,6 +82,7 @@ public final class EmbeddiumBaseline {
             case TITLE -> {
                 if (!(mc.screen instanceof TitleScreen)) return;
                 validateLaunch(mc);
+                PresentMonMarkers.pid(ROOT);
                 phase = Phase.LOAD;
                 if (Files.exists(ROOT.resolve("saves").resolve(WORLD).resolve("level.dat"))) {
                     mc.createWorldOpenFlows().loadLevel(mc.screen, WORLD);
@@ -109,7 +110,10 @@ public final class EmbeddiumBaseline {
             }
             case MEASURE -> {
                 pinCamera(mc);
-                if (frame == WARMUP) JfrRecorder.mark("SAMPLE_START");
+                if (frame == WARMUP) {
+                    JfrRecorder.mark("SAMPLE_START");
+                    PresentMonMarkers.sampleStart(ROOT);
+                }
                 long interval = now - previousFrame;
                 long threadCpu = cpu - previousCpu;
                 long allocated = allocation - previousAllocation;
@@ -172,6 +176,7 @@ public final class EmbeddiumBaseline {
 
     private static void finish(Minecraft mc) throws Exception {
         phase = Phase.DONE;
+        PresentMonMarkers.sampleStop(ROOT);
         evidence.put("jfr", JfrRecorder.stop());
         if (GPU_TIMING) evidence.put("gpuTiming", GlGpuTimerProbe.finish());
         var camera = mc.gameRenderer.getMainCamera();

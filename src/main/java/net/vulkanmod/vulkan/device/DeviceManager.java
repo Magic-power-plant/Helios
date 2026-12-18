@@ -652,12 +652,13 @@ public abstract class DeviceManager {
 
     public static void destroy() {
         compressionBCEnabled = compressionETC2Enabled = fillModeNonSolidEnabled = false;
-        graphicsQueue.cleanUp();
-        transferQueue.cleanUp();
+        if (graphicsQueue != null) graphicsQueue.cleanUp();
+        if (transferQueue != null) transferQueue.cleanUp();
         if (computeQueue != null) computeQueue.cleanUp();
         graphicsCompute = false;
 
         vkDestroyDevice(vkDevice, null);
+        vkDevice = null;
         DeviceRequirementRegistry.INSTANCE.shutdown();
     }
 

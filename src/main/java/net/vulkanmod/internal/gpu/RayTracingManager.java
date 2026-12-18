@@ -260,7 +260,7 @@ public final class RayTracingManager {
             throw failure(RayTracingFailure.RESOURCE_NOT_READY,
                     "End or discard renderer command recording before ray tracing teardown");
         }
-        checked(vkDeviceWaitIdle(device()), RayTracingFailure.SHUTDOWN, "Wait for ray tracing teardown");
+        checked(Queue.waitDeviceIdle(device()), RayTracingFailure.SHUTDOWN, "Wait for ray tracing teardown");
         Synchronization.INSTANCE.waitFences();
         draining = true;
         try {
@@ -389,9 +389,7 @@ public final class RayTracingManager {
             checked(vkEndCommandBuffer(command.handle), category, "End ray tracing commands");
             checked(vkResetFences(device(), command.fence), category, "Reset ray tracing fence");
             var submit = VkSubmitInfo.calloc(stack).sType$Default().pCommandBuffers(stack.pointers(command.handle));
-            synchronized (queue) {
-                checked(vkQueueSubmit(queue.vkQueue(), submit, command.fence), category, "Submit ray tracing commands");
-            }
+            checked(queue.submit(submit, command.fence), category, "Submit ray tracing commands");
             submitted = true;
             Synchronization.INSTANCE.addCommandBuffer(command, false, completion);
             registered = true;
@@ -413,7 +411,7 @@ public final class RayTracingManager {
                 command.reset();
             } else if (submitted) {
                 // Submitted work must be finished before callers can unwind partial native allocations.
-                checked(vkDeviceWaitIdle(device()), category, "Drain failed ray tracing submission");
+                checked(Queue.waitDeviceIdle(device()), category, "Drain failed ray tracing submission");
                 if (registered) Synchronization.INSTANCE.waitFences();
                 else {
                     command.reset();

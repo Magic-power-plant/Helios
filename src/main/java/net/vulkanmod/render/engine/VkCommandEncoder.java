@@ -183,7 +183,7 @@ public class VkCommandEncoder implements CommandEncoder {
         }
         else {
             GraphicsQueue graphicsQueue = DeviceManager.getGraphicsQueue();
-            var commandBuffer = graphicsQueue.getCommandBuffer();
+            var commandBuffer = graphicsQueue.beginCommands();
             VkGpuTexture vkGpuTexture = (VkGpuTexture) colorAttachment;
 
             VkGlFramebuffer glFramebuffer = VkGlFramebuffer.getFramebuffer(this.framebufferId);
@@ -200,8 +200,7 @@ public class VkCommandEncoder implements CommandEncoder {
             Renderer.clearAttachments(commandBuffer.handle, 0x4000, 0, 0, framebuffer.getWidth(), framebuffer.getHeight());
             renderPass.endRenderPass(commandBuffer.handle);
 
-            long fence = graphicsQueue.submitCommands(commandBuffer);
-            Synchronization.waitFence(fence);
+            graphicsQueue.submitAndWait(commandBuffer);
         }
     }
 
@@ -652,11 +651,9 @@ public class VkCommandEncoder implements CommandEncoder {
             return new GpuFence() {
                 private boolean reset;
 
-                private void releaseIfComplete() {
-                    if (!this.reset && Synchronization.checkFenceStatus(fence)) {
-                        commandBuffer.reset();
-                        this.reset = true;
-                    }
+                private void release() {
+                    commandBuffer.reset();
+                    this.reset = true;
                 }
 
                 @Override
@@ -665,19 +662,22 @@ public class VkCommandEncoder implements CommandEncoder {
                 }
 
                 @Override
-                public void awaitCompletion(long l) {
+                public synchronized void awaitCompletion(long timeoutNanos) {
                     if (this.reset) {
                         return;
                     }
 
-                    long timeout = l < 0L ? VUtil.UINT64_MAX : l;
-                    vkWaitForFences(Vulkan.getVkDevice(), fence, true, timeout);
-                    this.releaseIfComplete();
+                    long timeout = timeoutNanos < 0L ? VUtil.UINT64_MAX : timeoutNanos;
+                    if (Synchronization.waitFence(fence, timeout)) {
+                        this.release();
+                    }
                 }
 
                 @Override
-                public boolean isCompleted() {
-                    this.releaseIfComplete();
+                public synchronized boolean isCompleted() {
+                    if (!this.reset && Synchronization.checkFenceStatus(fence)) {
+                        this.release();
+                    }
                     return this.reset;
                 }
             };

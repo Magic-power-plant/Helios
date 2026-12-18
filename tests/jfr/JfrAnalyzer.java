@@ -12,10 +12,13 @@ import java.security.MessageDigest;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.TreeMap;
 
 public final class JfrAnalyzer {
@@ -58,10 +61,23 @@ public final class JfrAnalyzer {
         Map<String, Long> eventCounts = new TreeMap<>();
         Map<String, Long> threadSamples = new LinkedHashMap<>();
         Map<String, Long> renderMethods = new LinkedHashMap<>();
+        Map<String, Long> renderExecutionInclusive = new LinkedHashMap<>();
+        Map<String, Long> renderExecutionStacks = new LinkedHashMap<>();
+        Map<String, Long> renderExecutionStates = new LinkedHashMap<>();
         Map<String, Long> renderNativeApis = new LinkedHashMap<>();
+        Map<String, Long> renderNativeCallers = new LinkedHashMap<>();
+        Map<String, Long> renderNativeProjectCallers = new LinkedHashMap<>();
+        Map<String, Long> renderNativeStacks = new LinkedHashMap<>();
+        Map<String, Long> renderNativeStates = new LinkedHashMap<>();
         Map<String, Long> renderPackages = new LinkedHashMap<>();
         Map<String, Long> allocationClasses = new LinkedHashMap<>();
         Map<String, Long> allocationSites = new LinkedHashMap<>();
+        Map<String, Long> allocationInclusive = new LinkedHashMap<>();
+        Map<String, Long> allocationStacks = new LinkedHashMap<>();
+        long renderExecutionSamples = 0;
+        long renderExecutionRunnableSamples = 0;
+        long renderNativeSamples = 0;
+        long renderNativeRunnableSamples = 0;
         long renderCpuSamples = 0;
         long renderAllocationSamples = 0;
         long renderAllocationWeight = 0;
@@ -79,17 +95,38 @@ public final class JfrAnalyzer {
                 String threadName = thread == null ? "<unknown>" : thread.getJavaName();
                 threadSamples.merge(threadName, 1L, Long::sum);
                 String state = event.getString("state");
-                if (threadName.equals("Render thread") && (state == null || state.equals("STATE_RUNNABLE"))) {
-                    renderCpuSamples++;
-                    RecordedFrame frame = topFrame(event.getStackTrace());
-                    if (frame != null) {
-                        String method = method(frame);
-                        renderMethods.merge(method, 1L, Long::sum);
-                        renderPackages.merge(packageCategory(method), 1L, Long::sum);
+                if (threadName.equals("Render thread")) {
+                    List<String> stack = stackMethods(event.getStackTrace());
+                    String sampleState = state == null ? "<unknown>" : state;
+                    boolean runnable = isRunnable(state);
+                    if (type.equals("jdk.ExecutionSample")) {
+                        renderExecutionSamples++;
+                        renderExecutionStates.merge(sampleState, 1L, Long::sum);
+                        if (runnable) {
+                            renderExecutionRunnableSamples++;
+                            RecordedFrame frame = topFrame(event.getStackTrace());
+                            if (frame != null) {
+                                String method = method(frame);
+                                renderMethods.merge(method, 1L, Long::sum);
+                                renderPackages.merge(packageCategory(method), 1L, Long::sum);
+                            }
+                            addInclusive(renderExecutionInclusive, stack, 1L);
+                            renderExecutionStacks.merge(stackKey(stack), 1L, Long::sum);
+                        }
+                    } else {
+                        renderNativeSamples++;
+                        renderNativeStates.merge(sampleState, 1L, Long::sum);
+                        if (runnable) renderNativeRunnableSamples++;
+                        String api = nativeApi(stack);
+                        if (api != null) {
+                            renderNativeApis.merge(api, 1L, Long::sum);
+                            renderNativeCallers.merge(api + " @ " + callerAfter(stack, api), 1L, Long::sum);
+                            renderNativeProjectCallers.merge(api + " @ " + firstProjectCaller(stack), 1L, Long::sum);
+                        }
+                        renderNativeStacks.merge(stackKey(stack), 1L, Long::sum);
                     }
-                    String nativeApi = nativeApi(event.getStackTrace());
-                    if (nativeApi != null) renderNativeApis.merge(nativeApi, 1L, Long::sum);
                 }
+                renderCpuSamples = renderExecutionRunnableSamples + renderNativeRunnableSamples;
             } else if (type.equals("jdk.ObjectAllocationSample")) {
                 RecordedThread thread = event.getThread("eventThread");
                 if (thread != null && thread.getJavaName().equals("Render thread")) {
@@ -98,10 +135,13 @@ public final class JfrAnalyzer {
                     String className = objectClass == null ? "<unknown>" : objectClass.getName().replace('/', '.');
                     RecordedFrame frame = topFrame(event.getStackTrace());
                     String site = className + " @ " + (frame == null ? "<unknown>" : method(frame));
+                    List<String> stack = stackMethods(event.getStackTrace());
                     renderAllocationSamples++;
                     renderAllocationWeight += weight;
                     allocationClasses.merge(className, weight, Long::sum);
                     allocationSites.merge(site, weight, Long::sum);
+                    addInclusive(allocationInclusive, stack, weight);
+                    allocationStacks.merge(stackKey(stack), weight, Long::sum);
                 }
             } else if (type.equals("jdk.GCPhasePause")) {
                 gcPauseEvents++;
@@ -114,15 +154,45 @@ public final class JfrAnalyzer {
         cpu.put("renderThreadSamples", renderCpuSamples);
         cpu.put("topThreads", ranked(threadSamples, threadSamples.values().stream().mapToLong(Long::longValue).sum(),
                 "thread", "samples"));
-        cpu.put("renderTopMethods", ranked(renderMethods, renderCpuSamples, "method", "samples"));
-        cpu.put("renderTopNativeApis", ranked(renderNativeApis, renderCpuSamples, "method", "samples"));
-        cpu.put("renderTopPackages", ranked(renderPackages, renderCpuSamples, "category", "samples"));
+        cpu.put("renderTopMethods", ranked(renderMethods, renderExecutionRunnableSamples, "method", "samples"));
+        cpu.put("renderTopNativeApis", ranked(renderNativeApis, renderNativeSamples, "method", "samples"));
+        cpu.put("renderTopPackages", ranked(renderPackages, renderExecutionRunnableSamples, "category", "samples"));
+
+        Map<String, Object> renderThread = new LinkedHashMap<>();
+        Map<String, Object> execution = new LinkedHashMap<>();
+        execution.put("samples", renderExecutionSamples);
+        execution.put("runnableSamples", renderExecutionRunnableSamples);
+        execution.put("states", ranked(renderExecutionStates, renderExecutionSamples, "state", "samples"));
+        execution.put("topMethods", ranked(renderMethods, renderExecutionRunnableSamples, "method", "samples"));
+        execution.put("topPackages", ranked(renderPackages, renderExecutionRunnableSamples, "category", "samples"));
+        execution.put("topInclusiveMethods", ranked(renderExecutionInclusive, renderExecutionRunnableSamples,
+                "method", "samples"));
+        execution.put("topStacks", ranked(renderExecutionStacks, renderExecutionRunnableSamples, "stack", "samples"));
+        renderThread.put("execution", execution);
+
+        Map<String, Object> nativeBoundary = new LinkedHashMap<>();
+        nativeBoundary.put("samples", renderNativeSamples);
+        nativeBoundary.put("runnableSamples", renderNativeRunnableSamples);
+        nativeBoundary.put("states", ranked(renderNativeStates, renderNativeSamples, "state", "samples"));
+        nativeBoundary.put("topApis", ranked(renderNativeApis, renderNativeSamples, "method", "samples"));
+        nativeBoundary.put("topCallers", ranked(renderNativeCallers, renderNativeSamples, "call", "samples"));
+        nativeBoundary.put("topProjectCallers", ranked(renderNativeProjectCallers, renderNativeSamples, "call", "samples"));
+        nativeBoundary.put("topStacks", ranked(renderNativeStacks, renderNativeSamples, "stack", "samples"));
+        renderThread.put("nativeBoundary", nativeBoundary);
+        renderThread.put("sampleSemantics", List.of(
+                "ExecutionSample counts are statistical Java execution samples, not exact CPU time.",
+                "NativeMethodSample counts show residence at a native API boundary; STATE_RUNNABLE does not prove CPU execution.",
+                "Native boundary samples do not measure GPU time or driver/GPU wait attribution."));
+        cpu.put("renderThread", renderThread);
 
         Map<String, Object> allocation = new LinkedHashMap<>();
         allocation.put("renderSamples", renderAllocationSamples);
         allocation.put("renderWeightBytes", renderAllocationWeight);
         allocation.put("topClasses", ranked(allocationClasses, renderAllocationWeight, "class", "weightBytes"));
         allocation.put("topSites", ranked(allocationSites, renderAllocationWeight, "site", "weightBytes"));
+        allocation.put("topInclusiveMethods", ranked(allocationInclusive, renderAllocationWeight,
+                "method", "weightBytes"));
+        allocation.put("topStacks", ranked(allocationStacks, renderAllocationWeight, "stack", "weightBytes"));
 
         Map<String, Object> gc = new LinkedHashMap<>();
         gc.put("pauseEvents", gcPauseEvents);
@@ -151,14 +221,37 @@ public final class JfrAnalyzer {
 
     private static String method(RecordedFrame frame) {
         RecordedMethod recorded = frame.getMethod();
+        if (recorded == null) return "<unknown>";
         String type = recorded.getType().getName().replace('/', '.');
         return type + "." + recorded.getName();
     }
 
-    private static String nativeApi(RecordedStackTrace stackTrace) {
-        if (stackTrace == null) return null;
-        for (RecordedFrame frame : stackTrace.getFrames()) {
-            String method = method(frame);
+    static List<String> stackMethods(RecordedStackTrace stackTrace) {
+        if (stackTrace == null) return List.of();
+        List<String> methods = new ArrayList<>();
+        for (RecordedFrame frame : stackTrace.getFrames()) methods.add(method(frame));
+        return methods;
+    }
+
+    static String stackKey(List<String> stack) {
+        List<String> rootFirst = new ArrayList<>(stack);
+        Collections.reverse(rootFirst);
+        return String.join(" -> ", rootFirst);
+    }
+
+    static void addInclusive(Map<String, Long> counts, List<String> stack, long weight) {
+        Set<String> seen = new HashSet<>();
+        for (String method : stack) {
+            if (seen.add(method)) counts.merge(method, weight, Long::sum);
+        }
+    }
+
+    static boolean isRunnable(String state) {
+        return state == null || state.equals("STATE_RUNNABLE");
+    }
+
+    private static String nativeApi(List<String> stack) {
+        for (String method : stack) {
             if (method.startsWith("org.lwjgl.vulkan.") && method.contains(".vk") ||
                     method.startsWith("org.lwjgl.opengl.") ||
                     method.startsWith("org.lwjgl.glfw.") && method.contains(".glfw")) {
@@ -166,6 +259,25 @@ public final class JfrAnalyzer {
             }
         }
         return null;
+    }
+
+    static String callerAfter(List<String> stack, String api) {
+        for (int index = 0; index < stack.size(); index++) {
+            if (stack.get(index).equals(api)) {
+                return index + 1 < stack.size() ? stack.get(index + 1) : "<native>";
+            }
+        }
+        return "<unknown>";
+    }
+
+    static String firstProjectCaller(List<String> stack) {
+        for (String method : stack) {
+            if (method.startsWith("net.vulkanmod.") || method.startsWith("me.jellysquid.") ||
+                    method.startsWith("net.caffeinemc.")) {
+                return method;
+            }
+        }
+        return "<none>";
     }
 
     private static String packageCategory(String method) {

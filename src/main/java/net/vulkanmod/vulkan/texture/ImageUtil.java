@@ -2,6 +2,7 @@ package net.vulkanmod.vulkan.texture;
 
 import net.vulkanmod.dev.PerformanceProbe;
 import net.vulkanmod.vulkan.Renderer;
+import net.vulkanmod.vulkan.Synchronization;
 import net.vulkanmod.vulkan.device.DeviceManager;
 import net.vulkanmod.vulkan.memory.MemoryManager;
 import net.vulkanmod.vulkan.memory.buffer.Buffer;
@@ -11,7 +12,10 @@ import org.lwjgl.PointerBuffer;
 import org.lwjgl.system.MemoryStack;
 import org.lwjgl.vulkan.*;
 
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.nio.LongBuffer;
+import java.util.function.Function;
 
 import static org.lwjgl.system.MemoryStack.stackPush;
 import static org.lwjgl.vulkan.VK10.*;
@@ -34,42 +38,58 @@ public abstract class ImageUtil {
         int bytes = Math.toIntExact(plan.byteSize(image.formatSize,image.blockInfo));
         int previous = image.getCurrentLayout(mip);
         if (previous == VK_IMAGE_LAYOUT_UNDEFINED) throw new IllegalStateException("Cannot read undefined image contents");
-        long buffer = 0, allocation = 0;
+        return readBack(image, plan, image.aspect, bytes, ImageTransferPlan::copyDownloadedBytes);
+    }
+
+    private static <T> T readBack(VulkanImage image, ImageTransferPlan plan, int aspect, int bytes,
+                                  Function<ByteBuffer, T> copy) {
+        int mip = plan.mip();
+        int previous = image.getCurrentLayout(mip);
+        int restore = previous == VK_IMAGE_LAYOUT_UNDEFINED ? sampledLayout(image) : previous;
+        long buffer = 0;
+        long allocation = 0;
         CommandPool.CommandBuffer commands = null;
-        boolean submitted = false, completed = false;
+        boolean submitted = false;
+        boolean completed = false;
         try (MemoryStack stack = stackPush()) {
             LongBuffer pBuffer = stack.mallocLong(1);
             PointerBuffer pAllocation = stack.mallocPointer(1);
-            MemoryManager.getInstance().createBuffer(bytes,VK_BUFFER_USAGE_TRANSFER_DST_BIT,
-                VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,pBuffer,pAllocation);
-            buffer = pBuffer.get(0); allocation = pAllocation.get(0);
+            MemoryManager.getInstance().createBuffer(bytes, VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+                    VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, pBuffer, pAllocation);
+            buffer = pBuffer.get(0);
+            allocation = pAllocation.get(0);
             commands = DeviceManager.getGraphicsQueue().beginCommands();
             VkCommandBuffer handle = commands.getHandle();
-            image.transitionImageLayout(stack,handle,mip,VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
-            VkBufferImageCopy.Buffer copy = VkBufferImageCopy.calloc(1,stack);
-            plan.describe(copy.get(0),image.aspect,0);
+            image.transitionImageLayout(stack, handle, mip, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+            VkBufferImageCopy.Buffer region = VkBufferImageCopy.calloc(1, stack);
+            plan.describe(region.get(0), aspect, 0);
             PerformanceProbe.count(PerformanceProbe.Count.IMAGE_READBACKS);
-            vkCmdCopyImageToBuffer(handle,image.getId(),VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,buffer,copy);
-            VkBufferMemoryBarrier.Buffer host = VkBufferMemoryBarrier.calloc(1,stack);
+            vkCmdCopyImageToBuffer(handle, image.getId(), VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, buffer, region);
+            VkBufferMemoryBarrier.Buffer host = VkBufferMemoryBarrier.calloc(1, stack);
             host.sType$Default().srcAccessMask(VK_ACCESS_TRANSFER_WRITE_BIT).dstAccessMask(VK_ACCESS_HOST_READ_BIT)
-                .srcQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED).dstQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED)
-                .buffer(buffer).offset(0).size(bytes);
-            vkCmdPipelineBarrier(handle,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_HOST_BIT,0,null,host,null);
-            image.transitionImageLayout(stack,handle,mip,previous);
-            submitChecked(stack,commands);
+                    .srcQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED).dstQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED)
+                    .buffer(buffer).offset(0).size(bytes);
+            vkCmdPipelineBarrier(handle, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_HOST_BIT, 0, null, host, null);
+            image.transitionImageLayout(stack, handle, mip, restore);
+            long fence = DeviceManager.getGraphicsQueue().submitCommands(commands);
             submitted = true;
-            checkDepthResult(vkWaitForFences(DeviceManager.vkDevice,commands.getFence(),true,VUtil.UINT64_MAX),"wait packed image download");
+            Synchronization.waitFence(fence);
             completed = true;
             PointerBuffer mapped = stack.mallocPointer(1);
-            checkDepthResult(org.lwjgl.util.vma.Vma.vmaMapMemory(net.vulkanmod.vulkan.Vulkan.getAllocator(),allocation,mapped),"map packed image download");
+            long allocator = net.vulkanmod.vulkan.Vulkan.getAllocator();
+            Synchronization.checkResult(org.lwjgl.util.vma.Vma.vmaMapMemory(allocator, allocation, mapped),
+                    "Map image readback");
             try {
-                return ImageTransferPlan.copyDownloadedBytes(org.lwjgl.system.MemoryUtil.memByteBuffer(mapped.get(0),bytes));
-            } finally { org.lwjgl.util.vma.Vma.vmaUnmapMemory(net.vulkanmod.vulkan.Vulkan.getAllocator(),allocation); }
+                return copy.apply(org.lwjgl.system.MemoryUtil.memByteBuffer(mapped.get(0), bytes));
+            } finally {
+                org.lwjgl.util.vma.Vma.vmaUnmapMemory(allocator, allocation);
+            }
         } finally {
-            if (!submitted) image.setCurrentLayout(mip,previous);
-            // A failed wait does not prove that the GPU stopped accessing either resource.
-            if (!submitted || completed) {
-                if (buffer != 0) MemoryManager.freeBuffer(buffer,allocation);
+            if (!submitted) image.setCurrentLayout(mip, previous);
+            if (submitted && !completed) {
+                MemoryManager.getInstance().retainUntilDeviceIdle(buffer, allocation);
+            } else {
+                if (buffer != 0) MemoryManager.freeBuffer(buffer, allocation);
                 recycle(commands);
             }
         }
@@ -116,9 +136,9 @@ public abstract class ImageUtil {
             vkCmdPipelineBarrier(handle,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,0,after,null,null);
             source.transitionImageLayout(stack,handle,sourceMip,previousSource);
             if (!sameSubresource) destination.transitionImageLayout(stack,handle,destinationMip,restoreDestination);
-            submitChecked(stack,commands);
+            long fence = DeviceManager.getGraphicsQueue().submitCommands(commands);
             submitted = true;
-            checkDepthResult(vkWaitForFences(DeviceManager.vkDevice,commands.getFence(),true,VUtil.UINT64_MAX),"wait image subresource copy");
+            Synchronization.waitFence(fence);
             completed = true;
         } finally {
             if (!submitted) {
@@ -205,10 +225,10 @@ public abstract class ImageUtil {
             vkCmdPipelineBarrier(handle,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,0,after,null,null);
             source.transitionImageLayout(stack,handle,sourceMip,restoreSource);
             if (!sharedMip) destination.transitionImageLayout(stack,handle,destinationMip,restoreDestination);
-            submitChecked(stack,commands);
-            submitted=true;
-            checkDepthResult(vkWaitForFences(DeviceManager.vkDevice,commands.getFence(),true,VUtil.UINT64_MAX),"wait framebuffer transfer");
-            completed=true;
+            long fence = DeviceManager.getGraphicsQueue().submitCommands(commands);
+            submitted = true;
+            Synchronization.waitFence(fence);
+            completed = true;
         } finally {
             if (!submitted) {
                 source.setCurrentLayout(sourceMip,oldSource);
@@ -222,16 +242,9 @@ public abstract class ImageUtil {
         return ImageSubresourcePlan.restingLayout(image.aspect,image.usage);
     }
 
-    private static void submitChecked(MemoryStack stack, CommandPool.CommandBuffer commands) {
-        checkDepthResult(vkEndCommandBuffer(commands.getHandle()),"end image transfer");
-        checkDepthResult(vkResetFences(DeviceManager.vkDevice,commands.getFence()),"reset image transfer fence");
-        VkSubmitInfo submit = VkSubmitInfo.calloc(stack).sType$Default().pCommandBuffers(stack.pointers(commands.getHandle()));
-        checkDepthResult(vkQueueSubmit(DeviceManager.getGraphicsQueue().vkQueue(),submit,commands.getFence()),"submit image transfer");
-    }
-
     private static void recycle(CommandPool.CommandBuffer commands) {
         if (commands == null) return;
-        checkDepthResult(vkResetCommandBuffer(commands.getHandle(),0),"reset image transfer command buffer");
+        Synchronization.checkResult(vkResetCommandBuffer(commands.getHandle(), 0), "Reset image transfer commands");
         commands.reset();
     }
 
@@ -261,34 +274,13 @@ public abstract class ImageUtil {
     public static void downloadRegion(VulkanImage image, int mipLevel, int x, int y, int width, int height, long ptr) {
         if (image.samples != VK_SAMPLE_COUNT_1_BIT || image.blockInfo != null || image.depth != 1 || image.arrayLayers != 1)
             throw new IllegalArgumentException("Use explicit subresource transfer for compressed, array or 3D images");
-        try (MemoryStack stack = stackPush()) {
-            int prevLayout = image.getCurrentLayout(mipLevel);
-            if (prevLayout == VK_IMAGE_LAYOUT_UNDEFINED) {
-                prevLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-            }
-            CommandPool.CommandBuffer commandBuffer = DeviceManager.getGraphicsQueue().beginCommands();
-            image.transitionImageLayout(stack, commandBuffer.getHandle(), mipLevel, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
-
-            long imageSize = (long) width * height * image.formatSize;
-
-            LongBuffer pStagingBuffer = stack.mallocLong(1);
-            PointerBuffer pStagingAllocation = stack.pointers(0L);
-            MemoryManager.getInstance().createBuffer(imageSize, VK_BUFFER_USAGE_TRANSFER_DST_BIT,
-                                                     VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
-                                                     pStagingBuffer, pStagingAllocation);
-
-            copyImageToBufferCmd(stack, commandBuffer.getHandle(), pStagingBuffer.get(0), image.getId(), mipLevel, width,
-                              height, x, y, 0, 0, 0);
-            image.transitionImageLayout(stack, commandBuffer.getHandle(), mipLevel, prevLayout);
-
-            long fence = DeviceManager.getGraphicsQueue().submitCommands(commandBuffer);
-            vkWaitForFences(DeviceManager.vkDevice, fence, true, VUtil.UINT64_MAX);
-
-            MemoryManager.MapAndCopy(pStagingAllocation.get(0),
-                                     (data) -> VUtil.memcpy(data.getByteBuffer(0, (int) imageSize), ptr));
-
-            MemoryManager.freeBuffer(pStagingBuffer.get(0), pStagingAllocation.get(0));
-        }
+        ImageTransferPlan plan = new ImageTransferPlan(mipLevel, 0, 1, x, y, 0, width, height, 1);
+        plan.validate(image.description(), null);
+        int bytes = Math.toIntExact(plan.byteSize(image.formatSize, null));
+        readBack(image, plan, VK_IMAGE_ASPECT_COLOR_BIT, bytes, data -> {
+            VUtil.memcpy(data, ptr);
+            return null;
+        });
     }
 
     /**
@@ -311,70 +303,9 @@ public abstract class ImageUtil {
         int previousLayout = image.getCurrentLayout(0);
         if (previousLayout == VK_IMAGE_LAYOUT_UNDEFINED)
             throw new IllegalStateException("Cannot read undefined depth image contents");
-        long buffer = 0L;
-        long allocation = 0L;
-        CommandPool.CommandBuffer commands = null;
-        boolean submitted = false;
-        boolean completed = false;
-        try (MemoryStack stack = stackPush()) {
-            LongBuffer pBuffer = stack.mallocLong(1);
-            PointerBuffer pAllocation = stack.mallocPointer(1);
-            MemoryManager.getInstance().createBuffer(bytes, VK_BUFFER_USAGE_TRANSFER_DST_BIT,
-                    VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, pBuffer, pAllocation);
-            buffer = pBuffer.get(0);
-            allocation = pAllocation.get(0);
-            commands = DeviceManager.getGraphicsQueue().beginCommands();
-            VkCommandBuffer commandBuffer = commands.getHandle();
-            // Combined depth/stencil layout transitions cover both aspects, while the copy covers DEPTH only.
-            image.transitionImageLayout(stack, commandBuffer, 0, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
-            VkBufferImageCopy.Buffer region = VkBufferImageCopy.calloc(1, stack);
-            region.bufferOffset(0).bufferRowLength(0).bufferImageHeight(0);
-            region.imageSubresource().aspectMask(VK_IMAGE_ASPECT_DEPTH_BIT).mipLevel(0).baseArrayLayer(0).layerCount(1);
-            region.imageOffset().set(x, y, 0);
-            region.imageExtent().set(1, 1, 1);
-            PerformanceProbe.count(PerformanceProbe.Count.IMAGE_READBACKS);
-            vkCmdCopyImageToBuffer(commandBuffer, image.getId(), VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, buffer, region);
-            VkBufferMemoryBarrier.Buffer hostBarrier = VkBufferMemoryBarrier.calloc(1, stack);
-            hostBarrier.sType$Default().srcAccessMask(VK_ACCESS_TRANSFER_WRITE_BIT).dstAccessMask(VK_ACCESS_HOST_READ_BIT)
-                    .srcQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED).dstQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED)
-                    .buffer(buffer).offset(0).size(bytes);
-            vkCmdPipelineBarrier(commandBuffer, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_HOST_BIT,
-                    0, null, hostBarrier, null);
-            image.transitionImageLayout(stack, commandBuffer, 0, previousLayout);
-            checkDepthResult(vkEndCommandBuffer(commandBuffer), "end depth copy command buffer");
-            checkDepthResult(vkResetFences(DeviceManager.vkDevice, commands.getFence()), "reset depth copy fence");
-            VkSubmitInfo submit = VkSubmitInfo.calloc(stack).sType$Default().pCommandBuffers(stack.pointers(commandBuffer));
-            checkDepthResult(vkQueueSubmit(DeviceManager.getGraphicsQueue().vkQueue(), submit, commands.getFence()),
-                    "submit depth copy");
-            submitted = true;
-            checkDepthResult(vkWaitForFences(DeviceManager.vkDevice, commands.getFence(), true, VUtil.UINT64_MAX),
-                    "wait depth copy fence");
-            completed = true;
-            PointerBuffer mapped = stack.mallocPointer(1);
-            checkDepthResult(org.lwjgl.util.vma.Vma.vmaMapMemory(net.vulkanmod.vulkan.Vulkan.getAllocator(), allocation, mapped),
-                    "map depth staging");
-            try {
-                java.nio.ByteBuffer result = java.nio.ByteBuffer.allocate(bytes).order(java.nio.ByteOrder.nativeOrder());
-                result.put(org.lwjgl.system.MemoryUtil.memByteBuffer(mapped.get(0), bytes)).flip();
-                return result;
-            } finally {
-                org.lwjgl.util.vma.Vma.vmaUnmapMemory(net.vulkanmod.vulkan.Vulkan.getAllocator(), allocation);
-            }
-        } finally {
-            // Never free a staging allocation or recycle a command buffer while a submitted copy may still use it.
-            // A failed fence wait is fatal; retain those resources for device teardown rather than use-after-free.
-            if (!submitted || completed) {
-                if (buffer != 0L) MemoryManager.freeBuffer(buffer, allocation);
-                if (commands != null) {
-                    vkResetCommandBuffer(commands.getHandle(), 0);
-                    commands.reset();
-                }
-            }
-        }
-    }
-
-    private static void checkDepthResult(int result, String operation) {
-        if (result != VK_SUCCESS) throw new IllegalStateException(operation + " failed with VkResult " + result);
+        ImageTransferPlan pixel = new ImageTransferPlan(0, 0, 1, x, y, 0, 1, 1, 1);
+        return readBack(image, pixel, VK_IMAGE_ASPECT_DEPTH_BIT, bytes,
+                data -> ByteBuffer.allocate(bytes).order(ByteOrder.nativeOrder()).put(data).flip());
     }
 
     public static void copyImageToBuffer(VulkanImage image, Buffer buffer, int mipLevel,
@@ -391,8 +322,7 @@ public abstract class ImageUtil {
                                  height, xOffset, yOffset, bufferOffset, bufferRowLength, bufferImageHeight);
             image.transitionImageLayout(stack, commandBuffer.getHandle(), mipLevel, prevLayout);
 
-            long fence = DeviceManager.getGraphicsQueue().submitCommands(commandBuffer);
-            vkWaitForFences(DeviceManager.vkDevice, fence, true, VUtil.UINT64_MAX);
+            DeviceManager.getGraphicsQueue().submitAndWait(commandBuffer);
         }
     }
 
@@ -426,9 +356,7 @@ public abstract class ImageUtil {
         CommandPool.CommandBuffer commandBuffer = DeviceManager.getGraphicsQueue().beginCommands();
         recordCopy(commandBuffer.getHandle(), srcImage, dstImage, srcMipLevel, dstMipLevel,
                 dstX, dstY, srcX, srcY, width, height, srcImage.aspect, dstImage.aspect);
-        long fence = DeviceManager.getGraphicsQueue().submitCommands(commandBuffer);
-        net.vulkanmod.vulkan.Synchronization.waitFence(fence);
-        recycle(commandBuffer);
+        DeviceManager.getGraphicsQueue().submitAndWait(commandBuffer);
     }
 
     public static boolean tryCopyDepthInFrame(VulkanImage source, VulkanImage destination, int width, int height) {
@@ -546,8 +474,7 @@ public abstract class ImageUtil {
         try (MemoryStack stack = stackPush()) {
             CommandPool.CommandBuffer commandBuffer = DeviceManager.getGraphicsQueue().beginCommands();
             generateMipmapsCmd(stack, commandBuffer.getHandle(), image);
-            long fence = DeviceManager.getGraphicsQueue().submitCommands(commandBuffer);
-            vkWaitForFences(DeviceManager.vkDevice, fence, true, VUtil.UINT64_MAX);
+            DeviceManager.getGraphicsQueue().submitAndWait(commandBuffer);
         }
     }
 

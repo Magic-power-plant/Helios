@@ -1,23 +1,29 @@
 package net.vulkanmod.vulkan.queue;
 
 import net.vulkanmod.Initializer;
+import net.vulkanmod.vulkan.Synchronization;
 import net.vulkanmod.vulkan.Vulkan;
 import net.vulkanmod.vulkan.device.DeviceManager;
 import org.lwjgl.PointerBuffer;
 import org.lwjgl.system.MemoryStack;
 import org.lwjgl.vulkan.VkDevice;
 import org.lwjgl.vulkan.VkPhysicalDevice;
+import org.lwjgl.vulkan.VkPresentInfoKHR;
 import org.lwjgl.vulkan.VkQueue;
 import org.lwjgl.vulkan.VkQueueFamilyProperties;
+import org.lwjgl.vulkan.VkSubmitInfo;
 
 import java.nio.IntBuffer;
 import java.util.stream.IntStream;
 
 import static org.lwjgl.system.MemoryStack.stackPush;
 import static org.lwjgl.vulkan.KHRSurface.vkGetPhysicalDeviceSurfaceSupportKHR;
+import static org.lwjgl.vulkan.KHRSwapchain.vkQueuePresentKHR;
 import static org.lwjgl.vulkan.VK10.*;
 
 public abstract class Queue {
+    // Queue wrappers may alias queue 0. Device idle must exclude access to all queues.
+    private static final Object QUEUE_ACCESS = new Object();
     private static VkDevice device;
     private static QueueFamilyIndices queueFamilyIndices;
 
@@ -57,6 +63,34 @@ public abstract class Queue {
         }
     }
 
+    public void submitAndWait(CommandPool.CommandBuffer commands) {
+        long fence = submitCommands(commands);
+        Synchronization.waitFence(fence);
+        commands.reset();
+    }
+
+    public int submit(VkSubmitInfo submitInfo, long fence) {
+        return submit(vkQueue, submitInfo, fence);
+    }
+
+    static int submit(VkQueue vkQueue, VkSubmitInfo submitInfo, long fence) {
+        synchronized (QUEUE_ACCESS) {
+            return vkQueueSubmit(vkQueue, submitInfo, fence);
+        }
+    }
+
+    public int present(VkPresentInfoKHR presentInfo) {
+        synchronized (QUEUE_ACCESS) {
+            return vkQueuePresentKHR(vkQueue, presentInfo);
+        }
+    }
+
+    public static int waitDeviceIdle(VkDevice device) {
+        synchronized (QUEUE_ACCESS) {
+            return vkDeviceWaitIdle(device);
+        }
+    }
+
     public VkQueue vkQueue() {
         return this.vkQueue;
     }
@@ -67,7 +101,11 @@ public abstract class Queue {
     }
 
     public void waitIdle() {
-        vkQueueWaitIdle(vkQueue);
+        int result;
+        synchronized (QUEUE_ACCESS) {
+            result = vkQueueWaitIdle(vkQueue);
+        }
+        Synchronization.checkResult(result, "Queue idle wait");
     }
 
     public CommandPool getCommandPool() {

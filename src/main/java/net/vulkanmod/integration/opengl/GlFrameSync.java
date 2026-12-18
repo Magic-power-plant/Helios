@@ -3,6 +3,7 @@ package net.vulkanmod.integration.opengl;
 import net.vulkanmod.gl.VkGlFramebuffer;
 import net.vulkanmod.vulkan.Renderer;
 import net.vulkanmod.vulkan.VRenderSystem;
+import net.vulkanmod.vulkan.queue.Queue;
 import net.vulkanmod.vulkan.shader.Pipeline;
 
 import java.util.function.Supplier;
@@ -33,7 +34,7 @@ public final class GlFrameSync {
             // device without submitting the queued upload would retire live handles.
             net.vulkanmod.render.texture.ImageUploadHelper.INSTANCE.submitCommands();
             net.vulkanmod.vulkan.Synchronization.INSTANCE.waitFences();
-            int result = org.lwjgl.vulkan.VK10.vkDeviceWaitIdle(device);
+            int result = Queue.waitDeviceIdle(device);
             if (result != org.lwjgl.vulkan.VK10.VK_SUCCESS)
                 throw new IllegalStateException("Pre-renderer GL completion device wait failed: " + result);
             return afterCompletion.get();
@@ -50,7 +51,7 @@ public final class GlFrameSync {
         // the device explicitly, otherwise a fence could claim completion of an in-flight frame.
         if (!Renderer.isRecording()) {
             renderer.submitUploads();
-            int result = org.lwjgl.vulkan.VK10.vkDeviceWaitIdle(net.vulkanmod.vulkan.device.DeviceManager.vkDevice);
+            int result = Queue.waitDeviceIdle(net.vulkanmod.vulkan.device.DeviceManager.vkDevice);
             if (result != org.lwjgl.vulkan.VK10.VK_SUCCESS)
                 throw new IllegalStateException("GL completion device wait failed: " + result);
             return afterCompletion.get();

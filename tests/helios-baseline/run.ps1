@@ -11,6 +11,9 @@ param(
     [ValidateRange(1, 100000)]
     [int]$Frames = 0,
     [switch]$Jfr,
+    [switch]$PresentMon,
+    [string]$PresentMonPath = '',
+    [switch]$NoPerformanceProbe,
     [switch]$TerrainProfile,
     [switch]$PipelineStatistics,
     [switch]$BandedQuadCulling,
@@ -49,6 +52,7 @@ $utf8 = [System.Text.UTF8Encoding]::new($false)
 [Console]::OutputEncoding = $utf8
 $OutputEncoding = $utf8
 $repo = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
+. (Join-Path $PSScriptRoot '../performance/presentmon.ps1')
 $root = Join-Path $repo "run/helios-baseline/$Run"
 if ($CpuIndirect -and $GpuChunkCulling) { throw 'Select one indirect command source' }
 if ($PipelineStatistics -or $BandedQuadCulling -or $CpuIndirect -or $SectionScheduling -or $AsyncSectionUploads -or $StaticMeshes -or $ChestGrid -or $QueueStress) {
@@ -84,10 +88,18 @@ if ($RendererExperiment -ne 'off') {
     $TerrainProfile = $SyncValidation = $Jfr = $true
     if ($Frames -eq 0) { $Frames = 720 }
 }
+if ($NoPerformanceProbe -and ($FrameTiming -or $TerrainProfile -or $PresentMode -ne 'auto' -or $Offscreen)) {
+    throw 'NoPerformanceProbe cannot be combined with explicit PerformanceProbe timing options'
+}
+if ($Backend -eq 'vulkan' -and !$Jfr -and !$NoPerformanceProbe -and !$FrameTiming -and !$TerrainProfile -and
+    $PresentMode -eq 'auto' -and !$Offscreen -and !$OverlayLifecycle) {
+    $FrameTiming = $true
+}
 if ($Frames -eq 0) { $Frames = if ($Jfr) { 20000 } else { 720 } }
 if ($Offscreen -and ($PresentMode -ne 'auto' -or $SwapchainImages -ne 'auto')) {
     throw 'Offscreen controls have no presentation mode or swapchain image policy'
 }
+if ($PresentMon -and $Offscreen) { throw 'PresentMon requires onscreen presentation' }
 $measureTiming = $FrameTiming -or $TerrainProfile -or $PresentMode -ne 'auto' -or $Offscreen
 $imageCount = if ($SwapchainImages -eq 'auto') { 0 } else { [int]$SwapchainImages }
 if ($Backend -ne 'vulkan' -and ($measureTiming -or $PSBoundParameters.ContainsKey('FrameQueueSize') -or $PSBoundParameters.ContainsKey('SwapchainImages'))) {
@@ -297,25 +309,34 @@ try {
         $previousErrorActionPreference = $ErrorActionPreference
         try {
             $ErrorActionPreference = 'Continue'
-            & .\gradlew.bat --offline -PwithCreate=false `
-                -I tests/helios-baseline/probe.init.gradle `
-                "-PheliosBaselineRun=$Run" "-PheliosBaselineRepeat=$repeat" `
-                "-PheliosBaselineBackend=$Backend" "-PheliosBaselineFrameLimit=$FrameLimit" `
-                "-PheliosBaselineFrames=$Frames" "-PheliosBaselineJfr=$($Jfr.IsPresent)" `
-                "-PterrainProfile=$($TerrainProfile.IsPresent)" "-PgpuChunkCulling=$($GpuChunkCulling.IsPresent)" `
-                "-PpipelineStatistics=$($PipelineStatistics.IsPresent)" `
-                "-PbandedQuadCulling=$($BandedQuadCulling.IsPresent)" `
-                "-PcpuIndirect=$($CpuIndirect.IsPresent)" "-PsectionScheduling=$($SectionScheduling.IsPresent)" `
-                "-PasyncSectionUploads=$($AsyncSectionUploads.IsPresent)" `
-                "-PstaticMeshes=$($StaticMeshes.IsPresent)" "-PchestGrid=$($ChestGrid.IsPresent)" "-PqueueStress=$($QueueStress.IsPresent)" `
-                "-PgraphReuse=$($GraphReuse.IsPresent)" "-PgraphVerify=$($GraphVerify.IsPresent)" "-PgraphStress=$($GraphStress.IsPresent)" `
-                "-PframeTiming=$measureTiming" "-PbaselineFrameQueue=$FrameQueueSize" "-PbaselinePresentMode=$($PresentMode.ToLowerInvariant())" `
-                "-PbaselineSwapchainImages=$imageCount" "-PbaselineOffscreen=$($Offscreen.IsPresent)" `
-                "-PframeSyncStress=$($FrameSyncStress.IsPresent)" `
-                "-PsyncValidation=$($SyncValidation.IsPresent)" "-PbaselineDistance=$RenderDistance" "-PbaselineSweep=$($SweepCamera.IsPresent)" `
-                "-PrendererExperiment=$RendererExperiment" "-PparticlesOnly=$($ParticlesOnly.IsPresent)" `
-                "-PoverlayLifecycle=$($OverlayLifecycle.IsPresent)" runClient 2>&1 | Out-File -LiteralPath $log -Encoding UTF8
-            $exitCode = $LASTEXITCODE
+            $gradleArgs = @(
+                '--offline', '-PwithCreate=false',
+                '-I', 'tests/helios-baseline/probe.init.gradle',
+                "-PheliosBaselineRun=$Run", "-PheliosBaselineRepeat=$repeat",
+                "-PheliosBaselineBackend=$Backend", "-PheliosBaselineFrameLimit=$FrameLimit",
+                "-PheliosBaselineFrames=$Frames", "-PheliosBaselineJfr=$($Jfr.IsPresent)",
+                "-PterrainProfile=$($TerrainProfile.IsPresent)", "-PgpuChunkCulling=$($GpuChunkCulling.IsPresent)",
+                "-PpipelineStatistics=$($PipelineStatistics.IsPresent)",
+                "-PbandedQuadCulling=$($BandedQuadCulling.IsPresent)",
+                "-PcpuIndirect=$($CpuIndirect.IsPresent)", "-PsectionScheduling=$($SectionScheduling.IsPresent)",
+                "-PasyncSectionUploads=$($AsyncSectionUploads.IsPresent)",
+                "-PstaticMeshes=$($StaticMeshes.IsPresent)", "-PchestGrid=$($ChestGrid.IsPresent)", "-PqueueStress=$($QueueStress.IsPresent)",
+                "-PgraphReuse=$($GraphReuse.IsPresent)", "-PgraphVerify=$($GraphVerify.IsPresent)", "-PgraphStress=$($GraphStress.IsPresent)",
+                "-PframeTiming=$measureTiming", "-PbaselineFrameQueue=$FrameQueueSize", "-PbaselinePresentMode=$($PresentMode.ToLowerInvariant())",
+                "-PbaselineSwapchainImages=$imageCount", "-PbaselineOffscreen=$($Offscreen.IsPresent)",
+                "-PframeSyncStress=$($FrameSyncStress.IsPresent)",
+                "-PsyncValidation=$($SyncValidation.IsPresent)", "-PbaselineDistance=$RenderDistance", "-PbaselineSweep=$($SweepCamera.IsPresent)",
+                "-PrendererExperiment=$RendererExperiment", "-PparticlesOnly=$($ParticlesOnly.IsPresent)",
+                "-PoverlayLifecycle=$($OverlayLifecycle.IsPresent)", 'runClient'
+            )
+            if ($PresentMon) {
+                $exitCode = Invoke-GradleWithPresentMon -FilePath (Join-Path $repo 'gradlew.bat') `
+                    -ArgumentList $gradleArgs -WorkingDirectory $repo -PidPath (Join-Path $directory 'presentmon.pid') `
+                    -Directory $directory -RepoRoot $repo -SessionName "helios-$Run-$repeat" -PresentMonPath $PresentMonPath
+            } else {
+                & .\gradlew.bat @gradleArgs 2>&1 | Out-File -LiteralPath $log -Encoding UTF8
+                $exitCode = $LASTEXITCODE
+            }
         } finally {
             $ErrorActionPreference = $previousErrorActionPreference
         }
@@ -345,6 +366,9 @@ try {
         & "$PSScriptRoot/verify.ps1" -Root $directory -Backend $Backend -FrameLimit $FrameLimit -Frames $Frames -Jfr $($Jfr.IsPresent) -RenderDistance $RenderDistance
         if ($GpuChunkCulling -and !(Select-String -Path $log -Encoding UTF8 -SimpleMatch 'GPU_CHUNK_CULLING final state=ACTIVE' -Quiet)) { throw 'GPU culling failed verification' }
         $capture = Get-Content -Raw -Encoding UTF8 -LiteralPath "$directory/capture.json" | ConvertFrom-Json
+        $presentMonSummary = if ($PresentMon) {
+            Get-Content -Raw -Encoding UTF8 -LiteralPath (Join-Path $directory 'presentmon-summary.json') | ConvertFrom-Json
+        } else { $null }
         if ($Backend -eq 'vulkan') {
             if ($capture.frameQueueSize -ne $FrameQueueSize) { throw "Unexpected frame queue size $($capture.frameQueueSize)" }
             if ($Offscreen) {
@@ -373,6 +397,7 @@ try {
             worldCamera = $capture.worldCamera
             entities = $capture.entities
             jfr = if ($Jfr) { $capture.jfr } else { $null }
+            presentMon = $presentMonSummary
         }
     }
 
@@ -397,6 +422,8 @@ try {
         frameLimit = $FrameLimit
         frames = $Frames
         jfr = $Jfr.IsPresent
+        presentMon = $PresentMon.IsPresent
+        performanceProbe = ($Backend -eq 'vulkan' -and $measureTiming)
         gpuChunkCulling = $GpuChunkCulling.IsPresent
         cpuIndirect = $CpuIndirect.IsPresent
         sectionScheduling = $SectionScheduling.IsPresent

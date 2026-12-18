@@ -9,7 +9,6 @@ import net.vulkanmod.vulkan.device.Device;
 import net.vulkanmod.vulkan.device.DeviceManager;
 import net.vulkanmod.vulkan.framebuffer.SwapChain;
 import net.vulkanmod.vulkan.framebuffer.RenderPass;
-import net.vulkanmod.vulkan.memory.buffer.Buffer;
 import net.vulkanmod.vulkan.memory.MemoryManager;
 import net.vulkanmod.vulkan.memory.MemoryTypes;
 import net.vulkanmod.vulkan.memory.buffer.StagingBuffer;
@@ -226,12 +225,13 @@ public class Vulkan {
                 : DeviceManager.findDepthFormat(use24BitsDepthFormat && !net.vulkanmod.render.PostGpuRouting.ENABLED);
     }
 
-    public static void waitIdle() {
-        vkDeviceWaitIdle(DeviceManager.vkDevice);
+    public static synchronized void waitIdle() {
+        if (DeviceManager.vkDevice == null || isShuttingDown()) return;
+        Synchronization.checkResult(Queue.waitDeviceIdle(DeviceManager.vkDevice), "Device idle wait");
     }
 
-    public static void cleanUp() {
-        if (shutdownState != ShutdownState.RUNNING) {
+    public static synchronized void cleanUp() {
+        if (DeviceManager.vkDevice == null || isShuttingDown()) {
             return;
         }
         shutdownState = ShutdownState.SHUTTING_DOWN;
@@ -241,7 +241,7 @@ public class Vulkan {
         if (UploadManager.INSTANCE != null) {
             UploadManager.INSTANCE.submitUploads();
         }
-        vkDeviceWaitIdle(DeviceManager.vkDevice);
+        Synchronization.checkResult(Queue.waitDeviceIdle(DeviceManager.vkDevice), "Shutdown device idle wait");
         Synchronization.INSTANCE.waitFences();
         net.vulkanmod.gpu.GpuDevice.shutdown();
         RayTracingManager.shutdown();
@@ -253,12 +253,14 @@ public class Vulkan {
         net.vulkanmod.internal.overlay.OverlayManager.shutdownRuntime();
         ManagedGpuResourceManager.shutdownRuntime();
 
-        Renderer.getInstance().cleanUpResources();
+        if (Renderer.getInstance() != null) {
+            Renderer.getInstance().cleanUpResources();
+        }
 
         freeStagingBuffers();
 
-        try {
-            MemoryManager memoryManager = MemoryManager.getInstance();
+        MemoryManager memoryManager = MemoryManager.getInstance();
+        if (memoryManager != null) {
             memoryManager.finalDrainAfterDeviceIdle();
             int leakedRenderPasses = RenderPass.cleanUpLeakedAfterDeviceIdle();
             if (leakedRenderPasses > 0) {
@@ -272,13 +274,11 @@ public class Vulkan {
             }
             Initializer.LOGGER.info("VULKANMOD_FINAL_VMA_CENSUS buffers={} images={}",
                     memoryManager.liveBufferCount(), memoryManager.liveImageCount());
-        } catch (Exception e) {
-            e.printStackTrace();
         }
 
-        vkDestroyCommandPool(DeviceManager.vkDevice, commandPool, null);
-        Pipeline.destroyPipelineCache();
-        vmaDestroyAllocator(allocator);
+        if (commandPool != 0) vkDestroyCommandPool(DeviceManager.vkDevice, commandPool, null);
+        if (Renderer.getInstance() != null) Pipeline.destroyPipelineCache();
+        if (allocator != 0) vmaDestroyAllocator(allocator);
 
         SamplerManager.cleanUp();
         DeviceManager.destroy();
@@ -298,7 +298,10 @@ public class Vulkan {
     }
 
     private static void freeStagingBuffers() {
-        Arrays.stream(stagingBuffers).forEach(Buffer::scheduleFree);
+        if (stagingBuffers == null) return;
+        for (StagingBuffer buffer : stagingBuffers) {
+            if (buffer != null) buffer.scheduleFree();
+        }
     }
 
     private static void createInstance() {

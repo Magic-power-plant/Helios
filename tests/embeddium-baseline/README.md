@@ -34,6 +34,14 @@
 
 `-Jfr` 开启 JFR；不指定 `-Frames` 时自动使用 `20000`，普通基线仍默认 `720`。JFR 配置与离线分析见 [tests/jfr/README.md](../jfr/README.md)。
 
+`-PresentMon` 按游戏 PID 采集 Windows 呈现帧时间，并用 QPC 标记裁到正式采样窗口。它可与普通基线或 `-GpuTiming` 分开使用；需要提升权限创建 ETW 会话。
+
+```powershell
+./tests/embeddium-baseline/run.ps1 -Run embeddium-present-20261218 -Repeats 3 -FrameLimit 260 -PresentMon
+```
+
+产物包括 `presentmon-raw.csv`、`presentmon.csv`、`presentmon-summary.json` 和 `presentmon.log`；`baseline.json` 的 `runs[].presentMon` 保存每轮汇总。
+
 `-GpuTiming` 启用仅测试模组使用的 Mixin 与 OpenGL timer query，不改变 Embeddium 渲染逻辑。GPU 结果写入 `capture.json` 的 `gpuTiming`，范围为 `GameRenderer.render`。计时运行会引入少量探针开销，应与 Helios 的独立 `-FrameTiming` 运行比较，不与无计时 JFR 基线混用。
 
 `-FrameLimit` 默认 `240`；`260` 是 Minecraft 的不限帧设置。与 Helios 对照时应显式使用相同值。

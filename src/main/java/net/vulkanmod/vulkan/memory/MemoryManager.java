@@ -38,6 +38,8 @@ public class MemoryManager {
     private static MemoryManager INSTANCE;
     private static final long ALLOCATOR = Vulkan.getAllocator();
 
+    private record PendingReadback(long buffer, long allocation) {}
+    private final List<PendingReadback> pendingReadbacks = new ObjectArrayList<>();
     private static final Long2ReferenceOpenHashMap<Buffer> buffers = new Long2ReferenceOpenHashMap<>();
     private static final Long2ReferenceOpenHashMap<VulkanImage> images = new Long2ReferenceOpenHashMap<>();
 
@@ -101,7 +103,12 @@ public class MemoryManager {
         this.currentFrame = frame;
     }
 
-    public void freeAllBuffers() {
+    public synchronized void freeAllBuffers() {
+        // Shutdown and frame-count changes both wait for device idle before draining this manager.
+        for (PendingReadback readback : pendingReadbacks) {
+            freeBuffer(readback.buffer(), readback.allocation());
+        }
+        pendingReadbacks.clear();
         for (int frame = 0; frame < Frames; ++frame) {
             this.freeBuffers(frame);
             this.freeImages(frame);
@@ -122,6 +129,11 @@ public class MemoryManager {
 
 //        buffers.values().forEach(buffer -> freeBuffer(buffer.getId(), buffer.getAllocation()));
 //        images.values().forEach(image -> image.doFree(this));
+    }
+
+    // Raw staging allocations have no Buffer owner. A failed fence wait leaves GPU access unresolved.
+    public synchronized void retainUntilDeviceIdle(long buffer, long allocation) {
+        pendingReadbacks.add(new PendingReadback(buffer, allocation));
     }
 
     /** Final post-idle census drain before VMA/device destruction. */

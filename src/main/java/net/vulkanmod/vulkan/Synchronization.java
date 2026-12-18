@@ -2,9 +2,12 @@ package net.vulkanmod.vulkan;
 
 import it.unimi.dsi.fastutil.longs.LongArrayList;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
+import net.vulkanmod.Initializer;
+import net.vulkanmod.internal.gpu.RayTracingManager;
 import net.vulkanmod.vulkan.memory.MemoryManager;
 import net.vulkanmod.vulkan.queue.CommandPool;
 import net.vulkanmod.vulkan.util.VUtil;
+import net.vulkanmod.vulkan.util.VkResult;
 import org.lwjgl.system.MemoryStack;
 import org.lwjgl.system.MemoryUtil;
 import org.lwjgl.vulkan.VkDevice;
@@ -100,11 +103,7 @@ public class Synchronization {
         fences.limit(idx);
 
         int waitResult = vkWaitForFences(device, fences, true, VUtil.UINT64_MAX);
-        if (waitResult == VK_ERROR_DEVICE_LOST) {
-            net.vulkanmod.internal.gpu.RayTracingManager.recordDeviceLost("synchronization-fence-wait");
-            throw new RuntimeException("Synchronization fence wait failed: VK_ERROR_DEVICE_LOST");
-        }
-        if (waitResult != VK_SUCCESS) throw new IllegalStateException("Upload fence wait failed: " + waitResult);
+        checkResult(waitResult, "Upload fence wait");
 
         this.fenceCbs.forEach(CommandPool.CommandBuffer::reset);
         this.fenceCbs.clear();
@@ -141,20 +140,31 @@ public class Synchronization {
         this.semaphoreCbs.clear();
     }
 
-    public static void waitFence(long fence) {
-        VkDevice device = Vulkan.getVkDevice();
-
-        int waitResult = vkWaitForFences(device, fence, true, VUtil.UINT64_MAX);
-        if (waitResult == VK_ERROR_DEVICE_LOST) {
-            net.vulkanmod.internal.gpu.RayTracingManager.recordDeviceLost("single-fence-wait");
-            throw new RuntimeException("Fence wait failed: VK_ERROR_DEVICE_LOST");
+    public static void checkResult(int result, String operation) {
+        if (result == VK_SUCCESS) return;
+        Initializer.LOGGER.error("{} failed: {} ({})", operation, VkResult.decode(result), result);
+        if (result == VK_ERROR_DEVICE_LOST) {
+            RayTracingManager.recordDeviceLost(operation);
         }
-        if (waitResult != VK_SUCCESS) throw new IllegalStateException("Fence wait failed: " + waitResult);
+        throw new IllegalStateException(operation + " failed: " + VkResult.decode(result));
+    }
+
+    public static void waitFence(long fence) {
+        waitFence(fence, VUtil.UINT64_MAX);
+    }
+
+    public static boolean waitFence(long fence, long timeout) {
+        int result = vkWaitForFences(Vulkan.getVkDevice(), fence, true, timeout);
+        if (result == VK_TIMEOUT && timeout != VUtil.UINT64_MAX) return false;
+        checkResult(result, "Fence wait");
+        return true;
     }
 
     public static boolean checkFenceStatus(long fence) {
-        VkDevice device = Vulkan.getVkDevice();
-        return vkGetFenceStatus(device, fence) == VK_SUCCESS;
+        int result = vkGetFenceStatus(Vulkan.getVkDevice(), fence);
+        if (result == VK_NOT_READY) return false;
+        checkResult(result, "Fence status query");
+        return true;
     }
 
 }

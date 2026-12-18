@@ -57,14 +57,20 @@ java --add-modules jdk.jfr tests/jfr/JfrAnalyzer.java `
 输出为 JSON，包含：
 
 - 正式采样窗口时长和阶段标记；
-- Render thread 的可运行 CPU 样本、线程分布、顶层方法和 native API 边界；
-- Render thread 的分配采样权重、类别和调用点；
+- 所有线程的样本分布；
+- Render thread 的 `ExecutionSample` 与 `NativeMethodSample` 分组统计、线程状态、顶层方法、inclusive 方法和 Top 20 完整调用栈；
+- native API 的直接调用者、首个 Helios/Embeddium 项目调用者和 Top 20 完整调用栈；
+- Render thread 的分配采样权重、类别、调用点、inclusive 方法和 Top 20 完整分配栈；
 - 采样窗口内的 GC pause 事件。
+
+`cpu.renderThread.execution` 只统计 Java 执行样本；`cpu.renderThread.nativeBoundary` 单独统计 native API 边界驻留样本。旧的 `cpu.renderTopMethods`、`cpu.renderTopNativeApis` 和 `cpu.renderTopPackages` 字段保留为兼容入口，但分母分别改为 Java 可运行样本和 native 边界样本。
 
 ## 解释限制
 
 - JFR 方法样本是统计抽样，不是精确 CPU 时间归因。
+- `NativeMethodSample` 的 `STATE_RUNNABLE` 只表示线程处于 JVM native 调用中，不证明线程正在消耗 CPU；它可能在等待驱动、GPU 或呈现队列。
 - JNI/LWJGL 顶层帧表示原生 API 边界，不等于 GPU 渲染时间。
+- native 调用者字段用于定位 Java 调用来源，不能把 native 边界样本占比直接解释为 CPU 热点占比。
 - 分配采样权重用于比较来源结构；精确每帧分配量仍以探针的 ThreadMXBean 指标为准。
 - JFR 本身不提供纯 GPU 耗时，不能从 JFR 得出 GPU 渲染时间。
 

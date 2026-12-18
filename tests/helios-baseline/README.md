@@ -25,6 +25,16 @@
 
 `-Jfr` 开启 JFR；不指定 `-Frames` 时自动使用 `20000`，普通基线仍默认 `720`。JFR 配置与离线分析见 [tests/jfr/README.md](../jfr/README.md)。
 
+Vulkan 普通基线默认启用 `PerformanceProbe` 的帧边界与 `full_frame` / `main_pass` GPU 计时，作为渲染回归主线。需要更细的 CPU 区段、地形层和计数器时显式使用 `-TerrainProfile`。只测量无探针帧间隔时可使用 `-NoPerformanceProbe`。JFR 运行默认不启用 PerformanceProbe，避免把两类探针开销混入同一组指标。
+
+`-PresentMon` 会按游戏 PID 采集 Windows 呈现帧时间，并用探针写入的 QPC 标记裁到正式采样窗口。采集通常需要提升权限；如 ETW 会话创建失败，请使用管理员 PowerShell，或通过 `-PresentMonPath` 指定 PresentMon 可执行文件。
+
+```powershell
+./tests/helios-baseline/run.ps1 -Run helios-present-20261218 -Repeats 3 -FrameLimit 260 -PresentMon
+```
+
+产物包括 `presentmon-raw.csv`、裁窗后的 `presentmon.csv`、`presentmon-summary.json` 和 `presentmon.log`。`baseline.json` 的 `runs[].presentMon` 保存每轮汇总。
+
 每次运行复制独立存档，并检查：
 
 - 加载 `vulkanmod`，不加载 `embeddium`、`ldlib`；
@@ -85,7 +95,7 @@ foreach ($variant in '1-auto','1-4','2-4','2-auto','3-auto','3-4') {
 
 `-Offscreen` 开启帧计时，使用表面的尺寸和颜色格式，每个帧槽拥有一张私有颜色图像，复用主通道的清屏和深度附件逻辑，跳过取图和呈现。可通过 `world.png` 核对画面。`-FrameSyncStress` 开启同步验证，在采样中途回读并请求重建，采样后检查窗口缩放、资源重载和 HUD 像素。
 
-`baseline.json` 的 `runs[].frameTiming` 汇总每轮的 `medianMs` 与 `p95Ms`，其中 `fencePlusAcquire` 先逐帧求和再统计。`terrain_performance.json` 保存逐帧数据。
+`baseline.json` 的 `performanceProbe` 字段标识该轮是否启用 PerformanceProbe；`runs[].frameTiming` 汇总每轮的 `medianMs` 与 `p95Ms`，其中 `fencePlusAcquire` 先逐帧求和再统计。`terrain_performance.json` 保存逐帧数据。
 
 - `cpuSections` 中的 `FRAME_FENCE_WAIT`、`FRAME_ACQUIRE`、`FRAME_SUBMIT`、`FRAME_PRESENT` 对应 `cpuNs` 和 `cpuCalls` 的同一索引，记录帧槽等待、获取图像、各次图形提交和呈现调用的耗时及次数。
 - 通过 `retiredSubmissionSerial` 匹配同一 `frameSlot` 上一次帧末 `submissionSerial`。零表示该槽没有待退休提交。每帧记录 `imageIndex`、`waitSemaphoreCount` 和 `acquireWait`，中途提交单列在 `flushes` 中。仅首次提交等待取图信号量。

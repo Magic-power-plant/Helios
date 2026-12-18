@@ -219,21 +219,15 @@ public abstract class PipelineManager {
     }
 
     public static void destroyPipelines() {
-        terrainShaderEarlyZ.cleanUp();
-        terrainShader.cleanUp();
-        fastBlitPipeline.cleanUp();
-        targetBlitPipeline.cleanUp();
-        cloudsPipeline.cleanUp();
-        positionPipeline.cleanUp();
-        positionTexPipeline.cleanUp();
-        positionColorPipeline.cleanUp();
-        positionColorNormalPipeline.cleanUp();
-        positionColorLightmapPipeline.cleanUp();
-        positionTexColorPipeline.cleanUp();
-        positionColorTexPipeline.cleanUp();
-        positionColorTexLightmapPipeline.cleanUp();
-        positionTexLightmapColorPipeline.cleanUp();
-        positionTexColorNormalPipeline.cleanUp();
-        particlePipeline.cleanUp();
+        GraphicsPipeline[] pipelines = {
+                terrainShaderEarlyZ, terrainShader, fastBlitPipeline, targetBlitPipeline, cloudsPipeline,
+                positionPipeline, positionTexPipeline, positionColorPipeline, positionColorNormalPipeline,
+                positionColorLightmapPipeline, positionTexColorPipeline, positionColorTexPipeline,
+                positionColorTexLightmapPipeline, positionTexLightmapColorPipeline, positionTexColorNormalPipeline,
+                particlePipeline
+        };
+        for (GraphicsPipeline pipeline : pipelines) {
+            if (pipeline != null) pipeline.cleanUp();
+        }
     }
 }

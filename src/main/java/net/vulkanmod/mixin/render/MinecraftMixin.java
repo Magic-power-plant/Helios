@@ -281,7 +281,9 @@ public abstract class MinecraftMixin {
 
     @Inject(method = "close", at = @At(value = "HEAD"))
     public void close(CallbackInfo ci) {
-        Vulkan.waitIdle();
+        if (Vulkan.getVkDevice() != null && !Vulkan.isShuttingDown()) {
+            Vulkan.waitIdle();
+        }
     }
 
 

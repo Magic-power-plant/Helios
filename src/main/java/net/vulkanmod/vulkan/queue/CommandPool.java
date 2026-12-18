@@ -1,6 +1,7 @@
 package net.vulkanmod.vulkan.queue;
 
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
+import net.vulkanmod.vulkan.Synchronization;
 import net.vulkanmod.vulkan.Vulkan;
 import org.lwjgl.PointerBuffer;
 import org.lwjgl.system.MemoryStack;
@@ -47,13 +48,12 @@ public class CommandPool {
         }
     }
 
-    public CommandBuffer getCommandBuffer(MemoryStack stack) {
+    public synchronized CommandBuffer getCommandBuffer(MemoryStack stack) {
         if (availableCmdBuffers.isEmpty()) {
             allocateCommandBuffers(stack);
         }
 
-        CommandBuffer commandBuffer = availableCmdBuffers.poll();
-        return commandBuffer;
+        return availableCmdBuffers.remove();
     }
 
     private void allocateCommandBuffers(MemoryStack stack) {
@@ -66,7 +66,8 @@ public class CommandPool {
         allocInfo.commandBufferCount(size);
 
         PointerBuffer pCommandBuffer = stack.mallocPointer(size);
-        vkAllocateCommandBuffers(Vulkan.getVkDevice(), allocInfo, pCommandBuffer);
+        Synchronization.checkResult(vkAllocateCommandBuffers(Vulkan.getVkDevice(), allocInfo, pCommandBuffer),
+                "Allocate queue command buffers");
 
         VkFenceCreateInfo fenceInfo = VkFenceCreateInfo.calloc(stack);
         fenceInfo.sType$Default();
@@ -77,10 +78,15 @@ public class CommandPool {
 
         for (int i = 0; i < size; ++i) {
             LongBuffer pFence = stack.mallocLong(1);
-            vkCreateFence(Vulkan.getVkDevice(), fenceInfo, null, pFence);
+            Synchronization.checkResult(vkCreateFence(Vulkan.getVkDevice(), fenceInfo, null, pFence),
+                    "Create command buffer fence");
 
             LongBuffer pSemaphore = stack.mallocLong(1);
-            vkCreateSemaphore(Vulkan.getVkDevice(), semaphoreCreateInfo, null, pSemaphore);
+            int result = vkCreateSemaphore(Vulkan.getVkDevice(), semaphoreCreateInfo, null, pSemaphore);
+            if (result != VK_SUCCESS) {
+                vkDestroyFence(Vulkan.getVkDevice(), pFence.get(0), null);
+                Synchronization.checkResult(result, "Create command buffer semaphore");
+            }
 
             VkCommandBuffer vkCommandBuffer = new VkCommandBuffer(pCommandBuffer.get(i), Vulkan.getVkDevice());
             CommandBuffer commandBuffer = new CommandBuffer(this, vkCommandBuffer, pFence.get(0), pSemaphore.get(0));
@@ -89,7 +95,7 @@ public class CommandPool {
         }
     }
 
-    public void addToAvailable(CommandBuffer commandBuffer) {
+    public synchronized void addToAvailable(CommandBuffer commandBuffer) {
         this.availableCmdBuffers.add(commandBuffer);
     }
 
@@ -98,7 +104,6 @@ public class CommandPool {
             vkDestroyFence(Vulkan.getVkDevice(), commandBuffer.fence, null);
             vkDestroySemaphore(Vulkan.getVkDevice(), commandBuffer.semaphore, null);
         }
-        vkResetCommandPool(Vulkan.getVkDevice(), id, VK_COMMAND_POOL_RESET_RELEASE_RESOURCES_BIT);
         vkDestroyCommandPool(Vulkan.getVkDevice(), id, null);
     }
 
@@ -147,7 +152,7 @@ public class CommandPool {
             beginInfo.sType(VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO);
             beginInfo.flags(VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT);
 
-            vkBeginCommandBuffer(this.handle, beginInfo);
+            Synchronization.checkResult(vkBeginCommandBuffer(this.handle, beginInfo), "Begin one-time commands");
 
             this.recording = true;
         }
@@ -155,11 +160,9 @@ public class CommandPool {
         public long submitCommands(MemoryStack stack, VkQueue queue, boolean useSemaphore) {
             long fence = this.fence;
 
-            int result = vkEndCommandBuffer(this.handle);
-            if (result != VK_SUCCESS) throw new IllegalStateException("Ending upload commands failed: " + result);
-
-            result = vkResetFences(Vulkan.getVkDevice(), this.fence);
-            if (result != VK_SUCCESS) throw new IllegalStateException("Resetting upload fence failed: " + result);
+            Synchronization.checkResult(vkEndCommandBuffer(this.handle), "End one-time commands");
+            this.recording = false;
+            Synchronization.checkResult(vkResetFences(Vulkan.getVkDevice(), this.fence), "Reset one-time fence");
 
             VkSubmitInfo submitInfo = VkSubmitInfo.calloc(stack);
             submitInfo.sType(VK_STRUCTURE_TYPE_SUBMIT_INFO);
@@ -169,10 +172,7 @@ public class CommandPool {
                 submitInfo.pSignalSemaphores(stack.longs(this.semaphore));
             }
 
-            result = vkQueueSubmit(queue, submitInfo, fence);
-            if (result != VK_SUCCESS) throw new IllegalStateException("Submitting upload commands failed: " + result);
-
-            this.recording = false;
+            Synchronization.checkResult(Queue.submit(queue, submitInfo, fence), "Submit one-time commands");
             this.submitted = true;
             return fence;
         }

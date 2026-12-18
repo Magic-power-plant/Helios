@@ -312,8 +312,9 @@ public class Renderer {
         swapChain = new SwapChain();
         mainPass = DefaultMainPass.create();
 
-        drawer = new Drawer();
-        drawer.createResources(framesNum);
+        Drawer newDrawer = new Drawer();
+        newDrawer.createResources(framesNum);
+        drawer = newDrawer;
 
         Uniforms.setupDefaultUniforms();
         PipelineManager.init();
@@ -353,7 +354,7 @@ public class Renderer {
 
         if (transferCbs != null) {
             transferCbs.forEach(commandBuffer -> {
-                vkResetCommandBuffer(commandBuffer.handle, 0);
+                Synchronization.checkResult(vkResetCommandBuffer(commandBuffer.handle, 0), "Reset transfer commands");
                 commandBuffer.reset();
             });
         }
@@ -389,13 +390,10 @@ public class Renderer {
 
             for (int i = 0; i < framesNum; i++) {
 
-                if (vkCreateSemaphore(device, semaphoreInfo, null, pImageAvailableSemaphore) != VK_SUCCESS
-                    || vkCreateFence(device, fenceInfo, null, pFence) != VK_SUCCESS) {
-
-                    throw new RuntimeException("Failed to create synchronization objects for the frame: " + i);
-                }
-
+                Synchronization.checkResult(vkCreateSemaphore(device, semaphoreInfo, null, pImageAvailableSemaphore),
+                        "Create image acquisition semaphore");
                 imageAvailableSemaphores.add(pImageAvailableSemaphore.get(0));
+                Synchronization.checkResult(vkCreateFence(device, fenceInfo, null, pFence), "Create frame fence");
                 inFlightFences.add(pFence.get(0));
 
                 Vulkan.setDebugLabel(stack, VK_OBJECT_TYPE_SEMAPHORE, pImageAvailableSemaphore.get(0),
@@ -558,7 +556,7 @@ public class Renderer {
         resetDescriptors();
 
         currentCmdBuffer = mainCommandBuffers.get(currentFrame);
-        vkResetCommandBuffer(currentCmdBuffer, 0);
+        Synchronization.checkResult(vkResetCommandBuffer(currentCmdBuffer, 0), "Reset frame commands");
 
         try (MemoryStack stack = stackPush()) {
             if (PerformanceProbe.OFFSCREEN) {
@@ -664,6 +662,7 @@ public class Renderer {
     }
 
     private void submitCommands(MemoryStack stack, VkSubmitInfo submitInfo, boolean finalSubmit) {
+        Synchronization.checkResult(vkResetFences(device, inFlightFences.get(currentFrame)), "Reset frame fence");
         int acquiredWaitImage = acquiredImageState.consumeAcquireWait(swapChain.getGeneration());
         boolean acquireWaitAdded = acquiredWaitImage != SwapchainSyncState.INVALID_IMAGE_INDEX;
         if (acquireWaitAdded) {
@@ -687,7 +686,7 @@ public class Renderer {
         int result;
         long start = PerformanceProbe.startFrameSection(Cpu.FRAME_SUBMIT);
         try {
-            result = vkQueueSubmit(DeviceManager.getGraphicsQueue().vkQueue(), submitInfo, inFlightFences.get(currentFrame));
+            result = DeviceManager.getGraphicsQueue().submit(submitInfo, inFlightFences.get(currentFrame));
         } finally {
             PerformanceProbe.stop(Cpu.FRAME_SUBMIT, start);
         }
@@ -704,7 +703,11 @@ public class Renderer {
         VkPresentInfoKHR presentInfo = VkPresentInfoKHR.calloc(stack);
         presentInfo.sType(VK_STRUCTURE_TYPE_PRESENT_INFO_KHR);
 
+        // LWJGL derives waitSemaphoreCount from the buffer's remaining elements.
         presentInfo.pWaitSemaphores(stack.longs(presentReadySemaphores.get(acquiredImageState.imageIndex())));
+        if (presentInfo.waitSemaphoreCount() != 1) {
+            throw new IllegalStateException("Presentation requires one render-finished semaphore");
+        }
 
         presentInfo.swapchainCount(1);
         presentInfo.pSwapchains(stack.longs(swapChain.getId()));
@@ -714,15 +717,15 @@ public class Renderer {
         int vkResult;
         long presentStart = PerformanceProbe.startFrameSection(Cpu.FRAME_PRESENT);
         try {
-            vkResult = vkQueuePresentKHR(DeviceManager.getPresentQueue().vkQueue(), presentInfo);
+            vkResult = DeviceManager.getPresentQueue().present(presentInfo);
         } finally {
             PerformanceProbe.stop(Cpu.FRAME_PRESENT, presentStart);
         }
 
-        if (vkResult == VK_ERROR_OUT_OF_DATE_KHR || vkResult == VK_SUBOPTIMAL_KHR || swapChainUpdate) {
+        if (vkResult == VK_ERROR_OUT_OF_DATE_KHR || vkResult == VK_SUBOPTIMAL_KHR) {
             swapChainUpdate = true;
         } else if (vkResult != VK_SUCCESS) {
-            throw new RuntimeException("Failed to present rendered frame: %s".formatted(VkResult.decode(vkResult)));
+            Synchronization.checkResult(vkResult, "Present rendered frame");
         }
     }
 
@@ -742,7 +745,6 @@ public class Renderer {
                 // Reacquiring this image, not the slot fence, protects its presentation semaphore.
                 submitInfo.pSignalSemaphores(stack.longs(presentReadySemaphores.get(acquiredImageState.imageIndex())));
             }
-            vkResetFences(device, inFlightFences.get(currentFrame));
             submitCommands(stack, submitInfo, true);
             finishSafeDevCaptureAfterSubmit(stack);
             if (PerformanceProbe.OFFSCREEN) {
@@ -986,14 +988,12 @@ public class Renderer {
 
         try (MemoryStack stack = stackPush()) {
             this.endRenderPass(currentCmdBuffer);
-            vkEndCommandBuffer(currentCmdBuffer);
+            Synchronization.checkResult(vkEndCommandBuffer(currentCmdBuffer), "End frame commands for flush");
 
             VkSubmitInfo submitInfo = VkSubmitInfo.calloc(stack);
             submitInfo.sType(VK_STRUCTURE_TYPE_SUBMIT_INFO);
 
             submitInfo.pCommandBuffers(stack.pointers(currentCmdBuffer));
-
-            vkResetFences(device, inFlightFences.get(currentFrame));
 
             submitUploads();
             waitFences();
@@ -1026,9 +1026,7 @@ public class Renderer {
 
         if (transferCb != null && transferCb.isRecording()) {
             final var transferQueue = DeviceManager.getTransferQueue();
-            try (MemoryStack stack = MemoryStack.stackPush()) {
-                transferCb.submitCommands(stack, transferQueue.vkQueue(), true);
-            }
+            transferQueue.submitCommands(transferCb, true);
 
             Synchronization.INSTANCE.addCommandBuffer(transferCb, true);
             // This queue also reads the shared staging range. An image fence on the
@@ -1171,30 +1169,6 @@ public class Renderer {
         boundPipelineHandle = 0;
     }
 
-    void waitForSwapChain() {
-        int acquiredWaitImage = acquiredImageState.consumeAcquireWait(swapChain.getGeneration());
-        if (acquiredWaitImage == SwapchainSyncState.INVALID_IMAGE_INDEX) {
-            return;
-        }
-        vkResetFences(device, inFlightFences.get(currentFrame));
-
-//        constexpr VkPipelineStageFlags t=VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
-        try (MemoryStack stack = MemoryStack.stackPush()) {
-            //Empty Submit
-            VkSubmitInfo info = VkSubmitInfo.calloc(stack)
-                                            .sType$Default()
-                                            .pWaitSemaphores(stack.longs(imageAvailableSemaphores.get(currentFrame)))
-                                            .pWaitDstStageMask(stack.ints(VK_PIPELINE_STAGE_ALL_COMMANDS_BIT));
-
-            vkQueueSubmit(DeviceManager.getGraphicsQueue().vkQueue(), info, inFlightFences.get(currentFrame));
-            int uploadFenceResult = vkWaitForFences(device, inFlightFences.get(currentFrame), true, -1);
-            if (uploadFenceResult == VkResult.VK_ERROR_DEVICE_LOST) {
-                RayTracingManager.recordDeviceLost("upload-fence-wait");
-                throw new RuntimeException("Upload fence wait failed: VK_ERROR_DEVICE_LOST");
-            }
-        }
-    }
-
     @SuppressWarnings("UnreachableCode")
     private void recreateSwapChain() {
         recreatingSwapChain = true;
@@ -1208,7 +1182,8 @@ public class Renderer {
             acquiredImageState.invalidate();
             destroySyncObjects();
 
-            mainCommandBuffers.forEach(commandBuffer -> vkResetCommandBuffer(commandBuffer, 0));
+            mainCommandBuffers.forEach(commandBuffer -> Synchronization.checkResult(
+                    vkResetCommandBuffer(commandBuffer, 0), "Reset commands for swapchain recreation"));
             recordingCmds = false;
 
             swapChain.recreate();
@@ -1280,21 +1255,21 @@ public class Renderer {
         net.vulkanmod.integration.opengl.GlQueryObjects.destroy();
         net.vulkanmod.integration.opengl.GlTexelBuffers.destroy();
 
-        drawer.cleanUpResources();
-        mainPass.cleanUp();
-        swapChain.cleanUp();
+        if (drawer != null) drawer.cleanUpResources();
+        if (mainPass != null) mainPass.cleanUp();
+        if (swapChain != null) swapChain.cleanUp();
 
         net.vulkanmod.internal.overlay.OverlayRenderer.INSTANCE.shutdown();
         PipelineManager.destroyPipelines();
-        VTextureSelector.getWhiteTexture().free();
+        if (UploadManager.INSTANCE != null) VTextureSelector.getWhiteTexture().free();
     }
 
     private void destroySyncObjects() {
         if (inFlightFences != null) {
-            for (int i = 0; i < framesNum; ++i) {
-                vkDestroyFence(device, inFlightFences.get(i), null);
-                vkDestroySemaphore(device, imageAvailableSemaphores.get(i), null);
-            }
+            for (long fence : inFlightFences) vkDestroyFence(device, fence, null);
+        }
+        if (imageAvailableSemaphores != null) {
+            for (long semaphore : imageAvailableSemaphores) vkDestroySemaphore(device, semaphore, null);
         }
         if (presentReadySemaphores != null) {
             for (long semaphore : presentReadySemaphores) {

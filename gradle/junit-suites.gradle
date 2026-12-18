@@ -69,6 +69,12 @@ isolatedJUnitSuite('renderTargetAllocation', ['**/RenderTargetAllocationScopeTes
         test('render-target-allocation/RenderTargetAllocationScopeTest.java')
 ], files(), files())
 
+def jfrAnalysisTest = isolatedJUnitSuite('jfrAnalysis', ['**/JfrAnalyzerTest.class'], [
+        test('jfr/JfrAnalyzer.java'),
+        test('jfr-analysis/JfrAnalyzerTest.java')
+], files(), files())
+jfrAnalysisTest.configure { jvmArgs '--add-modules', 'jdk.jfr' }
+
 isolatedJUnitSuite('indexedScope', ['**/IndexedScopeRegressionTest.class'],
         javaTree('tests/indexed-scope/stubs') + [
                 production('src/main/java/net/vulkanmod/integration/opengl/GlSamplerBindings.java'),
@@ -484,7 +490,7 @@ renderPlanSuite.configure {
 
 def suiteTasks = [
         'chunkCullingTest', 'terrainVertexTest',
-        'cpuInfoTest', 'biomeColorTest', 'flywheelCompatTest', 'renderTargetAllocationTest', 'indexedScopeTest',
+        'cpuInfoTest', 'biomeColorTest', 'flywheelCompatTest', 'renderTargetAllocationTest', 'jfrAnalysisTest', 'indexedScopeTest',
         'glSyncTest', 'glDepthTest', 'glslConverterTest', 'guiRenderTest', 'shaderApplyTest',
         'immediatelyFastTest', 'glProgramTest', 'glNativeDrawTest', 'glProgramProviderTest',
         'glRedirectCoreTest', 'glRedirectBufferTest', 'glRedirectSamplerTest',
