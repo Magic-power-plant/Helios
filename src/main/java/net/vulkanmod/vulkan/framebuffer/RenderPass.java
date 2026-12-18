@@ -277,6 +277,7 @@ public class RenderPass {
         if (!this.active) {
             return;
         }
+        if (PerformanceProbe.ENABLED) PerformanceProbe.endCutout(true);
         // GL query segments must end inside the render pass instance they began in.
         net.vulkanmod.integration.opengl.GlQueryObjects.onPassEnd(commandBuffer);
 

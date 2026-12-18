@@ -50,6 +50,10 @@ public final class GlQueryObjects {
     private static int nextName = 1;
     private static VkCommandBuffer passBuffer;
     private static SlotPool occlusion, statistics, timestamps;
+
+    public static boolean hasPipelineStatisticsQuery() {
+        return ACTIVE.containsKey(PRIMITIVES_GENERATED);
+    }
     private static boolean impreciseReported, lostReported;
 
     private GlQueryObjects() {

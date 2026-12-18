@@ -40,6 +40,7 @@ public class DrawBuffers {
     public static final int UNDEFINED_FACING_IDX = QuadFacing.UNDEFINED.ordinal();
     public static final float POS_OFFSET = CustomVertexFormat.getPositionOffset();
     private static final TerrainCommands COMMANDS = new TerrainCommands(ChunkAreaManager.AREA_SIZE * QuadFacing.COUNT);
+    private static final boolean BANDED_CULLING = Boolean.getBoolean("vulkanmod.bandedQuadCulling");
 
     private final Vector3i origin;
     private final int minHeight;
@@ -126,7 +127,7 @@ public class DrawBuffers {
                 && encoding == TerrainGeometryEncoding.COMPACT_SHORT_XYZ;
         try {
             sides = compact && buffer.autoIndices && SharedRenderSettings.backFaceCulling()
-                    ? new OrderedSideCulling(vertexBuffers[UNDEFINED_FACING_IDX], vertexCounts, startVertex, baseInstance)
+                    ? new OrderedSideCulling(vertexBuffers[UNDEFINED_FACING_IDX], vertexCounts, startVertex, baseInstance, BANDED_CULLING)
                     : null;
             for (int i = 0; i < QuadFacing.COUNT; i++) {
                 ByteBuffer vertices = vertexBuffers[i];
@@ -204,7 +205,9 @@ public class DrawBuffers {
             if (drawable == 0) continue;
             OrderedSideCulling sides = section.getDrawParameters(TerrainRenderType.CUTOUT_MIPPED, UNDEFINED_FACING_IDX).side;
             int visible = getMask(camera, section) & drawable;
-            int mask = OrderedSideCulling.mask(camera.x, camera.z, section.xOffset, section.zOffset);
+            int mask = BANDED_CULLING
+                    ? OrderedSideCulling.bandMask(camera.x, camera.y, camera.z, section.xOffset, section.yOffset, section.zOffset)
+                    : OrderedSideCulling.mask(camera.x, camera.z, section.xOffset, section.zOffset);
             int selection = sides.selection(visible, mask);
             boolean changed = sides.update(sideIndices, selection);
             if (PerformanceProbe.ENABLED && PerformanceProbe.DETAIL) {

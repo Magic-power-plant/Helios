@@ -51,6 +51,8 @@ public final class PerformanceProbe {
     private static Frame[] frames, slots;
     private static int serial, bits;
     private static long pool, previousStart;
+    private static long statisticsPool;
+    private static String statisticsCapability = "disabled";
     private static double period;
     private static String name = "";
     private static final List<Object> timeline=new ArrayList<>(),passInfo=new ArrayList<>();
@@ -218,6 +220,9 @@ public final class PerformanceProbe {
         private long cpuStart, allocStart;
         private transient RenderInterval event;
         public boolean gpuComplete, segmented;
+        private transient long cutoutPixels;
+        private transient boolean cutoutActive;
+        public CutoutStatistics cutoutMipped;
         public int graphEvents, graphTraversalReasons;
         public int[] graphRequests = new int[GraphInvalidations.Reason.values().length];
         public long oldestDirtyNs;
@@ -229,6 +234,9 @@ public final class PerformanceProbe {
         public String[] labels=new String[QUERIES/2];
         public double[] gpuMs=new double[QUERIES/2];
     }
+    // Screen-normalized shading work includes helper invocations and discarded fragments.
+    private record CutoutStatistics(long inputAssemblyPrimitives, long vertexShaderInvocations,
+                                    long fragmentShaderInvocations, long pixels, double overdraw) {}
     private record Flush(long submissionSerial, long submitStartNs, long submitEndNs,
                          int waitSemaphoreCount, boolean acquireWait) {}
 
@@ -263,6 +271,9 @@ public final class PerformanceProbe {
         frames=new Frame[WARMUP+SAMPLES];
         for(int i=0;i<frames.length;i++){frames[i]=new Frame();frames[i].index=i;frames[i].labels[0]="full_frame";}
         if(pool==0)initialize();
+        if (DETAIL && Boolean.getBoolean("vulkanmod.performance.pipelineStatistics") && statisticsPool == 0) {
+            initializeStatistics();
+        }
         if(slots!=null)Arrays.fill(slots,null);
         gcCount=gc(false);gcTime=gc(true);armed=true;
         clockStart = ClockAnchor.capture();
@@ -285,6 +296,42 @@ public final class PerformanceProbe {
             Initializer.LOGGER.warn("GPU timestamp queries unavailable for performance probe: {}",failure.toString());
         }
     }
+    private static void initializeStatistics() {
+        if (pool == 0 || !DeviceManager.pipelineStatisticsQueryEnabled) {
+            statisticsCapability = pool == 0 ? "timestamps_unavailable" : "unsupported_device";
+            return;
+        }
+        try (var stack = MemoryStack.stackPush()) {
+            var info = VkQueryPoolCreateInfo.calloc(stack).sType$Default()
+                    .queryType(VK_QUERY_TYPE_PIPELINE_STATISTICS).queryCount(slots.length)
+                    .pipelineStatistics(VK_QUERY_PIPELINE_STATISTIC_INPUT_ASSEMBLY_PRIMITIVES_BIT
+                            | VK_QUERY_PIPELINE_STATISTIC_VERTEX_SHADER_INVOCATIONS_BIT
+                            | VK_QUERY_PIPELINE_STATISTIC_FRAGMENT_SHADER_INVOCATIONS_BIT);
+            var out = stack.mallocLong(1);
+            int status = vkCreateQueryPool(DeviceManager.vkDevice, info, null, out);
+            statisticsCapability = status == VK_SUCCESS ? "available" : "query_pool_creation_failed_" + status;
+            if (status == VK_SUCCESS) statisticsPool = out.get(0);
+        }
+    }
+
+    public static void beginCutout() {
+        if (statisticsPool == 0 || !active() || current.cutoutPixels != 0 || slots[Renderer.getCurrentFrame()] != current
+                || !Renderer.getInstance().isSwapchainPassActive()
+                || net.vulkanmod.integration.opengl.GlQueryObjects.hasPipelineStatisticsQuery()) return;
+        var target = Renderer.getInstance().getBoundFramebuffer();
+        current.cutoutPixels = (long) target.getWidth() * target.getHeight();
+        vkCmdBeginQuery(Renderer.getCommandBuffer(), statisticsPool, Renderer.getCurrentFrame(), 0);
+        current.cutoutActive = true;
+    }
+
+    public static void endCutout(boolean interrupted) {
+        if (statisticsPool == 0 || !active() || !current.cutoutActive) return;
+        vkCmdEndQuery(Renderer.getCommandBuffer(), statisticsPool, Renderer.getCurrentFrame());
+        current.cutoutActive = false;
+        // A pass change splits the layer. Never publish a partial count as a whole view.
+        if (interrupted) current.cutoutPixels = -1;
+    }
+
     public static void cpuBegin() {
         if(!ENABLED || !armed || written){current=null;return;}
         // Drain the last sampled slots without opening queries that complete() could leave half-written.
@@ -320,6 +367,7 @@ public final class PerformanceProbe {
         if(!active() || pool==0)return;
         if(slots[slot]==current){current.segmented=true;count(Count.FLUSHES);return;}
         slots[slot]=current;vkCmdResetQueryPool(cb,pool,slot*QUERIES,QUERIES);
+        if (statisticsPool != 0) vkCmdResetQueryPool(cb, statisticsPool, slot, 1);
         vkCmdWriteTimestamp(cb,VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,pool,slot*QUERIES);
     }
     public static void gpuEnd(VkCommandBuffer cb,int slot) {
@@ -365,6 +413,17 @@ public final class PerformanceProbe {
                 long ticks = data.get(q * 2 + 2) - data.get(q * 2);
                 if (bits < 64) ticks &= (1L << bits) - 1;
                 f.gpuMs[q / 2] = ticks * period / 1e6;
+            }
+            if (f.cutoutPixels > 0) {
+                // Vulkan packs enabled counters in ascending bit order, then availability.
+                var counters = stack.callocLong(4);
+                int result = vkGetQueryPoolResults(DeviceManager.vkDevice, statisticsPool, slot, 1, counters,
+                        4L * Long.BYTES, VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WITH_AVAILABILITY_BIT);
+                if (result != VK_SUCCESS || counters.get(3) == 0) {
+                    throw new IllegalStateException("Retired CUTOUT_MIPPED statistics unavailable: " + result);
+                }
+                f.cutoutMipped = new CutoutStatistics(counters.get(0), counters.get(1), counters.get(2),
+                        f.cutoutPixels, (double) counters.get(2) / f.cutoutPixels);
             }
             f.gpuComplete=true;
         }
@@ -414,6 +473,7 @@ public final class PerformanceProbe {
             result.put("clockEnd", ClockAnchor.capture());
             result.put("gpuGapWindows", gapWindows());
             result.put("timestampValidBits", bits);
+            result.put("pipelineStatisticsCapability", statisticsCapability);
             result.put("timestampPeriodNs", period);
             result.put("uniformNames", uniformIds); if (Phase4Uniforms.ENABLED) result.put("uniformCensus", Phase4Uniforms.snapshot()); if (Phase4Chunks.ENABLED) { result.put("chunkScopes", Phase4Chunks.Scope.values()); result.put("chunkDetail", Phase4Chunks.snapshot()); } result.put("bindingProgramCosts", programCosts); if (Phase4Commands.ENABLED) result.put("commandCensus", Phase4Commands.snapshot());
             if (DescriptorCensus.ENABLED) result.put("descriptorCensus", DescriptorCensus.snapshot());
@@ -428,5 +488,10 @@ public final class PerformanceProbe {
         }
         return true;
     }
-    public static void destroy() { if(pool!=0)vkDestroyQueryPool(DeviceManager.vkDevice,pool,null);pool=0;slots=null; }
+    public static void destroy() {
+        if (statisticsPool != 0) vkDestroyQueryPool(DeviceManager.vkDevice, statisticsPool, null);
+        if (pool != 0) vkDestroyQueryPool(DeviceManager.vkDevice, pool, null);
+        statisticsPool = pool = 0;
+        slots = null;
+    }
 }

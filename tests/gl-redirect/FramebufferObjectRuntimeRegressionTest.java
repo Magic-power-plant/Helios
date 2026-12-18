@@ -235,6 +235,12 @@ public final class FramebufferObjectRuntimeRegressionTest {
         check(known.requiredMask(0x4100, 1, 0, 0, 1, 0) == 0x100);
         known.record(0x100, 0, 0, 0, 0, 0);
         check(known.requiredMask(0x4100, 1, 0, 0, 1, 0) == 0);
+        known.onDraw(false);
+        check(known.requiredMask(0x4100, 1, 0, 0, 1, 0) == 0x4000);
+        check(known.requiredMask(0x100, 1, 0, 0, 1, 1) == 0x100);
+        known.onDraw(true);
+        check(known.requiredMask(0x100, 1, 0, 0, 1, 0) == 0x100);
+        known.record(0x4100, 1, 0, 0, 1, 0);
         known.invalidate();
         check(known.requiredMask(0x4100, 1, 0, 0, 1, 0) == 0x4100);
     }

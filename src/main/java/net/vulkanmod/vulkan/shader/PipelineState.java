@@ -164,6 +164,10 @@ public class PipelineState {
     final net.vulkanmod.integration.opengl.GlSmallState.SampleState smallSampleState;
     final DepthStencilAttachmentState depthStencilState;
 
+    public boolean writesDepth() {
+        return depthStencilState.depthTestEnable() && depthStencilState.depthWriteEnable();
+    }
+
     public PipelineState(int assemblyRasterState, int blendState, int depthState, int logicOp, int colorMask,
                          RenderPass renderPass) {
         this(assemblyRasterState, blendState, depthState, logicOp, colorMask, renderPass, null);

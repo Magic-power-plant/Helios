@@ -18,9 +18,13 @@ class OrderedSideCullingTest {
     private static final int QUAD = 64;
 
     private static OrderedSideCulling classify(ByteBuffer vertices) {
+        return classify(vertices, false);
+    }
+
+    private static OrderedSideCulling classify(ByteBuffer vertices, boolean banded) {
         int[] counts = new int[QuadFacing.COUNT];
         counts[QuadFacing.UNDEFINED.ordinal()] = vertices.remaining() / 16;
-        return new OrderedSideCulling(vertices, counts, 40, 123);
+        return new OrderedSideCulling(vertices, counts, 40, 123, banded);
     }
 
     private static int visibleIndices(OrderedSideCulling stream, int mask) {
@@ -41,11 +45,61 @@ class OrderedSideCullingTest {
                 vertices.flip();
                 var stream = classify(vertices);
                 assertEquals(0, visibleIndices(stream, side));
+                double boundary = sign > 0 ? -0.125 : 16.125;
+                assertEquals(12, visibleIndices(stream, mask(boundary, boundary, 0, 0)));
                 assertEquals(12, visibleIndices(stream, 0));
                 double other = sign > 0 ? 17 : -1;
                 int opposite = axis == 0 ? mask(other, 8, 0, 0) : mask(8, other, 0, 0);
                 assertEquals(12, visibleIndices(stream, opposite));
             }
+        }
+    }
+
+    @Test
+    void interiorBandsAreConservativeForBothWindingsOnAllAxes() {
+        for (int axis = 0; axis < 3; axis++) {
+            var vertices = stream(34);
+            for (int plane = 0; plane <= 16; plane++) {
+                int packed = plane * 2048 - 8192;
+                quad(vertices, axis, 1, packed);
+                quad(vertices, axis, -1, packed);
+            }
+            var sides = classify(vertices.flip(), true);
+            var indices = new Indices(2);
+            for (int step = -2; step <= 130; step++) {
+                double camera = step / 8.0;
+                int mask = OrderedSideCulling.bandMask(camera, camera, camera, 0, 0, 0);
+                int selection = sides.selection(UNDEFINED_BIT, mask);
+                sides.update(indices, selection);
+                var expected = new ArrayList<Integer>();
+                for (int plane = 0; plane <= 16; plane++) {
+                    int lower = Math.min(12, plane / 4 * 4);
+                    int upper = Math.max(4, (plane + 3) / 4 * 4);
+                    if (camera >= lower - 0.125) expected.add(plane * 8);
+                    if (camera <= upper + 0.125) expected.add(plane * 8 + 4);
+                }
+                indices.assertQuads(sides, expected.stream().mapToInt(Integer::intValue).toArray());
+            }
+        }
+    }
+
+    @Test
+    void horizontalQuadsRespectNegativeHeightMarginAndWinding() {
+        ByteBuffer vertices = stream(5);
+        quad(vertices, 1, 1, -8192);
+        quad(vertices, 1, -1, 24576);
+        quad(vertices, 1, -1, 24577);
+        quad(vertices, 1, 1, -8193);
+        quad(vertices, 1, 1, 0);
+        vertices.putShort(4 * QUAD + 48 + 2, (short) 1);
+        var sides = classify(vertices.flip(), true);
+        var indices = new Indices(4);
+        for (double y : new double[]{-64.125, -47.875, -64.126, -47.874}) {
+            int mask = OrderedSideCulling.bandMask(8, y, 8, 0, -64, 0);
+            sides.update(indices, sides.selection(UNDEFINED_BIT, mask));
+            if (y < -64.125) indices.assertQuads(sides, 4, 8, 12, 16);
+            else if (y > -47.875) indices.assertQuads(sides, 0, 8, 12, 16);
+            else indices.assertQuads(sides, 0, 4, 8, 12, 16);
         }
     }
 
@@ -65,7 +119,7 @@ class OrderedSideCullingTest {
     }
 
     @Test
-    void retainsOverhangsSlopesHorizontalFacesAndAmbiguousTriangles() {
+    void retainsOverhangsSlopesAndAmbiguousTriangles() {
         ByteBuffer vertices = stream(6);
         quad(vertices, 0, 1, -8193);
         quad(vertices, 2, 1, 24577);
@@ -77,6 +131,7 @@ class OrderedSideCullingTest {
         quad(vertices, 2, 1, 0);
         vertices.putShort(5 * QUAD + 48 + 2, Short.MIN_VALUE); // Second triangle reverses.
         assertEquals(36, visibleIndices(classify(vertices.flip()), mask(-1, -1, 0, 0)));
+        assertEquals(36, visibleIndices(classify(vertices, true), OrderedSideCulling.bandMask(-1, 4, -1, 0, 0, 0)));
         vertices.limit(vertices.limit() - 1);
         assertThrows(IllegalArgumentException.class, () -> classify(vertices));
     }
@@ -93,7 +148,7 @@ class OrderedSideCullingTest {
         quad(vertices, 0, -1, 512);
         vertices.flip().position(QUAD);
         ByteBuffer original = stream(6).put(vertices.duplicate()).flip();
-        var sides = new OrderedSideCulling(vertices, counts(24), 40, 123);
+        var sides = new OrderedSideCulling(vertices, counts(24), 40, 123, false);
         assertEquals(QUAD, vertices.position());
         assertEquals(original, vertices);
         vertices.clear(); // The upload scratch no longer belongs to this section.
@@ -127,17 +182,17 @@ class OrderedSideCullingTest {
         int[] counts = new int[QuadFacing.COUNT];
         java.util.Arrays.fill(counts, 4);
         counts[QuadFacing.UNDEFINED.ordinal()] = 20;
-        var sides = new OrderedSideCulling(vertices.flip(), counts, 4, 11);
+        var sides = new OrderedSideCulling(vertices.flip(), counts, 4, 11, true);
         var indices = new Indices(2);
-        int[] positions = {-1, 8, 17};
+        int[] positions = {-1, 4, 17};
         for (int x : positions) {
             for (int y : positions) {
                 for (int z : positions) {
                     int faces = visibleFaces(x, y, z, 0, 0, 0);
-                    sides.update(indices, sides.selection(faces, mask(x, z, 0, 0)));
+                    sides.update(indices, sides.selection(faces, OrderedSideCulling.bandMask(x, y, z, 0, 0, 0)));
                     // First five directional buckets, the five mixed quads, then Y_NEG.
                     boolean[] visible = {x >= 0, y >= 0, z >= 0, x < 16, z < 16,
-                            x >= 0, z < 16, true, z >= 0, x < 16, y < 16};
+                            x >= 0, z < 16, y >= 0, z >= 0, x < 16, y < 16};
                     var expected = new ArrayList<Integer>();
                     for (int i = 0; i < visible.length; i++) {
                         if (visible[i]) expected.add(i * 4);
@@ -181,7 +236,7 @@ class OrderedSideCullingTest {
     void promotionAndFailedUpdatesPreservePublishedIndices() {
         var counts = counts(0);
         counts[QuadFacing.X_POS.ordinal()] = 65532;
-        var sides = new OrderedSideCulling(null, counts, 80, 2);
+        var sides = new OrderedSideCulling(null, counts, 80, 2, false);
         int selection = sides.selection(1 << QuadFacing.Y_NEG.ordinal(), 0);
         var small = new Indices(2);
         assertTrue(sides.update(small, selection));
@@ -200,7 +255,7 @@ class OrderedSideCullingTest {
         sides.release();
         assertEquals(2, wide.retired.size());
         counts[QuadFacing.X_POS.ordinal()] = 65536;
-        var oversized = new OrderedSideCulling(null, counts, 0, 0);
+        var oversized = new OrderedSideCulling(null, counts, 0, 0, false);
         oversized.update(wide, selection);
         wide.assertQuads(oversized, 65536);
     }

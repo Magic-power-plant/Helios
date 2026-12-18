@@ -63,6 +63,8 @@ allprojects {
                 'vulkanmod.devMode': profile,
                 'vulkanmod.performance': profile,
                 'vulkanmod.performance.detail': detail,
+                'vulkanmod.performance.pipelineStatistics': project.findProperty('pipelineStatistics') ?: 'false',
+                'vulkanmod.bandedQuadCulling': project.findProperty('bandedQuadCulling') ?: 'false',
                 'vulkanmod.performance.presentMode': presentMode,
                 'vulkanmod.performance.offscreen': project.findProperty('baselineOffscreen') ?: 'false',
                 'vulkanmod.performance.frames': frames,

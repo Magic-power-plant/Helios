@@ -12,6 +12,8 @@ param(
     [int]$Frames = 0,
     [switch]$Jfr,
     [switch]$TerrainProfile,
+    [switch]$PipelineStatistics,
+    [switch]$BandedQuadCulling,
     [switch]$FrameTiming,
     [switch]$Offscreen,
     [switch]$FrameSyncStress,
@@ -49,7 +51,7 @@ $OutputEncoding = $utf8
 $repo = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
 $root = Join-Path $repo "run/helios-baseline/$Run"
 if ($CpuIndirect -and $GpuChunkCulling) { throw 'Select one indirect command source' }
-if ($CpuIndirect -or $SectionScheduling -or $AsyncSectionUploads -or $StaticMeshes -or $ChestGrid -or $QueueStress) {
+if ($PipelineStatistics -or $BandedQuadCulling -or $CpuIndirect -or $SectionScheduling -or $AsyncSectionUploads -or $StaticMeshes -or $ChestGrid -or $QueueStress) {
     if ($Backend -ne 'vulkan') { throw 'P1 experiments require Vulkan' }
     $TerrainProfile = $true
 }
@@ -199,6 +201,18 @@ function Get-FrameTiming([string]$Directory, $Capture) {
             $passTotals[$metric] = $total
         }
         $result.passTotals = $passTotals
+        if ($PipelineStatistics) {
+            $statistics = [ordered]@{ capability = $timingData.pipelineStatisticsCapability }
+            $samples = @($timingData.frames | Where-Object { $_.PSObject.Properties['cutoutMipped'] } | ForEach-Object { $_.cutoutMipped })
+            $statistics.frames = $samples.Count
+            if ($statistics.capability -eq 'available' -and !$samples.Count) { throw 'No CUTOUT_MIPPED statistics collected' }
+            if ($samples.Count) {
+                foreach ($field in 'inputAssemblyPrimitives', 'vertexShaderInvocations', 'fragmentShaderInvocations', 'pixels', 'overdraw') {
+                    $statistics[$field] = Get-Median ($samples | ForEach-Object { $_.$field })
+                }
+            }
+            $result.cutoutMippedMedian = $statistics
+        }
         if ($AsyncSectionUploads -and $QueueStress -and $passTotals.ASYNC_SECTION_BATCHES -eq 0) {
             throw 'Queue stress recorded no asynchronous section uploads'
         }
@@ -284,6 +298,8 @@ try {
                 "-PheliosBaselineBackend=$Backend" "-PheliosBaselineFrameLimit=$FrameLimit" `
                 "-PheliosBaselineFrames=$Frames" "-PheliosBaselineJfr=$($Jfr.IsPresent)" `
                 "-PterrainProfile=$($TerrainProfile.IsPresent)" "-PgpuChunkCulling=$($GpuChunkCulling.IsPresent)" `
+                "-PpipelineStatistics=$($PipelineStatistics.IsPresent)" `
+                "-PbandedQuadCulling=$($BandedQuadCulling.IsPresent)" `
                 "-PcpuIndirect=$($CpuIndirect.IsPresent)" "-PsectionScheduling=$($SectionScheduling.IsPresent)" `
                 "-PasyncSectionUploads=$($AsyncSectionUploads.IsPresent)" `
                 "-PstaticMeshes=$($StaticMeshes.IsPresent)" "-PchestGrid=$($ChestGrid.IsPresent)" "-PqueueStress=$($QueueStress.IsPresent)" `
@@ -388,6 +404,8 @@ try {
         graphStress = $GraphStress.IsPresent
         syncValidation = $SyncValidation.IsPresent
         terrainProfile = $TerrainProfile.IsPresent
+        pipelineStatistics = $PipelineStatistics.IsPresent
+        bandedQuadCulling = $BandedQuadCulling.IsPresent
         frameTiming = $measureTiming
         offscreen = $Offscreen.IsPresent
         frameSyncStress = $FrameSyncStress.IsPresent

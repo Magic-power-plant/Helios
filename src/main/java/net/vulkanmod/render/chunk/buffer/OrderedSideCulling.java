@@ -15,16 +15,22 @@ final class OrderedSideCulling extends SectionIndexStream {
     private static final int MIN = (int) PackedVertexBuilder.POS_OFFSET_CONV;
     private static final int MAX = MIN + (int) (16 * PackedVertexBuilder.POS_CONV_MUL);
     private static final double MARGIN = 0.125;
-    private static final int LOW = 1, HIGH = 2;
+    // Four conservative plane thresholds per direction fit alongside seven face bits.
+    private static final int BANDS = 4;
+    private static final int BAND_WIDTH = 16 / BANDS;
+    private static final int BAND_UNITS = BAND_WIDTH * (int) PackedVertexBuilder.POS_CONV_MUL;
+    private static final int AXIS_BITS = 2 * BANDS;
+    private static final int BAND_MASK = (1 << BANDS) - 1;
     private static final int UNDEFINED = QuadFacing.UNDEFINED.ordinal();
     private static final int SIDE_SHIFT = QuadFacing.COUNT;
     private final int[] vertexCounts;
     private final byte[] hiddenBy;
-    private final int[] sideCounts = new int[4];
+    private final int[] sideCounts;
     private int presentSides;
 
-    OrderedSideCulling(ByteBuffer vertices, int[] vertexCounts, int startVertex, int baseInstance) {
+    OrderedSideCulling(ByteBuffer vertices, int[] vertexCounts, int startVertex, int baseInstance, boolean banded) {
         super(startVertex, baseInstance);
+        sideCounts = new int[banded ? 3 * AXIS_BITS : 4];
         this.vertexCounts = vertexCounts;
         int bytes = vertices == null ? 0 : vertices.remaining();
         if (bytes % QUAD != 0 || bytes / STRIDE != vertexCounts[UNDEFINED]) {
@@ -33,12 +39,16 @@ final class OrderedSideCulling extends SectionIndexStream {
         hiddenBy = new byte[bytes / QUAD];
         for (int i = 0; i < hiddenBy.length; i++) {
             int offset = vertices.position() + i * QUAD;
-            int side = hiddenSide(vertices, offset, X, Y, Z);
-            if (side == 0) side = hiddenSide(vertices, offset, Z, X, Y) << 2;
+            int side = hiddenSide(vertices, offset, X, Y, Z, banded);
+            if (side == 0) side = hiddenSide(vertices, offset, Z, X, Y, banded) << (banded ? 2 * AXIS_BITS : 2);
+            if (banded && side == 0) side = hiddenSide(vertices, offset, Y, Z, X, true) << AXIS_BITS;
             if (side != 0) {
-                hiddenBy[i] = (byte) side;
+                int group = Integer.numberOfTrailingZeros(side);
+                hiddenBy[i] = (byte) group;
                 presentSides |= side;
-                sideCounts[Integer.numberOfTrailingZeros(side)]++;
+                sideCounts[group]++;
+            } else {
+                hiddenBy[i] = -1;
             }
         }
     }
@@ -48,9 +58,28 @@ final class OrderedSideCulling extends SectionIndexStream {
     }
 
     private static int side(double camera, int origin) {
-        if (camera < origin - MARGIN) return LOW;
-        if (camera > origin + 16 + MARGIN) return HIGH;
+        if (camera < origin - MARGIN) return 1;
+        if (camera > origin + 16 + MARGIN) return 2;
         return 0;
+    }
+
+    static int bandMask(double cameraX, double cameraY, double cameraZ, int sectionX, int sectionY, int sectionZ) {
+        return axisMask(cameraX - sectionX)
+                | (axisMask(cameraY - sectionY) << AXIS_BITS)
+                | (axisMask(cameraZ - sectionZ) << (2 * AXIS_BITS));
+    }
+
+    private static int axisMask(double local) {
+        if (!Double.isFinite(local)) return 0;
+        if (local < -MARGIN) return BAND_MASK;
+        if (local > 16 + MARGIN) return BAND_MASK << BANDS;
+        return hiddenBands(local) | (hiddenBands(16 - local) << BANDS);
+    }
+
+    // Bit i hides planes at least i bands from the near section boundary.
+    private static int hiddenBands(double distance) {
+        int firstHidden = (int) ((distance + MARGIN) / BAND_WIDTH) + 1;
+        return (BAND_MASK << firstHidden) & BAND_MASK;
     }
 
     int selection(int visibleFaces, int sides) {
@@ -83,7 +112,10 @@ final class OrderedSideCulling extends SectionIndexStream {
             int end = start + vertexCounts[face];
             if ((selection & (1 << face)) != 0) {
                 for (int vertex = start; vertex < end; vertex += 4) {
-                    if (face == UNDEFINED && (hiddenBy[(vertex - start) / 4] & sides) != 0) continue;
+                    if (face == UNDEFINED) {
+                        int group = hiddenBy[(vertex - start) / 4];
+                        if (group >= 0 && (sides & (1 << group)) != 0) continue;
+                    }
                     if (indexSize == Short.BYTES) {
                         destination.putShort((short) vertex).putShort((short) (vertex + 1)).putShort((short) (vertex + 2));
                         destination.putShort((short) vertex).putShort((short) (vertex + 2)).putShort((short) (vertex + 3));
@@ -97,7 +129,7 @@ final class OrderedSideCulling extends SectionIndexStream {
         }
     }
 
-    private static int hiddenSide(ByteBuffer source, int offset, int axis, int u, int v) {
+    private static int hiddenSide(ByteBuffer source, int offset, int axis, int u, int v, boolean banded) {
         int plane = source.getShort(offset + axis);
         if (plane < MIN || plane > MAX) return 0;
         for (int i = 1; i < 4; i++) {
@@ -106,8 +138,12 @@ final class OrderedSideCulling extends SectionIndexStream {
         // Match the automatic index pattern (0,1,2), (0,2,3). A zero or mixed winding is ambiguous.
         long first = orientation(source, offset, u, v, STRIDE, 2 * STRIDE);
         long second = orientation(source, offset, u, v, 2 * STRIDE, 3 * STRIDE);
-        if (first > 0 && second > 0) return LOW;
-        if (first < 0 && second < 0) return HIGH;
+        if (first > 0 && second > 0) {
+            return banded ? 1 << Math.min(BANDS - 1, (plane - MIN) / BAND_UNITS) : 1;
+        }
+        if (first < 0 && second < 0) {
+            return banded ? 1 << (BANDS + Math.min(BANDS - 1, (MAX - plane) / BAND_UNITS)) : 2;
+        }
         return 0;
     }
 

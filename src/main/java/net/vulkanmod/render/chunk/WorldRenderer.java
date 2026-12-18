@@ -526,6 +526,8 @@ public class WorldRenderer {
             renderType.setCutoutUniform();
 
             boolean reuseUniforms = PipelineManager.isBuiltinTerrainShader(pipeline);
+            boolean measureCutout = PerformanceProbe.ENABLED && firstView && renderType == TerrainRenderType.CUTOUT_MIPPED;
+            if (measureCutout) PerformanceProbe.beginCutout();
             if (reuseUniforms) TerrainUniformScope.begin();
             try {
                 for (Iterator<ChunkArea> iterator = this.sectionGraph.getChunkAreaQueue().iterator(isTranslucent); iterator.hasNext(); ) {
@@ -555,6 +557,7 @@ public class WorldRenderer {
                         drawBuffers.buildDrawBatchesDirect(view, queue, renderType);
                 }
             } finally {
+                if (measureCutout) PerformanceProbe.endCutout(false);
                 if (reuseUniforms) TerrainUniformScope.end();
             }
         }

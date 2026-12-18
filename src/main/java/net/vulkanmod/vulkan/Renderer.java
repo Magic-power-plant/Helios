@@ -121,6 +121,7 @@ public class Renderer {
     private final Set<Pipeline> usedPipelines = new ObjectOpenHashSet<>();
     private Pipeline boundPipeline;
     private long boundPipelineHandle;
+    private boolean boundPipelineWritesDepth;
     private boolean graphicsPipelineRejected;
     private net.vulkanmod.integration.opengl.GlSmallState.Snapshot boundSmallState;
     private final DescriptorDrawGate descriptorDrawGate = new DescriptorDrawGate();
@@ -174,8 +175,6 @@ public class Renderer {
     public static boolean isDrawReady() {
         Renderer renderer = INSTANCE;
         if (renderer == null) return false;
-        // Includes cached and indirect draws. A rejected draw just loses a possible clear reuse.
-        if (renderer.boundRenderPass != null) renderer.boundRenderPass.clearState().invalidate();
         var state = VRenderSystem.getCompatState();
         long version = state.drawStateVersion();
         int framebufferName = state.drawFramebuffer();
@@ -206,7 +205,10 @@ public class Renderer {
         }
         // Unchanged draws perform only primitive/version/identity checks: no full
         // sampler/small-state snapshots, arrays, lambdas or driver queries.
-        if (renderer.lastReadyDrawVersion == version && renderer.lastReadyDrawPipeline == renderer.boundPipeline) return true;
+        if (renderer.lastReadyDrawVersion == version && renderer.lastReadyDrawPipeline == renderer.boundPipeline) {
+            renderer.recordAttachmentWrites();
+            return true;
+        }
         if (renderer.boundPipeline instanceof GraphicsPipeline graphics && renderer.boundSmallState != null) {
             var currentSmallState = VRenderSystem.captureSmallState();
             if (!renderer.boundSmallState.equals(currentSmallState)) {
@@ -224,10 +226,17 @@ public class Renderer {
                             "Context/resource draw version changed after scoped preparation or pipeline owner changed; prepare again");
                 });
         if (ready) {
+            renderer.recordAttachmentWrites();
             renderer.lastReadyDrawVersion = state.drawStateVersion();
             renderer.lastReadyDrawPipeline = renderer.boundPipeline;
         }
         return ready;
+    }
+
+    private void recordAttachmentWrites() {
+        if (boundRenderPass != null) {
+            boundRenderPass.clearState().onDraw(boundPipelineHandle == 0 || boundPipelineWritesDepth);
+        }
     }
 
     private Drawer drawer;
@@ -1347,6 +1356,7 @@ public class Renderer {
         try { if (net.vulkanmod.dev.Phase4Commands.ENABLED) net.vulkanmod.dev.Phase4Commands.vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, handle); else vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, handle); }
         finally { net.vulkanmod.dev.PerformanceProbe.stop(net.vulkanmod.dev.PerformanceProbe.Cpu.COMMAND_PIPELINE, commandStart); } }
         boundPipelineHandle = handle;
+        boundPipelineWritesDepth = currentState.writesDepth();
         boundPipeline = pipeline;
         // All GraphicsPipeline variants enable dynamic depth bias. Conservatively
         // restore it after every actual bind, independently of logical state changes
