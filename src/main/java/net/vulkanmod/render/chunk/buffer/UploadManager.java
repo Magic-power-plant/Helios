@@ -2,6 +2,7 @@ package net.vulkanmod.render.chunk.buffer;
 
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
+import net.vulkanmod.dev.PerformanceProbe;
 import net.vulkanmod.vulkan.Synchronization;
 import net.vulkanmod.vulkan.Vulkan;
 import net.vulkanmod.vulkan.device.DeviceManager;
@@ -26,17 +27,35 @@ public class UploadManager {
         INSTANCE = new UploadManager();
     }
 
-    Queue queue = DeviceManager.getTransferQueue();
-    CommandPool.CommandBuffer commandBuffer;
+    public static final boolean ASYNC_SECTIONS = Boolean.getBoolean("vulkanmod.asyncSectionUploads");
+    private Queue queue;
+    private CommandPool.CommandBuffer commandBuffer;
+    private boolean requiresFence;
 
-    LongOpenHashSet dstBuffers = new LongOpenHashSet();
+    private final LongOpenHashSet dstBuffers = new LongOpenHashSet();
     private final ObjectArrayList<Runnable> completionCallbacks = new ObjectArrayList<>();
 
     public boolean submitUploads() {
+        return submitUploads(false);
+    }
+
+    /** The asynchronous path runs after acquisition, so every semaphore has a consuming frame. */
+    public void submitFrameUploads() {
+        if (commandBuffer == null) return;
+        boolean async = ASYNC_SECTIONS && !requiresFence && queue == DeviceManager.getGraphicsQueue();
+        submitUploads(async);
+        if (!async) Synchronization.INSTANCE.waitFences();
+    }
+
+    private boolean submitUploads(boolean async) {
         if (this.commandBuffer == null)
             return false;
 
-        this.queue.submitCommands(this.commandBuffer);
+        CommandPool.CommandBuffer submitted = this.commandBuffer;
+        this.queue.submitCommands(submitted, async);
+        this.commandBuffer = null;
+        this.dstBuffers.clear();
+        this.requiresFence = false;
 
         Runnable completionCallback = null;
         if (!this.completionCallbacks.isEmpty()) {
@@ -45,15 +64,25 @@ public class UploadManager {
             completionCallback = () -> callbacks.forEach(Runnable::run);
         }
 
-        Synchronization.INSTANCE.addCommandBuffer(this.commandBuffer, false, completionCallback);
-
-        this.commandBuffer = null;
-        this.dstBuffers.clear();
+        if (async) {
+            Synchronization.INSTANCE.addGraphicsUpload(submitted, null);
+            PerformanceProbe.count(PerformanceProbe.Count.ASYNC_SECTION_BATCHES);
+            // Only publish draw metadata. The GPU waits before any consumer reads the buffers.
+            if (completionCallback != null) completionCallback.run();
+        } else {
+            Synchronization.INSTANCE.addCommandBuffer(submitted, false, completionCallback);
+        }
         return true;
+    }
+
+    /** Draw offsets become usable once the frame owns the upload dependency. */
+    public void addDrawPublication(Runnable callback) {
+        this.completionCallbacks.add(callback);
     }
 
     public void addCompletionCallback(Runnable callback) {
         if (callback != null) {
+            requiresFence = true;
             this.completionCallbacks.add(callback);
         }
     }
@@ -68,10 +97,18 @@ public class UploadManager {
     }
 
     public void recordUpload(Buffer buffer, long dstOffset, long bufferSize, ByteBuffer src) {
+        recordUpload(buffer, dstOffset, bufferSize, src, false);
+    }
+
+    void recordSectionUpload(Buffer buffer, long dstOffset, ByteBuffer src) {
+        recordUpload(buffer, dstOffset, src.remaining(), src, true);
+    }
+
+    private void recordUpload(Buffer buffer, long dstOffset, long bufferSize, ByteBuffer src, boolean section) {
         StagingBuffer stagingBuffer = Vulkan.getStagingBuffer();
         stagingBuffer.copyBuffer((int) bufferSize, src);
 
-        beginCommands();
+        beginCommands(section);
         VkCommandBuffer commandBuffer = this.commandBuffer.getHandle();
 
         if (!this.dstBuffers.add(buffer.getId())) {
@@ -93,6 +130,7 @@ public class UploadManager {
             }
 
             this.dstBuffers.clear();
+            this.dstBuffers.add(buffer.getId());
         }
 
         TransferQueue.uploadBufferCmd(commandBuffer, stagingBuffer.getId(), stagingBuffer.getOffset(), buffer.getId(), dstOffset, bufferSize);
@@ -102,8 +140,16 @@ public class UploadManager {
         copyBuffer(src, 0, dst, 0, src.getBufferSize());
     }
 
+    void copySectionBuffer(Buffer src, Buffer dst) {
+        copyBuffer(src, 0, dst, 0, src.getBufferSize(), true);
+    }
+
     public void copyBuffer(Buffer src, long srcOffset, Buffer dst, long dstOffset, long size) {
-        beginCommands();
+        copyBuffer(src, srcOffset, dst, dstOffset, size, false);
+    }
+
+    private void copyBuffer(Buffer src, long srcOffset, Buffer dst, long dstOffset, long size, boolean section) {
+        beginCommands(section);
 
         VkCommandBuffer commandBuffer = this.commandBuffer.getHandle();
 
@@ -115,6 +161,8 @@ public class UploadManager {
             VkBufferMemoryBarrier bufferMemoryBarrier = bufferMemoryBarriers.get(0);
             bufferMemoryBarrier.sType$Default();
             bufferMemoryBarrier.buffer(src.getId());
+            bufferMemoryBarrier.srcQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED);
+            bufferMemoryBarrier.dstQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED);
             bufferMemoryBarrier.srcAccessMask(VK_ACCESS_TRANSFER_WRITE_BIT);
             bufferMemoryBarrier.dstAccessMask(VK_ACCESS_TRANSFER_READ_BIT);
             bufferMemoryBarrier.size(VK_WHOLE_SIZE);
@@ -141,9 +189,13 @@ public class UploadManager {
         Synchronization.INSTANCE.waitFences();
     }
 
-    private void beginCommands() {
-        if (this.commandBuffer == null)
+    private void beginCommands(boolean section) {
+        if (this.commandBuffer == null) {
+            // Terrain buffers are exclusive. Keep copies and draws in the same queue family.
+            queue = section && ASYNC_SECTIONS ? DeviceManager.getGraphicsQueue() : DeviceManager.getTransferQueue();
             this.commandBuffer = queue.beginCommands();
+        }
+        if (!section) requiresFence = true;
     }
 
 }

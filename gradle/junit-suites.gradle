@@ -362,6 +362,7 @@ isolatedJUnitSuiteWithProperties('glRedirectSampler', [
         production('src/main/java/net/vulkanmod/vulkan/shader/descriptor/Descriptor.java'),
         production('src/main/java/net/vulkanmod/vulkan/shader/descriptor/ImageDescriptor.java'),
         production('src/main/java/net/vulkanmod/vulkan/DescriptorDrawGate.java'),
+        production('src/main/java/net/vulkanmod/vulkan/shader/DescriptorBindCache.java'),
         test('gl-redirect/SamplerBindingRegressionTest.java'),
         test('gl-redirect/SamplerTargetRegressionTest.java'),
         test('gl-redirect/DescriptorDrawGateRegressionTest.java')

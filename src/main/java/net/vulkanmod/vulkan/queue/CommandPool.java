@@ -155,9 +155,11 @@ public class CommandPool {
         public long submitCommands(MemoryStack stack, VkQueue queue, boolean useSemaphore) {
             long fence = this.fence;
 
-            vkEndCommandBuffer(this.handle);
+            int result = vkEndCommandBuffer(this.handle);
+            if (result != VK_SUCCESS) throw new IllegalStateException("Ending upload commands failed: " + result);
 
-            vkResetFences(Vulkan.getVkDevice(), this.fence);
+            result = vkResetFences(Vulkan.getVkDevice(), this.fence);
+            if (result != VK_SUCCESS) throw new IllegalStateException("Resetting upload fence failed: " + result);
 
             VkSubmitInfo submitInfo = VkSubmitInfo.calloc(stack);
             submitInfo.sType(VK_STRUCTURE_TYPE_SUBMIT_INFO);
@@ -167,7 +169,8 @@ public class CommandPool {
                 submitInfo.pSignalSemaphores(stack.longs(this.semaphore));
             }
 
-            vkQueueSubmit(queue, submitInfo, fence);
+            result = vkQueueSubmit(queue, submitInfo, fence);
+            if (result != VK_SUCCESS) throw new IllegalStateException("Submitting upload commands failed: " + result);
 
             this.recording = false;
             this.submitted = true;

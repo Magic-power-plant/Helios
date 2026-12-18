@@ -292,7 +292,7 @@ public class TaskDispatcher {
                     PerformanceProbe.count(Count.PLAYER_UPDATE_NS, System.nanoTime() - result.playerEditNs);
                 }
             };
-            if (UploadManager.INSTANCE.hasPendingUploads()) UploadManager.INSTANCE.addCompletionCallback(ready);
+            if (UploadManager.INSTANCE.hasPendingUploads()) UploadManager.INSTANCE.addDrawPublication(ready);
             else ready.run();
         }
     }

@@ -4,6 +4,8 @@ import net.vulkanmod.gl.GlSamplerObjects;
 import net.vulkanmod.integration.opengl.GlSamplerBindings;
 import net.vulkanmod.integration.opengl.GlSamplerParameters;
 import net.vulkanmod.vulkan.DescriptorDrawGate;
+import net.vulkanmod.vulkan.shader.DescriptorBindCache;
+import java.nio.IntBuffer;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -33,6 +35,30 @@ public final class DescriptorDrawGateRegressionTest {
     @org.junit.jupiter.api.Test
     public void junitTest() throws Exception {
         main(new String[]{System.getProperty("vulkanmod.test.repo", ".")});
+    }
+
+    @org.junit.jupiter.api.Test
+    public void graphicsSetBindingsBelongToOneRecording() {
+        DescriptorBindCache cache = new DescriptorBindCache();
+        IntBuffer offsets = IntBuffer.wrap(new int[]{16, 32, 64}, 1, 2);
+        cache.record(PIPELINE, 1, 2, 3, 4, offsets);
+        check(cache.matches(PIPELINE, 1, 2, 3, 4, offsets), "identical dynamic binding");
+        offsets.put(2, 128);
+        check(!cache.matches(PIPELINE, 1, 2, 3, 4, offsets), "snapshot survives offset buffer mutation");
+        offsets.put(2, 64);
+        check(offsets.position() == 1, "cache preserves the Vulkan buffer position");
+        check(!cache.matches(PIPELINE, 1, 2, 3, 4, offsets.slice(1, 1)), "dynamic offset count changed");
+        check(!cache.matches(PIPELINE, 1, 2, 3, 5, offsets), "draw state changed");
+        check(!cache.matches(PIPELINE, 1, 2, 4, 4, offsets), "framebuffer or descriptor rewritten");
+        check(!cache.matches(PIPELINE, 1, 3, 3, 4, offsets), "another set");
+        check(!cache.matches(PIPELINE, 2, 2, 3, 4, offsets), "another layout");
+        cache.record(new Object(), 1, 2, 3, 4, offsets);
+        check(!cache.matches(PIPELINE, 1, 2, 3, 4, offsets), "intervening pipeline binding");
+        IntBuffer empty = IntBuffer.allocate(0);
+        cache.record(PIPELINE, 1, 2, 3, 4, empty);
+        check(cache.matches(PIPELINE, 1, 2, 3, 4, empty), "set without dynamic offsets");
+        cache.reset();
+        check(!cache.matches(PIPELINE, 1, 2, 3, 4, empty), "flush or frame restart");
     }
 
     public static void main(String[] args) throws Exception {

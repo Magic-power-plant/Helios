@@ -51,7 +51,6 @@ public class ImageUploadHelper {
             image.markUploadSubmitted(submittedSerial, commandBufferIdentity);
         }
         this.pendingSampledUploads.clear();
-        Synchronization.INSTANCE.addCommandBuffer(this.currentCmdBuffer, true);
         Runnable completion = null;
         if (!completionCallbacks.isEmpty()) {
             Runnable[] callbacks = completionCallbacks.toArray(new Runnable[0]);
@@ -60,7 +59,7 @@ public class ImageUploadHelper {
                 for (Runnable callback : callbacks) callback.run();
             };
         }
-        Synchronization.INSTANCE.addFenceCompletion(this.currentCmdBuffer, completion);
+        Synchronization.INSTANCE.addGraphicsUpload(this.currentCmdBuffer, completion);
 
         this.currentCmdBuffer = null;
     }

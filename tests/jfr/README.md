@@ -10,7 +10,9 @@
 - `COMPARISON-2026-12-15.md`：2026-12-15 的同机器、同存档、同设置对照报告。
 - `COMPARISON-2026-12-16.md`：2026-12-16 早期提交的同场景对照报告，包含 native 调用链分解与区段图反馈循环计数器复核。
 - `COMPARISON-2026-12-16-adc08af.md`：`adc08af` 的 Helios Vulkan 与 Embeddium 对照，包含 JFR 热点、CPU/GPU 分段和分配调用链复核。
-- `COMPARISON-2026-12-16-2b3bc14.md`：当前提交 `2b3bc14` 的双端 JFR 与独立 GPU 计时对照。
+- `COMPARISON-2026-12-16-2b3bc14.md`：`2b3bc14` 的双端 JFR 与独立 GPU 计时对照。
+- `COMPARISON-2026-12-17-77c2a73.md`：当前提交 `77c2a73` 的双端 JFR、Render thread CPU 负载与独立 GPU 计时对照。
+- `OPTIMIZATION-2026-12-17-77c2a73.md`：基于 JFR、GPU timestamp、offscreen 与交换链矩阵的 Helios Vulkan 深度优化分析和分阶段路线图。
 
 ## 采样配置
 

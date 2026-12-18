@@ -40,7 +40,8 @@ public final class PerformanceProbe {
         STATIC_MESH_HITS, STATIC_MESH_MISSES, STATIC_MESH_BYTES, STATIC_MESH_FALLBACKS, STATIC_MESH_EVICTIONS,
         MAIN_CLEAR_COMMANDS, OFFSCREEN_CLEAR_COMMANDS, IMAGE_READBACKS, TARGET_CLEARS_REUSED,
         OPAQUE_INDICES, TRANSLUCENT_INDICES, CPU_VISIBLE_RANGES,
-        SIDE_INDEX_BYTES, SIDE_HITS, SIDE_UPDATES, SIDE_SKIPPED_INDICES }
+        SIDE_INDEX_BYTES, SIDE_HITS, SIDE_UPDATES, SIDE_SKIPPED_INDICES,
+        DESCRIPTOR_BINDS_SKIPPED, ASYNC_SECTION_BATCHES }
     private static final int WARMUP = Integer.getInteger("vulkanmod.performance.warmup", 240);
     private static final int SAMPLES = Integer.getInteger("vulkanmod.performance.frames", 720);
     private static final int QUERIES = 256;

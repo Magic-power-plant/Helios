@@ -23,7 +23,7 @@ public class Synchronization {
 
     private final LongBuffer fences;
     private int idx = 0;
-    private int deferredImageFences;
+    private int deferredGraphicsFences;
 
     private final ObjectArrayList<CommandPool.CommandBuffer> fenceCbs = new ObjectArrayList<>();
     private final ObjectArrayList<Runnable> fenceCallbacks = new ObjectArrayList<>();
@@ -57,29 +57,30 @@ public class Synchronization {
         }
     }
 
-    /** All image uploads are submitted in order on the graphics queue, with a semaphore for the frame. */
-    public synchronized void addFenceCompletion(CommandPool.CommandBuffer commandBuffer, Runnable callback) {
+    /** Graphics uploads share queue order, staging storage and the consuming frame's retirement. */
+    public synchronized void addGraphicsUpload(CommandPool.CommandBuffer commandBuffer, Runnable callback) {
+        this.addCommandBuffer(commandBuffer, true);
         this.addFence(commandBuffer.getFence());
         if (callback != null) {
             this.fenceCallbacks.add(callback);
         } else {
-            deferredImageFences++;
+            deferredGraphicsFences++;
         }
     }
 
-    /** Only callback-free image batches may defer a CPU wait to staging reuse. */
+    /** Only callback-free graphics batches may defer a CPU wait to staging reuse. */
     public synchronized void finishFrameUploads(net.vulkanmod.vulkan.memory.buffer.StagingBuffer staging) {
-        if (idx == 0 || idx != deferredImageFences) {
+        if (idx == 0 || idx != deferredGraphicsFences) {
             waitFences();
             staging.reset();
             return;
         }
-        // The last graphics queue fence covers all earlier image batches. The frame
+        // The last graphics queue fence covers all earlier graphics uploads. The frame
         // waits their semaphores and owns their command buffers until retirement.
         long fence = fences.get(idx - 1);
         staging.deferReset(fence);
         MemoryManager.getInstance().addGpuRetirementOp(() -> staging.retireUpload(fence));
-        idx = deferredImageFences = 0;
+        idx = deferredGraphicsFences = 0;
     }
 
     public synchronized void addFence(long fence) {
@@ -112,7 +113,7 @@ public class Synchronization {
 
         fences.limit(fences.capacity());
         idx = 0;
-        deferredImageFences = 0;
+        deferredGraphicsFences = 0;
     }
 
     public synchronized void addWaitSemaphore(long semaphore) {

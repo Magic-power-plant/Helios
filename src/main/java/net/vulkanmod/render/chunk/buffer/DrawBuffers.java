@@ -88,7 +88,7 @@ public class DrawBuffers {
             AreaBuffer.Segment segment = this.indexBuffer.upload(buffer.getIndexBuffer(), oldOffset, drawParameters);
             int committedFirstIndex = segment.offset / INDEX_SIZE;
             SectionUploadState uploadState = SectionUploadState.capture(section, true);
-            UploadManager.INSTANCE.addCompletionCallback(() -> {
+            UploadManager.INSTANCE.addDrawPublication(() -> {
                 if (uploadState.matches(section)) {
                     drawParameters.firstIndex = committedFirstIndex;
                 }
@@ -155,7 +155,7 @@ public class DrawBuffers {
         int committedFirstIndex = firstIndex;
         SectionUploadState uploadState = SectionUploadState.capture(section, false);
         pendingTransfers++;
-        UploadManager.INSTANCE.addCompletionCallback(() -> {
+        UploadManager.INSTANCE.addDrawPublication(() -> {
             pendingTransfers--;
             if (!uploadState.matches(section) || getAreaBuffer(renderType) != area) {
                 area.freeSegment(startVertex);

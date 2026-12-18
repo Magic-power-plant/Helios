@@ -119,6 +119,19 @@ foreach ($mode in 'reuse','packed','candidate') {
 
 `-GraphStress` 在存档副本执行回头、改变 FOV、开关区段内通路、彩色玻璃前平移、边界光照与箱体切换、远距离传送往返。`-GraphVerify` 自动启用复用，在正式窗口对跳过的帧强制同步遍历，对比世界坐标、绘制层及面掩码、方块实体和 GPU 候选集合，差异会使验证失败。该模式的计时包含对照遍历，性能比较用独立的 `-GraphReuse` 运行。
 
+### P0 地形绑定与上传
+
+`-TerrainProfile` 在 `runs[].frameTiming.passTotals` 汇总实际绑定次数 `DESCRIPTOR_BINDS`、缓存命中次数 `DESCRIPTOR_BINDS_SKIPPED`、UBO 上传和复用次数。各项除以采样帧数即可得到每帧均值。开发模式可加 `-Dvulkanmod.performance.verifyUniformScope=true` 对复用的 UBO 逐字节校验。
+
+`-AsyncSectionUploads` 对应 `-Dvulkanmod.asyncSectionUploads=true`，`-SectionScheduling` 启用默认 1 ms、2 MiB 的区段处理预算。两个开关默认关闭。地形绘制提交通过信号量等待上传，含 CPU 完成回调的批次仍等待 fence。联合压力测试检查 `ASYNC_SECTION_BATCHES` 大于零、同步验证错误为零和退出时 VMA 计数归零。
+
+```powershell
+$trial = Get-Date -Format 'yyyyMMdd-HHmmss'
+$stress = @{ QueueStress = $true; FrameSyncStress = $true; FrameQueueSize = 3; SwapchainImages = '6'; Frames = 1800; Repeats = 1 }
+./tests/helios-baseline/run.ps1 @stress -Run "$trial-sync"
+./tests/helios-baseline/run.ps1 @stress -Run "$trial-async" -SectionScheduling -AsyncSectionUploads
+```
+
 ### P1 地形、调度和静态箱体
 
 三项实验独立启用，生产 JVM 属性分别为 `-Dvulkanmod.cpuIndirect=true`、`-Dvulkanmod.sectionScheduling=true`、`-Dvulkanmod.staticMeshes=true`。构建序号和帧槽生命周期检查始终生效。下面的命令使用独立存档副本，默认每组运行三轮。

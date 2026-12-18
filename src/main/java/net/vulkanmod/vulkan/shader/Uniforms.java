@@ -6,6 +6,7 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.vulkanmod.integration.minecraft.client.renderer.fog.FogData;
 import net.vulkanmod.vulkan.VRenderSystem;
+import net.vulkanmod.vulkan.shader.uniform.TerrainUniformSources;
 import net.vulkanmod.vulkan.util.MappedBuffer;
 
 import java.util.function.Supplier;
@@ -82,6 +83,13 @@ public class Uniforms {
         vec4f_uniformMap.put("ColorModulator", VRenderSystem::getShaderColor);
         vec4f_uniformMap.put("FogColor", VRenderSystem::getShaderFogColor);
 
+        // Area origins are push constants. These built-in sources stay fixed within one terrain layer.
+        TerrainUniformSources.builtin(mat4f_uniformMap.get("MVP"));
+        TerrainUniformSources.builtin(vec4f_uniformMap.get("FogColor"));
+        for (String name : new String[]{"FogEnvironmentalStart", "FogEnvironmentalEnd",
+                "FogRenderDistanceStart", "FogRenderDistanceEnd", "FogSkyEnd", "FogCloudsEnd", "AlphaCutout"}) {
+            TerrainUniformSources.builtin(vec1f_uniformMap.get(name));
+        }
     }
 
     public static Supplier<MappedBuffer> getUniformSupplier(String type, String name) {

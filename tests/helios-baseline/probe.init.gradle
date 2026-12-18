@@ -52,6 +52,7 @@ allprojects {
                 'vulkanmod.gpuChunkCulling': project.findProperty('gpuChunkCulling') ?: 'false',
                 'vulkanmod.cpuIndirect': project.findProperty('cpuIndirect') ?: 'false',
                 'vulkanmod.sectionScheduling': project.findProperty('sectionScheduling') ?: 'false',
+                'vulkanmod.asyncSectionUploads': project.findProperty('asyncSectionUploads') ?: 'false',
                 'vulkanmod.staticMeshes': project.findProperty('staticMeshes') ?: 'false',
                 'helios.baseline.chestGrid': project.findProperty('chestGrid') ?: 'false',
                 'helios.baseline.queueStress': project.findProperty('queueStress') ?: 'false',

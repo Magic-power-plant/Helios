@@ -134,6 +134,10 @@ public abstract class PipelineManager {
         return pipeline;
     }
 
+    public static boolean isBuiltinTerrainShader(GraphicsPipeline pipeline) {
+        return pipeline == terrainShader || pipeline == terrainShaderEarlyZ;
+    }
+
     public static GraphicsPipeline getTerrainShader(TerrainRenderType renderType) {
         if (shaderGetter != null) return shaderGetter.apply(renderType);
         return renderType == TerrainRenderType.TRANSLUCENT || renderType == TerrainRenderType.WATER

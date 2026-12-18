@@ -66,6 +66,7 @@ import net.vulkanmod.vulkan.memory.buffer.IndexBuffer;
 import net.vulkanmod.vulkan.memory.buffer.IndirectBuffer;
 import net.vulkanmod.vulkan.memory.MemoryTypes;
 import net.vulkanmod.vulkan.shader.GraphicsPipeline;
+import net.vulkanmod.vulkan.shader.uniform.TerrainUniformScope;
 import net.vulkanmod.vulkan.texture.VTextureSelector;
 import org.jetbrains.annotations.Nullable;
 import org.joml.Matrix4f;
@@ -524,17 +525,16 @@ public class WorldRenderer {
         if (allowedRenderTypes.contains(renderType)) {
             renderType.setCutoutUniform();
 
+            boolean reuseUniforms = PipelineManager.isBuiltinTerrainShader(pipeline);
+            if (reuseUniforms) TerrainUniformScope.begin();
             try {
-            for (Iterator<ChunkArea> iterator = this.sectionGraph.getChunkAreaQueue().iterator(isTranslucent); iterator.hasNext(); ) {
-                ChunkArea chunkArea = iterator.next();
-                var queue = chunkArea.sectionQueue;
-                DrawBuffers drawBuffers = chunkArea.drawBuffers;
-                if (drawBuffers.getAreaBuffer(renderType) != null) {
+                for (Iterator<ChunkArea> iterator = this.sectionGraph.getChunkAreaQueue().iterator(isTranslucent); iterator.hasNext(); ) {
+                    ChunkArea chunkArea = iterator.next();
+                    var queue = chunkArea.sectionQueue;
+                    DrawBuffers drawBuffers = chunkArea.drawBuffers;
+                    if (drawBuffers.getAreaBuffer(renderType) == null) continue;
                     availableAreas++;
-                }
-
-                renderer.uploadAndBindUBOs(pipeline);
-                if (drawBuffers.getAreaBuffer(renderType) != null && queue.size() > 0) {
+                    if (queue.size() == 0) continue;
                     submittedAreas++;
                     submittedSections += queue.size();
 
@@ -554,8 +554,8 @@ public class WorldRenderer {
                     else
                         drawBuffers.buildDrawBatchesDirect(view, queue, renderType);
                 }
-            }
             } finally {
+                if (reuseUniforms) TerrainUniformScope.end();
             }
         }
 

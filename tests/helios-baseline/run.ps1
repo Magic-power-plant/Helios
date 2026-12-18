@@ -24,6 +24,7 @@ param(
     [switch]$GpuChunkCulling,
     [switch]$CpuIndirect,
     [switch]$SectionScheduling,
+    [switch]$AsyncSectionUploads,
     [switch]$StaticMeshes,
     [switch]$ChestGrid,
     [switch]$QueueStress,
@@ -48,7 +49,7 @@ $OutputEncoding = $utf8
 $repo = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
 $root = Join-Path $repo "run/helios-baseline/$Run"
 if ($CpuIndirect -and $GpuChunkCulling) { throw 'Select one indirect command source' }
-if ($CpuIndirect -or $SectionScheduling -or $StaticMeshes -or $ChestGrid -or $QueueStress) {
+if ($CpuIndirect -or $SectionScheduling -or $AsyncSectionUploads -or $StaticMeshes -or $ChestGrid -or $QueueStress) {
     if ($Backend -ne 'vulkan') { throw 'P1 experiments require Vulkan' }
     $TerrainProfile = $true
 }
@@ -189,7 +190,8 @@ function Get-FrameTiming([string]$Directory, $Capture) {
     if ($TerrainProfile) {
         $passTotals = [ordered]@{}
         foreach ($metric in 'PASS_BEGIN', 'PASS_END', 'MAIN_CLEAR_COMMANDS', 'OFFSCREEN_CLEAR_COMMANDS',
-                'TARGET_CLEARS_REUSED', 'IMAGE_READBACKS', 'FLUSHES') {
+                'TARGET_CLEARS_REUSED', 'IMAGE_READBACKS', 'FLUSHES', 'DESCRIPTOR_BINDS',
+                'DESCRIPTOR_BINDS_SKIPPED', 'UNIFORM_UPLOADS', 'UNIFORM_UPLOADS_SKIPPED', 'ASYNC_SECTION_BATCHES') {
             $metricIndex = [Array]::IndexOf($timingData.metrics, $metric)
             if ($metricIndex -lt 0) { throw "Missing pass metric $metric" }
             $total = 0L
@@ -197,6 +199,9 @@ function Get-FrameTiming([string]$Directory, $Capture) {
             $passTotals[$metric] = $total
         }
         $result.passTotals = $passTotals
+        if ($AsyncSectionUploads -and $QueueStress -and $passTotals.ASYNC_SECTION_BATCHES -eq 0) {
+            throw 'Queue stress recorded no asynchronous section uploads'
+        }
         $index = [Array]::IndexOf($timingData.cpuSections, 'SECTION_GRAPH')
         $parityIndex = [Array]::IndexOf($timingData.metrics, 'GRAPH_PARITY_CHECKS')
         if ($index -lt 0 -or $parityIndex -lt 0) { throw 'Missing graph counters' }
@@ -280,6 +285,7 @@ try {
                 "-PheliosBaselineFrames=$Frames" "-PheliosBaselineJfr=$($Jfr.IsPresent)" `
                 "-PterrainProfile=$($TerrainProfile.IsPresent)" "-PgpuChunkCulling=$($GpuChunkCulling.IsPresent)" `
                 "-PcpuIndirect=$($CpuIndirect.IsPresent)" "-PsectionScheduling=$($SectionScheduling.IsPresent)" `
+                "-PasyncSectionUploads=$($AsyncSectionUploads.IsPresent)" `
                 "-PstaticMeshes=$($StaticMeshes.IsPresent)" "-PchestGrid=$($ChestGrid.IsPresent)" "-PqueueStress=$($QueueStress.IsPresent)" `
                 "-PgraphReuse=$($GraphReuse.IsPresent)" "-PgraphVerify=$($GraphVerify.IsPresent)" "-PgraphStress=$($GraphStress.IsPresent)" `
                 "-PframeTiming=$measureTiming" "-PbaselineFrameQueue=$FrameQueueSize" "-PbaselinePresentMode=$($PresentMode.ToLowerInvariant())" `
@@ -302,6 +308,9 @@ try {
             }
         }
         if ($SyncValidation -and !(Select-String -Path $log -Encoding UTF8 -Pattern 'VULKANMOD_VALIDATION_FINAL warnings=[0-9]+ errors=0 ' -Quiet)) { throw 'Validation did not finish cleanly' }
+        if ($AsyncSectionUploads -and $QueueStress -and !(Select-String -Path $log -Encoding UTF8 -Pattern 'VULKANMOD_FINAL_VMA_CENSUS buffers=0 images=0\b' -Quiet)) {
+            throw 'Asynchronous queue stress did not retire all buffers and images'
+        }
         if ($RendererExperiment -ne 'off') {
             $startup = Get-Content -Raw -Encoding UTF8 -LiteralPath "$directory/startup.json" | ConvertFrom-Json
             foreach ($scene in 'PARTICLES','ITEMS','CHESTS','WEATHER','CLOUDS') {
@@ -370,6 +379,7 @@ try {
         gpuChunkCulling = $GpuChunkCulling.IsPresent
         cpuIndirect = $CpuIndirect.IsPresent
         sectionScheduling = $SectionScheduling.IsPresent
+        asyncSectionUploads = $AsyncSectionUploads.IsPresent
         staticMeshes = $StaticMeshes.IsPresent
         chestGrid = $ChestGrid.IsPresent
         queueStress = $QueueStress.IsPresent

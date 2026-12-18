@@ -127,7 +127,7 @@ public class AreaBuffer {
             throw new RuntimeException("Trying to upload past allocated segment size");
         }
 
-        UploadManager.INSTANCE.recordUpload(this.buffer, segment.offset + offset, size, byteBuffer);
+        UploadManager.INSTANCE.recordSectionUpload(this.buffer, segment.offset + offset, byteBuffer);
     }
 
     public Segment upload(ByteBuffer byteBuffer, int oldOffset, DrawBuffers.DrawParameters drawParameters) {
@@ -157,7 +157,7 @@ public class AreaBuffer {
         this.usedSegments.put(segment.offset, segment);
         segment.drawParameters = drawParameters;
 
-        UploadManager.INSTANCE.recordUpload(this.buffer, segment.offset, size, byteBuffer);
+        UploadManager.INSTANCE.recordSectionUpload(this.buffer, segment.offset, byteBuffer);
         this.used += size;
         return segment;
     }
@@ -197,7 +197,7 @@ public class AreaBuffer {
             // The current draw can use the new buffer immediately. Keep old bindings alive until the fence.
             MemoryUtil.memCopy(buffer.getDataPtr(), dst.getDataPtr(), oldSize);
         } else {
-            UploadManager.INSTANCE.copyBuffer(this.buffer, dst);
+            UploadManager.INSTANCE.copySectionBuffer(this.buffer, dst);
         }
         this.size = newSize;
         this.buffer.scheduleFree();

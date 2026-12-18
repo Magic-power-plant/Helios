@@ -4,6 +4,7 @@ import net.vulkanmod.dev.PerformanceProbe;
 import net.vulkanmod.Initializer;
 import net.vulkanmod.vulkan.Vulkan;
 import net.vulkanmod.vulkan.Renderer;
+import net.vulkanmod.vulkan.VRenderSystem;
 import net.vulkanmod.vulkan.framebuffer.Framebuffer;
 import net.vulkanmod.vulkan.memory.MemoryManager;
 import net.vulkanmod.vulkan.memory.buffer.Buffer;
@@ -38,6 +39,7 @@ public class DescriptorSets {
     private long descriptorPool = VK_NULL_HANDLE;
     private long[] sets;
     private long currentSet;
+    private long writeVersion;
     private int currentIdx = -1;
 
     private final long[] boundUBs;
@@ -78,23 +80,34 @@ public class DescriptorSets {
                          Framebuffer intendedFramebuffer) {
         String previousProgram = PerformanceProbe.enterBindingProgram(pipeline.name);
         long perfStart = PerformanceProbe.start(PerformanceProbe.Cpu.DESCRIPTORS);
-        try {
-
         try (MemoryStack stack = stackPush()) {
-
             this.updateUniforms(uniformBuffer);
             this.updateDescriptorSet(stack, uniformBuffer, intendedFramebuffer, commandBuffer);
 
-            net.vulkanmod.dev.PerformanceProbe.count(net.vulkanmod.dev.PerformanceProbe.Count.DESCRIPTOR_BINDS);
             PerformanceProbe.descriptorState(currentSet);
             PerformanceProbe.descriptorCensus(pipeline);
+            Renderer renderer = Renderer.getInstance();
+            DescriptorBindCache cache = renderer != null && bindPoint == VK_PIPELINE_BIND_POINT_GRAPHICS
+                    ? renderer.graphicsDescriptors(commandBuffer) : null;
+            long drawVersion = cache == null ? 0L : VRenderSystem.getCompatState().drawStateVersion();
+            if (cache != null && cache.matches(this, pipeline.pipelineLayout, currentSet, writeVersion,
+                    drawVersion, dynamicOffsets)) {
+                PerformanceProbe.count(PerformanceProbe.Count.DESCRIPTOR_BINDS_SKIPPED);
+                return;
+            }
+            PerformanceProbe.count(PerformanceProbe.Count.DESCRIPTOR_BINDS);
             long bindStart = PerformanceProbe.start(PerformanceProbe.Cpu.DESCRIPTOR_BIND);
-            if (net.vulkanmod.dev.Phase4Commands.ENABLED) net.vulkanmod.dev.Phase4Commands.vkCmdBindDescriptorSets(commandBuffer, bindPoint, pipeline.pipelineLayout,
-                                    0, stack.longs(currentSet), dynamicOffsets); else vkCmdBindDescriptorSets(commandBuffer, bindPoint, pipeline.pipelineLayout,
-                                    0, stack.longs(currentSet), dynamicOffsets);
+            if (net.vulkanmod.dev.Phase4Commands.ENABLED) {
+                net.vulkanmod.dev.Phase4Commands.vkCmdBindDescriptorSets(commandBuffer, bindPoint,
+                        pipeline.pipelineLayout, 0, stack.longs(currentSet), dynamicOffsets);
+            } else {
+                vkCmdBindDescriptorSets(commandBuffer, bindPoint, pipeline.pipelineLayout,
+                        0, stack.longs(currentSet), dynamicOffsets);
+            }
             PerformanceProbe.stop(PerformanceProbe.Cpu.DESCRIPTOR_BIND, bindStart);
-        }
-    
+            if (cache != null) {
+                cache.record(this, pipeline.pipelineLayout, currentSet, writeVersion, drawVersion, dynamicOffsets);
+            }
         } finally {
             PerformanceProbe.stop(PerformanceProbe.Cpu.DESCRIPTORS, perfStart);
             PerformanceProbe.leaveBindingProgram(previousProgram);
@@ -448,6 +461,8 @@ public class DescriptorSets {
         long updateStart = PerformanceProbe.start(PerformanceProbe.Cpu.DESCRIPTOR_UPDATE);
         vkUpdateDescriptorSets(DEVICE, descriptorWrites, null);
         boundFramebufferContext.capture(intendedFramebuffer);
+        // needsUpdate also checks attachment identities, roles and mip level on every selection.
+        writeVersion++;
         PerformanceProbe.stop(PerformanceProbe.Cpu.DESCRIPTOR_UPDATE, updateStart);
     }
 

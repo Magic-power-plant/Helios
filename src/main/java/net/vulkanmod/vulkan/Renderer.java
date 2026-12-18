@@ -30,6 +30,7 @@ import net.vulkanmod.internal.gpu.RayTracingManager;
 import net.vulkanmod.vulkan.pass.DefaultMainPass;
 import net.vulkanmod.vulkan.pass.MainPass;
 import net.vulkanmod.vulkan.queue.CommandPool;
+import net.vulkanmod.vulkan.shader.DescriptorBindCache;
 import net.vulkanmod.vulkan.shader.GraphicsPipeline;
 import net.vulkanmod.vulkan.shader.Pipeline;
 import net.vulkanmod.vulkan.shader.PipelineState;
@@ -123,6 +124,8 @@ public class Renderer {
     private boolean graphicsPipelineRejected;
     private net.vulkanmod.integration.opengl.GlSmallState.Snapshot boundSmallState;
     private final DescriptorDrawGate descriptorDrawGate = new DescriptorDrawGate();
+    private final DescriptorBindCache graphicsDescriptors = new DescriptorBindCache();
+
     private long lastReadyDrawVersion = Long.MIN_VALUE;
     private Pipeline lastReadyDrawPipeline;
     private long checkedFramebufferVersion = Long.MIN_VALUE;
@@ -430,13 +433,17 @@ public class Renderer {
         }
         lastReset = currentFrame;
 
+        if (!UploadManager.ASYNC_SECTIONS) {
+            uploadFrameSections();
+        } else if (UploadManager.INSTANCE.hasPendingUploads()) {
+            UploadManager.INSTANCE.syncUploads();
+        }
+    }
+
+    private void uploadFrameSections() {
         WorldRenderer worldRenderer = WorldRenderer.getInstance();
-        if (worldRenderer != null) {
-            worldRenderer.uploadSections();
-        }
-        if (UploadManager.INSTANCE.submitUploads()) {
-            Synchronization.INSTANCE.waitFences();
-        }
+        if (worldRenderer != null) worldRenderer.uploadSections();
+        UploadManager.INSTANCE.submitFrameUploads();
     }
 
     /**
@@ -590,6 +597,8 @@ public class Renderer {
     }
 
     private void beginMainRenderPass(MemoryStack stack) {
+        // The slot has retired, so replaced area buffers are now freed against this frame's fence.
+        if (UploadManager.ASYNC_SECTIONS) uploadFrameSections();
         frameSerial++;
         beginRecordingCommands(stack);
         mainPass.begin(currentCmdBuffer, stack);
@@ -608,6 +617,7 @@ public class Renderer {
         }
 
         recordingCmds = true;
+        graphicsDescriptors.reset();
         submissionSerial++;
         net.vulkanmod.dev.PerformanceProbe.gpuBegin(commandBuffer, currentFrame);
         // Pass startup may already draw; initialize the new command buffer first.
@@ -1346,6 +1356,10 @@ public class Renderer {
         addUsedPipeline(pipeline);
     
         } finally { net.vulkanmod.dev.PerformanceProbe.stop(net.vulkanmod.dev.PerformanceProbe.Cpu.ENTITY_PIPELINE, phase4EntityPipeline); net.vulkanmod.dev.PerformanceProbe.leaveBindingProgram(phase4PreviousProgram); }
+    }
+
+    public DescriptorBindCache graphicsDescriptors(VkCommandBuffer commandBuffer) {
+        return recordingCmds && currentCmdBuffer == commandBuffer ? graphicsDescriptors : null;
     }
 
     public void uploadAndBindUBOs(Pipeline pipeline) {
