@@ -193,7 +193,9 @@ function Get-FrameTiming([string]$Directory, $Capture) {
         $passTotals = [ordered]@{}
         foreach ($metric in 'PASS_BEGIN', 'PASS_END', 'MAIN_CLEAR_COMMANDS', 'OFFSCREEN_CLEAR_COMMANDS',
                 'TARGET_CLEARS_REUSED', 'IMAGE_READBACKS', 'FLUSHES', 'DESCRIPTOR_BINDS',
-                'DESCRIPTOR_BINDS_SKIPPED', 'UNIFORM_UPLOADS', 'UNIFORM_UPLOADS_SKIPPED', 'ASYNC_SECTION_BATCHES') {
+                'DESCRIPTOR_BINDS_SKIPPED', 'DESCRIPTOR_WRITES', 'UNIFORM_UPLOADS', 'UNIFORM_UPLOADS_SKIPPED',
+                'ASYNC_SECTION_BATCHES', 'CPU_COMMAND_BYTES', 'CPU_COMMAND_MAPPED_BYTES',
+                'CPU_COMMAND_REUSED_BYTES', 'CPU_COMMAND_CACHE_HITS') {
             $metricIndex = [Array]::IndexOf($timingData.metrics, $metric)
             if ($metricIndex -lt 0) { throw "Missing pass metric $metric" }
             $total = 0L
@@ -201,6 +203,9 @@ function Get-FrameTiming([string]$Directory, $Capture) {
             $passTotals[$metric] = $total
         }
         $result.passTotals = $passTotals
+        if ($passTotals.CPU_COMMAND_MAPPED_BYTES + $passTotals.CPU_COMMAND_REUSED_BYTES -gt $passTotals.CPU_COMMAND_BYTES) {
+            throw 'Mapped and reused bytes exceed submitted CPU indirect commands'
+        }
         if ($PipelineStatistics) {
             $statistics = [ordered]@{ capability = $timingData.pipelineStatisticsCapability }
             $samples = @($timingData.frames | Where-Object { $_.PSObject.Properties['cutoutMipped'] } | ForEach-Object { $_.cutoutMipped })

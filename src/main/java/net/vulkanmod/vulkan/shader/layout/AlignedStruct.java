@@ -75,11 +75,15 @@ public abstract class AlignedStruct {
         }
 
         public PushConstants buildPushConstant() {
+            return buildPushConstant(org.lwjgl.vulkan.VK10.VK_SHADER_STAGE_VERTEX_BIT);
+        }
+
+        public PushConstants buildPushConstant(int stages) {
             if (this.uniforms.isEmpty()) {
                 return null;
             }
 
-            return new PushConstants(this.uniforms, this.currentOffset * 4);
+            return new PushConstants(this.uniforms, this.currentOffset * 4, stages);
         }
 
     }

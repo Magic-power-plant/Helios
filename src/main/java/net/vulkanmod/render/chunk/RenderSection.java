@@ -416,6 +416,7 @@ public class RenderSection {
     }
 
     public void resetDrawParameters(TerrainRenderType renderType) {
+        if (this.chunkArea != null) this.chunkArea.getDrawBuffers().invalidateDraws();
         drawableFaces &= ~(0xffL << (renderType.ordinal() * 8));
         for (int i = 0; i < QuadFacing.COUNT; ++i) {
             DrawBuffers.DrawParameters parameters = this.drawParametersArray[renderType.ordinal() * QuadFacing.COUNT + i];

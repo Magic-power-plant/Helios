@@ -10,6 +10,7 @@ public class StaticQueue<T> implements Iterable<T> {
     int position = 0;
     int limit = 0;
     final int capacity;
+    private long revision;
 
     public StaticQueue() {
         this(1024);
@@ -35,6 +36,11 @@ public class StaticQueue<T> implements Iterable<T> {
 
     public void add(T t) {
         this.queue[this.limit++] = t;
+        revision++;
+    }
+
+    public long revision() {
+        return revision;
     }
 
     public int size() {
@@ -42,6 +48,7 @@ public class StaticQueue<T> implements Iterable<T> {
     }
 
     public void clear() {
+        revision++;
         this.position = 0;
         this.limit = 0;
     }

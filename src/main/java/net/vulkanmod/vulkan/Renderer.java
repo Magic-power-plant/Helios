@@ -1429,7 +1429,15 @@ public class Renderer {
 
             { long commandStart = net.vulkanmod.dev.PerformanceProbe.start(net.vulkanmod.dev.PerformanceProbe.Cpu.COMMAND_PUSH);
 
-            try { if (net.vulkanmod.dev.Phase4Commands.ENABLED) net.vulkanmod.dev.Phase4Commands.nvkCmdPushConstants(commandBuffer, pipeline.getLayout(), VK_SHADER_STAGE_VERTEX_BIT, 0, pushConstants.getSize(), ptr); else nvkCmdPushConstants(commandBuffer, pipeline.getLayout(), VK_SHADER_STAGE_VERTEX_BIT, 0, pushConstants.getSize(), ptr); }
+            try {
+                PerformanceProbe.count(PerformanceProbe.Count.PUSH_CONSTANTS);
+                if (net.vulkanmod.dev.Phase4Commands.ENABLED) {
+                    net.vulkanmod.dev.Phase4Commands.nvkCmdPushConstants(commandBuffer, pipeline.getLayout(),
+                            pushConstants.stages(), 0, pushConstants.getSize(), ptr);
+                } else {
+                    nvkCmdPushConstants(commandBuffer, pipeline.getLayout(), pushConstants.stages(), 0, pushConstants.getSize(), ptr);
+                }
+            }
 
             finally { net.vulkanmod.dev.PerformanceProbe.stop(net.vulkanmod.dev.PerformanceProbe.Cpu.COMMAND_PUSH, commandStart); } }
         }
@@ -1541,9 +1549,9 @@ public class Renderer {
         try {
             if (net.vulkanmod.dev.Phase4Commands.ENABLED) {
                 net.vulkanmod.dev.Phase4Commands.nvkCmdPushConstants(currentCmdBuffer, pipeline.getLayout(),
-                        VK_SHADER_STAGE_VERTEX_BIT, 0, payload.remaining(), ptr);
+                        pushConstants.stages(), 0, payload.remaining(), ptr);
             } else {
-                nvkCmdPushConstants(currentCmdBuffer, pipeline.getLayout(), VK_SHADER_STAGE_VERTEX_BIT,
+                nvkCmdPushConstants(currentCmdBuffer, pipeline.getLayout(), pushConstants.stages(),
                         0, payload.remaining(), ptr);
             }
         } finally {

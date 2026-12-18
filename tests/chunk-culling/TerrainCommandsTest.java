@@ -1,6 +1,9 @@
 package net.vulkanmod.render.chunk.buffer;
 
+import net.minecraft.world.phys.Vec3;
 import net.vulkanmod.render.chunk.buffer.DrawBuffers.DrawParameters;
+import net.vulkanmod.render.chunk.util.StaticQueue;
+import net.vulkanmod.vulkan.memory.MappedIndirectBuffer;
 import org.junit.jupiter.api.Test;
 import org.lwjgl.system.MemoryUtil;
 
@@ -8,6 +11,59 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class TerrainCommandsTest {
     private final TerrainCommands commands = new TerrainCommands(8);
+
+    @Test
+    void mappedWritesMergeAtTheAppendOffsetAndSurviveOnlyConsecutiveSlotUses() {
+        int stride = TerrainCommands.STRIDE;
+        var buffer = new MappedIndirectBuffer(3 * stride);
+        var mapped = buffer.mappedStorage(stride);
+        mapped.putInt(0, 4321);
+        buffer.appendMapped(stride);
+        assertNull(buffer.mappedStorage(2 * stride + 1));
+        commands.begin(18, buffer.mappedStorage(2 * stride), stride);
+        commands.append(draw(12, -1, 24, 7));
+        commands.append(draw(12, -1, 32, 7));
+        buffer.appendMapped(commands.count() * stride);
+        assertEquals(4321, mapped.getInt(0));
+        assertEquals(18, mapped.getInt(stride));
+        assertEquals(6, mapped.getInt(2 * stride));
+        assertEquals(36, mapped.getInt(2 * stride + 12));
+        assertThrows(IllegalArgumentException.class, () -> buffer.appendMapped(stride));
+
+        var range = new TerrainSelection.Range();
+        range.record(buffer, 18, true, false, 2, 2, 24);
+        buffer.reset();
+        assertFalse(range.reuse(buffer, 18, true, false));
+        buffer.appendMapped(stride);
+        assertFalse(range.reuse(buffer, 24, true, false));
+        assertFalse(range.reuse(buffer, 18, false, false));
+        assertFalse(range.reuse(buffer, 18, true, true));
+        assertTrue(range.reuse(buffer, 18, true, false));
+        assertEquals(3 * stride, buffer.getUsedBytes());
+        assertFalse(range.reuse(buffer, 18, true, false));
+        buffer.reset();
+        buffer.reset();
+        buffer.appendMapped(stride);
+        assertFalse(range.reuse(buffer, 18, true, false));
+    }
+
+    @Test
+    void visibilityIncludesQueueIdentityOrderPublicationAndExactCamera() {
+        var queue = new StaticQueue<Integer>(2);
+        queue.add(1);
+        queue.add(2);
+        var selection = new TerrainSelection.Sides();
+        var camera = new Vec3(-16, 0, 32);
+        selection.capture(queue, 5, camera);
+        assertTrue(selection.matches(queue, 5, new Vec3(-16, 0, 32)));
+        assertFalse(selection.matches(queue, 6, camera));
+        assertFalse(selection.matches(queue, 5, new Vec3(Math.nextDown(-16.0), 0, 32)));
+        assertFalse(selection.matches(new StaticQueue<>(2), 5, camera));
+        queue.clear();
+        queue.add(2);
+        queue.add(1);
+        assertFalse(selection.matches(queue, 5, camera));
+    }
 
     @Test
     void mergesAndSplitsOnQuadBoundariesWithoutLosingOrder() {

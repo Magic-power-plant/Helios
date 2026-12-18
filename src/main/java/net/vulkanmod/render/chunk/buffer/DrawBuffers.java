@@ -15,6 +15,7 @@ import net.vulkanmod.render.vertex.CustomVertexFormat;
 import net.vulkanmod.render.vertex.TerrainGeometryEncoding;
 import net.vulkanmod.render.vertex.TerrainRenderType;
 import net.vulkanmod.vulkan.Renderer;
+import net.vulkanmod.vulkan.Vulkan;
 import net.vulkanmod.vulkan.device.DeviceManager;
 import net.vulkanmod.vulkan.memory.buffer.IndexBuffer;
 import net.vulkanmod.vulkan.memory.buffer.IndirectBuffer;
@@ -28,7 +29,6 @@ import java.nio.ByteBuffer;
 import java.util.EnumMap;
 
 import static org.lwjgl.vulkan.VK10.VK_INDEX_TYPE_UINT16;
-import static org.lwjgl.vulkan.VK10.VK_SHADER_STAGE_VERTEX_BIT;
 import static org.lwjgl.vulkan.VK10.nvkCmdBindVertexBuffers;
 import static org.lwjgl.vulkan.VK10.vkCmdBindIndexBuffer;
 import static org.lwjgl.vulkan.VK10.vkCmdDrawIndexed;
@@ -47,6 +47,9 @@ public class DrawBuffers {
     private final TerrainGeometryEncoding encoding = PipelineManager.terrainEncoding();
 
     private int pendingTransfers;
+    private long geometryVersion;
+    private TerrainSelection.Sides preparedSides;
+    private TerrainSelection.Range[] commandRanges;
     private long boundVertex, boundIndex, boundIndexOffset;
     private int boundIndexType;
     private boolean allocated = false;
@@ -63,6 +66,10 @@ public class DrawBuffers {
 
     public TerrainGeometryEncoding geometryEncoding() {
         return encoding;
+    }
+
+    public void invalidateDraws() {
+        geometryVersion++;
     }
 
     public void upload(RenderSection section, UploadBuffer buffer, TerrainRenderType renderType) {
@@ -91,6 +98,7 @@ public class DrawBuffers {
             SectionUploadState uploadState = SectionUploadState.capture(section, true);
             UploadManager.INSTANCE.addDrawPublication(() -> {
                 if (uploadState.matches(section)) {
+                    invalidateDraws();
                     drawParameters.firstIndex = committedFirstIndex;
                 }
             });
@@ -162,6 +170,7 @@ public class DrawBuffers {
                 area.freeSegment(startVertex);
                 return;
             }
+            invalidateDraws();
             if (compact) {
                 // All draws in an area must use the same index binding. Settings changes rebuild the areas.
                 if (sides == null) {
@@ -194,6 +203,16 @@ public class DrawBuffers {
 
     /** Finish all allocations before binding. Growth can replace the area's VkBuffer. */
     public void prepareSideDraws(StaticQueue<RenderSection> queue, Vec3 camera) {
+        if (preparedSides == null) preparedSides = new TerrainSelection.Sides();
+        if (preparedSides.matches(queue, geometryVersion, camera)) {
+            PerformanceProbe.count(PerformanceProbe.Count.SIDE_HITS, preparedSides.hits);
+            PerformanceProbe.count(PerformanceProbe.Count.SIDE_SKIPPED_INDICES, preparedSides.skippedIndices);
+            return;
+        }
+        // Even a secondary view can retire firstIndex ranges used by the main view.
+        invalidateDraws();
+        int hits = 0;
+        long skippedIndices = 0;
         if (sideIndices == null || sideIndices.indexSize() != sideIndexSize) {
             var replacement = new AreaBuffer.MappedIndices(sideIndexSize);
             if (sideIndices != null) sideIndices.freeBuffer();
@@ -212,14 +231,19 @@ public class DrawBuffers {
             boolean changed = sides.update(sideIndices, selection);
             if (PerformanceProbe.ENABLED && PerformanceProbe.DETAIL) {
                 int skipped = sides.skippedIndices(selection);
-                if (skipped > 0) PerformanceProbe.count(PerformanceProbe.Count.SIDE_HITS);
-                PerformanceProbe.count(PerformanceProbe.Count.SIDE_SKIPPED_INDICES, skipped);
+                if (skipped > 0) hits++;
+                skippedIndices += skipped;
                 if (changed) {
                     PerformanceProbe.count(PerformanceProbe.Count.SIDE_UPDATES);
                     PerformanceProbe.count(PerformanceProbe.Count.SIDE_INDEX_BYTES, (long) sides.draw.indexCount * sideIndexSize);
                 }
             }
         }
+        preparedSides.capture(queue, geometryVersion, camera);
+        preparedSides.hits = hits;
+        preparedSides.skippedIndices = skippedIndices;
+        PerformanceProbe.count(PerformanceProbe.Count.SIDE_HITS, hits);
+        PerformanceProbe.count(PerformanceProbe.Count.SIDE_SKIPPED_INDICES, skippedIndices);
     }
 
     public static DrawParameters sideDraw(RenderSection section) {
@@ -265,10 +289,18 @@ public class DrawBuffers {
         byteBuffer.putFloat(4, yOffset);
         byteBuffer.putFloat(8, zOffset);
 
-        net.vulkanmod.dev.PerformanceProbe.count(net.vulkanmod.dev.PerformanceProbe.Count.PUSH_CONSTANTS);
-        { long commandStart = net.vulkanmod.dev.PerformanceProbe.start(net.vulkanmod.dev.PerformanceProbe.Cpu.COMMAND_PUSH);
-        try { if (net.vulkanmod.dev.Phase4Commands.ENABLED) net.vulkanmod.dev.Phase4Commands.vkCmdPushConstants(commandBuffer, pipeline.getLayout(), VK_SHADER_STAGE_VERTEX_BIT, 0, byteBuffer); else vkCmdPushConstants(commandBuffer, pipeline.getLayout(), VK_SHADER_STAGE_VERTEX_BIT, 0, byteBuffer); }
-        finally { net.vulkanmod.dev.PerformanceProbe.stop(net.vulkanmod.dev.PerformanceProbe.Cpu.COMMAND_PUSH, commandStart); } }
+        int stages = pipeline.getPushConstants().stages();
+        PerformanceProbe.count(PerformanceProbe.Count.PUSH_CONSTANTS);
+        long commandStart = PerformanceProbe.start(PerformanceProbe.Cpu.COMMAND_PUSH);
+        try {
+            if (net.vulkanmod.dev.Phase4Commands.ENABLED) {
+                net.vulkanmod.dev.Phase4Commands.vkCmdPushConstants(commandBuffer, pipeline.getLayout(), stages, 0, byteBuffer);
+            } else {
+                vkCmdPushConstants(commandBuffer, pipeline.getLayout(), stages, 0, byteBuffer);
+            }
+        } finally {
+            PerformanceProbe.stop(PerformanceProbe.Cpu.COMMAND_PUSH, commandStart);
+        }
     }
 
     public boolean tryReadyIndirect(Vec3 camera, IndirectBuffer buffer, StaticQueue<RenderSection> queue,
@@ -299,11 +331,35 @@ public class DrawBuffers {
                 && boundIndexOffset == index.getOffset() && boundIndexType == index.indexType.value;
     }
 
+    private TerrainSelection.Range commandRange(TerrainRenderType layer) {
+        int layers = TerrainRenderType.VALUES.length;
+        int slots = Renderer.getFramesNum();
+        if (commandRanges == null || commandRanges.length != slots * layers) {
+            commandRanges = new TerrainSelection.Range[slots * layers];
+        }
+        int index = Renderer.getCurrentFrame() * layers + layer.ordinal();
+        if (commandRanges[index] == null) commandRanges[index] = new TerrainSelection.Range();
+        return commandRanges[index];
+    }
+
     public void buildDrawBatchesIndirect(Vec3 cameraPos, IndirectBuffer indirectBuffer, StaticQueue<RenderSection> queue, TerrainRenderType terrainRenderType) {
         boolean sorted = terrainRenderType == TerrainRenderType.TRANSLUCENT || terrainRenderType == TerrainRenderType.WATER;
         boolean directional = !sorted && SharedRenderSettings.backFaceCulling();
         int capacity = Renderer.getDrawer().getQuadsIndexBuffer().quadIndexCapacity();
-        COMMANDS.begin(capacity);
+        int maxBytes = queue.size() * (boundSides || !directional ? 1 : QuadFacing.COUNT) * TerrainCommands.STRIDE;
+        ByteBuffer mapped = indirectBuffer.mappedStorage(maxBytes);
+        TerrainSelection.Range cached = mapped != null && !net.vulkanmod.dev.IceWaterProbe.ACTIVE
+                ? commandRange(terrainRenderType) : null;
+        if (cached != null && cached.matches(queue, geometryVersion, cameraPos)
+                && cached.reuse(indirectBuffer, capacity, directional, boundSides)) {
+            PerformanceProbe.count(PerformanceProbe.Count.CPU_COMMAND_CACHE_HITS);
+            PerformanceProbe.count(PerformanceProbe.Count.CPU_COMMAND_REUSED_BYTES, (long) cached.count * TerrainCommands.STRIDE);
+            submitCommands(cameraPos, indirectBuffer, queue, terrainRenderType, sorted, directional,
+                    capacity, cached.count, cached.ranges, cached.indices);
+            return;
+        }
+        if (mapped != null) COMMANDS.begin(capacity, mapped, (int) indirectBuffer.getUsedBytes());
+        else COMMANDS.begin(capacity);
         int ranges = 0;
         long indices = 0;
         for (var iterator = queue.iterator(sorted); iterator.hasNext(); ) {
@@ -329,21 +385,39 @@ public class DrawBuffers {
         }
 
         int drawCount = COMMANDS.count();
-        if (drawCount == 0) return;
-        indirectBuffer.recordCopyCmd(COMMANDS.bytes());
+        if (mapped != null) {
+            int bytes = drawCount * TerrainCommands.STRIDE;
+            indirectBuffer.appendMapped(bytes);
+            PerformanceProbe.count(PerformanceProbe.Count.CPU_COMMAND_MAPPED_BYTES, bytes);
+            if (cached != null) {
+                cached.capture(queue, geometryVersion, cameraPos);
+                cached.record(indirectBuffer, capacity, directional, boundSides, drawCount, ranges, indices);
+            }
+        } else if (drawCount > 0) {
+            indirectBuffer.recordCopyCmd(COMMANDS.bytes());
+        }
+        submitCommands(cameraPos, indirectBuffer, queue, terrainRenderType, sorted, directional,
+                capacity, drawCount, ranges, indices);
+    }
+
+    private void submitCommands(Vec3 cameraPos, IndirectBuffer indirectBuffer, StaticQueue<RenderSection> queue,
+                                TerrainRenderType terrainRenderType, boolean sorted, boolean directional,
+                                int capacity, int drawCount, int ranges, long indices) {
         PerformanceProbe.count(PerformanceProbe.Count.CPU_COMMAND_BYTES, (long) drawCount * TerrainCommands.STRIDE);
         PerformanceProbe.count(PerformanceProbe.Count.CPU_VISIBLE_RANGES, ranges);
         PerformanceProbe.count(sorted ? PerformanceProbe.Count.TRANSLUCENT_INDICES : PerformanceProbe.Count.OPAQUE_INDICES, indices);
-        if (PerformanceProbe.active() && !sorted && indirectBuffer.type.mappable()) {
-            verifyCommands(cameraPos, indirectBuffer, queue, terrainRenderType, directional, drawCount, capacity);
+        // Preserve the baseline's opaque readback workload. Validation runs also
+        // check the reverse traversal and explicit firstIndex of sorted layers.
+        if (PerformanceProbe.active() && (!sorted || Vulkan.ENABLE_VALIDATION_LAYERS) && indirectBuffer.type.mappable()) {
+            verifyCommands(cameraPos, indirectBuffer, queue, terrainRenderType, sorted, directional, drawCount, capacity);
         }
         drawIndirect(indirectBuffer.getId(), indirectBuffer.getOffset(), drawCount, TerrainCommands.STRIDE);
     }
 
     private void verifyCommands(Vec3 camera, IndirectBuffer buffer, StaticQueue<RenderSection> queue,
-                                TerrainRenderType layer, boolean directional, int count, int capacity) {
+                                TerrainRenderType layer, boolean sorted, boolean directional, int count, int capacity) {
         var verifier = new TerrainCommands.Verifier(buffer.getDataPtr() + buffer.getOffset(), count, capacity);
-        for (var iter = queue.iterator(false); iter.hasNext(); ) {
+        for (var iter = queue.iterator(sorted); iter.hasNext(); ) {
             RenderSection section = iter.next();
             int remaining = visibleDraws(section, layer, camera, directional);
             for (int faces = remaining; faces != 0; faces &= faces - 1) {
@@ -360,9 +434,9 @@ public class DrawBuffers {
                 throw new IllegalStateException("Indirect command spans sections in " + layer);
             }
         }
-        if (!verifier.complete() || !opaqueBindingMatches(layer)) {
+        if (!verifier.complete() || (!sorted && !opaqueBindingMatches(layer))) {
             PerformanceProbe.count(PerformanceProbe.Count.COMMAND_MISMATCHES);
-            throw new IllegalStateException("Invalid opaque draw bindings or count in " + layer);
+            throw new IllegalStateException("Invalid draw bindings or count in " + layer);
         }
         PerformanceProbe.count(PerformanceProbe.Count.CPU_COMMAND_CHECKS, count);
     }
@@ -494,6 +568,9 @@ public class DrawBuffers {
     }
 
     public void releaseBuffers() {
+        invalidateDraws();
+        preparedSides = null;
+        commandRanges = null;
         if (!this.allocated) {
             return;
         }

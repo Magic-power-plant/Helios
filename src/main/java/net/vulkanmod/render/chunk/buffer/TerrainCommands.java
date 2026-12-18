@@ -6,10 +6,12 @@ import org.lwjgl.system.MemoryUtil;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 
-/** Render-thread scratch for one area, layer and bound pair of buffers. */
+/** Render-thread encoder for one area, layer and bound pair of buffers. */
 final class TerrainCommands {
     static final int STRIDE = 32;
-    private final ByteBuffer data;
+    private final ByteBuffer scratch;
+    private ByteBuffer data;
+    private int start;
     private int capacity;
     private int count;
     private int previousCount;
@@ -17,12 +19,17 @@ final class TerrainCommands {
     private int instance;
 
     TerrainCommands(int maxCommands) {
-        data = ByteBuffer.allocateDirect(maxCommands * STRIDE + STRIDE - 1)
+        scratch = ByteBuffer.allocateDirect(maxCommands * STRIDE + STRIDE - 1)
                 .alignedSlice(STRIDE).order(ByteOrder.nativeOrder());
     }
 
     void begin(int autoIndexCapacity) {
-        data.clear();
+        begin(autoIndexCapacity, scratch.clear(), 0);
+    }
+
+    void begin(int autoIndexCapacity, ByteBuffer destination, int offset) {
+        data = destination;
+        start = offset;
         count = 0;
         capacity = autoIndexCapacity;
         beginSection();
@@ -37,7 +44,8 @@ final class TerrainCommands {
     }
 
     ByteBuffer bytes() {
-        return data.limit(count * STRIDE);
+        if (data != scratch) throw new IllegalStateException("Commands already mapped");
+        return scratch.limit(count * STRIDE);
     }
 
     void append(DrawParameters draw) {
@@ -49,14 +57,14 @@ final class TerrainCommands {
         if (automatic && previousCount > 0 && vertex == nextVertex && instance == draw.baseInstance) {
             int take = Math.min(capacity - previousCount, indices);
             previousCount += take;
-            data.putInt((count - 1) * STRIDE, previousCount);
+            data.putInt(start + (count - 1) * STRIDE, previousCount);
             nextVertex += take / 6 * 4;
             indices -= take;
             if (indices == 0) return;
             vertex = nextVertex;
         }
 
-        int offset = count * STRIDE;
+        int offset = start + count * STRIDE;
         data.putInt(offset, indices);
         data.putInt(offset + 4, 1);
         data.putInt(offset + 8, automatic ? 0 : draw.firstIndex);

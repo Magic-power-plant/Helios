@@ -519,13 +519,13 @@ public class WorldRenderer {
         Renderer.getDrawer().bindIndexBuffer(Renderer.getCommandBuffer(), indexBuffer, indexBuffer.indexType.value);
 
         int currentFrame = Renderer.getCurrentFrame();
-        int submittedAreas = 0;
-        int submittedSections = 0;
-        int availableAreas = 0;
         if (allowedRenderTypes.contains(renderType)) {
             renderType.setCutoutUniform();
 
-            boolean reuseUniforms = PipelineManager.isBuiltinTerrainShader(pipeline);
+            boolean builtin = PipelineManager.isBuiltinTerrainShader(pipeline);
+            boolean layerConstants = builtin && pipeline.getBuffers().isEmpty();
+            boolean layerBound = false;
+            boolean reuseUniforms = builtin && !layerConstants;
             boolean measureCutout = PerformanceProbe.ENABLED && firstView && renderType == TerrainRenderType.CUTOUT_MIPPED;
             if (measureCutout) PerformanceProbe.beginCutout();
             if (reuseUniforms) TerrainUniformScope.begin();
@@ -534,16 +534,17 @@ public class WorldRenderer {
                     ChunkArea chunkArea = iterator.next();
                     var queue = chunkArea.sectionQueue;
                     DrawBuffers drawBuffers = chunkArea.drawBuffers;
-                    if (drawBuffers.getAreaBuffer(renderType) == null) continue;
-                    availableAreas++;
-                    if (queue.size() == 0) continue;
-                    submittedAreas++;
-                    submittedSections += queue.size();
+                    if (drawBuffers.getAreaBuffer(renderType) == null || queue.size() == 0) continue;
 
                     boolean useSides = drawBuffers.usesSideIndices(renderType, directional);
                     if (useSides && gpuBatch == null) drawBuffers.prepareSideDraws(queue, view);
+                    if (layerConstants && !layerBound) {
+                        renderer.uploadAndBindUBOs(pipeline);
+                        renderer.pushConstants(pipeline);
+                        layerBound = true;
+                    }
                     drawBuffers.bindBuffers(Renderer.getCommandBuffer(), pipeline, renderType, camX, camY, camZ, useSides);
-                    renderer.uploadAndBindUBOs(pipeline);
+                    if (!layerConstants) renderer.uploadAndBindUBOs(pipeline);
 
                     if (gpuBatch != null && drawBuffers.opaqueBindingMatches(renderType))
                         gpuBatch.draw(chunkArea.index);

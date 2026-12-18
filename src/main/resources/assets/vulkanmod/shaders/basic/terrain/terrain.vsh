@@ -3,12 +3,9 @@
 #include "light.glsl"
 #include "fog.glsl"
 
-layout (binding = 0) uniform UniformBufferObject {
-    mat4 MVP;
-};
-
 layout (push_constant) uniform pushConstant {
     vec3 ModelOffset;
+    layout(offset = 16) mat4 MVP;
 };
 
 layout (binding = 3) uniform sampler2D Sampler2;

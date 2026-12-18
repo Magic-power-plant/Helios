@@ -2,6 +2,8 @@ package net.vulkanmod.vulkan.shader;
 
 import net.vulkanmod.dev.PerformanceProbe;
 import net.vulkanmod.Initializer;
+import net.vulkanmod.integration.opengl.GlDrawStateVersion;
+import net.vulkanmod.render.PipelineManager;
 import net.vulkanmod.vulkan.Vulkan;
 import net.vulkanmod.vulkan.Renderer;
 import net.vulkanmod.vulkan.VRenderSystem;
@@ -41,6 +43,9 @@ public class DescriptorSets {
     private long currentSet;
     private long writeVersion;
     private int currentIdx = -1;
+    private boolean retiredTerrainSet;
+    private boolean primaryViews;
+    private long imageStorageVersion;
 
     private final long[] boundUBs;
     private final long[] boundStorageBuffers;
@@ -181,12 +186,17 @@ public class DescriptorSets {
         long perfStart = PerformanceProbe.start(PerformanceProbe.Cpu.DESCRIPTOR_CHECK);
         try {
 
-        // Attachment roles and mip selection can change even on the same framebuffer.
-        if (currentIdx == -1 || !boundFramebufferContext.matches(intendedFramebuffer))
+        // A retired, image-only terrain set can survive a swapchain image change.
+        // Resolve both textures again against the new attachments (including feedback).
+        if (retiredTerrainSet) {
+            if (imageStorageVersion != GlDrawStateVersion.attachmentStorageVersion()) return true;
+        } else if (currentIdx == -1 || !boundFramebufferContext.matches(intendedFramebuffer)) {
             return true;
+        }
 
         for (int j = 0; j < pipeline.imageDescriptors.size(); ++j) {
             ImageDescriptor imageDescriptor = pipeline.imageDescriptors.get(j);
+            if (retiredTerrainSet && imageDescriptor.getSampledView() != null) return true;
             DescriptorImageBinding binding = resolveImageBinding(imageDescriptor, intendedFramebuffer);
 
             if (!this.boundTextures[j].isCurrentState(binding.view(), binding.sampler(),
@@ -308,10 +318,18 @@ public class DescriptorSets {
                                      VkCommandBuffer commandBuffer) {
 
         // Check if update is needed
-        if (!needsUpdate(uniformBuffer, intendedFramebuffer))
+        if (!needsUpdate(uniformBuffer, intendedFramebuffer)) {
+            if (retiredTerrainSet) {
+                currentIdx = 0;
+                retiredTerrainSet = false;
+                boundFramebufferContext.capture(intendedFramebuffer);
+            }
             return;
+        }
 
         long prepareStart = PerformanceProbe.start(PerformanceProbe.Cpu.DESCRIPTOR_PREPARE);
+        retiredTerrainSet = false;
+        primaryViews = true;
         boundFramebufferContext.valid = false;
         this.currentIdx++;
 
@@ -407,6 +425,7 @@ public class DescriptorSets {
             ImageDescriptor imageDescriptor = pipeline.imageDescriptors.get(j);
             DescriptorImageBinding binding = resolveImageBinding(imageDescriptor, intendedFramebuffer);
             VulkanImage image = binding.image();
+            if (binding.view() != image.getImageView()) primaryViews = false;
 
             if (!binding.writeDescriptor()) {
                 this.boundTextures[j].set(binding.view(), binding.sampler(), binding.layout(), false);
@@ -460,6 +479,7 @@ public class DescriptorSets {
         PerformanceProbe.stop(PerformanceProbe.Cpu.DESCRIPTOR_PREPARE, prepareStart);
         long updateStart = PerformanceProbe.start(PerformanceProbe.Cpu.DESCRIPTOR_UPDATE);
         vkUpdateDescriptorSets(DEVICE, descriptorWrites, null);
+        imageStorageVersion = GlDrawStateVersion.attachmentStorageVersion();
         boundFramebufferContext.capture(intendedFramebuffer);
         // needsUpdate also checks attachment identities, roles and mip level on every selection.
         writeVersion++;
@@ -613,6 +633,10 @@ public class DescriptorSets {
     }
 
     public void resetIdx() {
+        retiredTerrainSet = currentIdx == 0 && primaryViews && boundFramebufferContext.valid
+                && pipeline.buffers.isEmpty() && pipeline.getStorageBuffers().isEmpty()
+                && pipeline.getTexelBuffers().isEmpty() && pipeline instanceof GraphicsPipeline graphics
+                && PipelineManager.isBuiltinTerrainShader(graphics);
         this.currentIdx = -1;
     }
 

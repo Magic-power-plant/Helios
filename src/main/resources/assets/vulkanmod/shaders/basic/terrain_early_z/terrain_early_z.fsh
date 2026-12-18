@@ -6,14 +6,12 @@ layout(early_fragment_tests) in;
 
 layout(binding = 2) uniform sampler2D Sampler0;
 
-layout(binding = 1) uniform UBO {
-    vec4 FogColor;
+layout(push_constant) uniform TerrainConstants {
+    layout(offset = 80) vec4 FogColor;
     float FogEnvironmentalStart;
     float FogEnvironmentalEnd;
     float FogRenderDistanceStart;
     float FogRenderDistanceEnd;
-    float FogSkyEnd;
-    float FogCloudsEnd;
 };
 
 layout(location = 0) in vec4 vertexColor;

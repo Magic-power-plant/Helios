@@ -164,7 +164,7 @@ public abstract class Pipeline {
                 VkPushConstantRange.Buffer pushConstantRange = VkPushConstantRange.calloc(1, stack);
                 pushConstantRange.size(this.pushConstants.getSize());
                 pushConstantRange.offset(0);
-                pushConstantRange.stageFlags(VK_SHADER_STAGE_VERTEX_BIT);
+                pushConstantRange.stageFlags(this.pushConstants.stages());
 
                 pipelineLayoutInfo.pPushConstantRanges(pushConstantRange);
             }
@@ -520,7 +520,8 @@ public abstract class Pipeline {
             }
 
             if (jsonPushConstants != null) {
-                this.parsePushConstantNode(jsonPushConstants);
+                String stages = GsonHelper.getAsString(jsonObject, "PushConstantStages", "vertex");
+                this.parsePushConstantNode(jsonPushConstants, getStageFromString(stages));
             }
         }
 
@@ -759,7 +760,7 @@ public abstract class Pipeline {
             }
         }
 
-        private void parsePushConstantNode(JsonArray jsonArray) {
+        private void parsePushConstantNode(JsonArray jsonArray, int stages) {
             AlignedStruct.Builder builder = new AlignedStruct.Builder();
 
             for (JsonElement jsonelement : jsonArray) {
@@ -775,13 +776,14 @@ public abstract class Pipeline {
                 builder.addUniformInfo(uniformInfo);
             }
 
-            this.pushConstants = builder.buildPushConstant();
+            this.pushConstants = builder.buildPushConstant(stages);
         }
 
         public static int getStageFromString(String s) {
             return switch (s) {
                 case "vertex" -> VK_SHADER_STAGE_VERTEX_BIT;
                 case "fragment" -> VK_SHADER_STAGE_FRAGMENT_BIT;
+                case "vertex_fragment" -> VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
                 case "all" -> VK_SHADER_STAGE_ALL_GRAPHICS;
                 case "compute" -> VK_SHADER_STAGE_COMPUTE_BIT;
 
