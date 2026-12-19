@@ -7,6 +7,7 @@
 - `libs/embeddium-0.3.31+mc1.20.1.jar`
 - SHA-256：`eed3d1325f2acc2fd4e69bb495e5ccb91d962126ac5330f0582ebc2a3daf47fb`
 - 默认场景存档：`run/render-baseline/part1/prepare/saves/Baseline`
+- 分辨率：默认 `960x540`，可用 `-Width` / `-Height` 调整；`-GpuName` 会验证实际 OpenGL renderer
 
 默认存档与现有 Helios OpenGL/Vulkan 基准相同。若本地没有该存档，可让探针创建新的演示世界：
 
@@ -24,6 +25,9 @@
 
 # 自定义运行名、重复次数和不限帧设置
 ./tests/embeddium-baseline/run.ps1 -Run embeddium-base -Repeats 3 -FrameLimit 260
+
+# 独显 1080p，验证实际 renderer 包含 NVIDIA
+./tests/embeddium-baseline/run.ps1 -Run embeddium-dgpu-1080p -Repeats 3 -FrameLimit 260 -Width 1920 -Height 1080 -GpuName NVIDIA
 
 # JFR 对照，默认 240 帧预热 + 20,000 帧正式采样
 ./tests/embeddium-baseline/run.ps1 -Run embeddium-jfr-20261215 -Repeats 3 -FrameLimit 260 -Jfr
@@ -52,6 +56,8 @@
 
 两套脚本都接受 `-RenderDistance`、`-ShowHud` 和 `-SweepCamera`。默认视距 6、隐藏 HUD、固定相机。转镜时每帧偏航增加 0.5°，上一帧与当前帧的偏航同步写入，避免 tick 插值使两个后端的实际视角不同。两套脚本都保存相机、HUD 状态和视距。使用同一份存档依次启动两个客户端。
 
+独显对照还需把 Gradle 实际使用的 `java.exe` 设为 Windows“高性能”GPU，并给两端传入相同的 `-Width` / `-Height` 与 `-GpuName NVIDIA`。Helios 另用 `-Device` 选择 Vulkan 设备；索引依枚举顺序而定，不能跨机器硬编码。2026-12-19 的 RTX 4060 Laptop 1080p 实测使用设备索引 0，完整参数、ABBA 顺序和结果见 [独显基准报告](../helios-baseline/DISCRETE-GPU-2026-12-19.md)。
+
 ```powershell
 $tag = Get-Date -Format 'yyyyMMdd-HHmmss'
 foreach ($scene in 'fixed','hud','turn') {
@@ -74,7 +80,7 @@ foreach ($scene in 'fixed','hud','turn') {
 
 - 模组集合包含 Embeddium，且不包含 `vulkanmod`、`ldlib`、`mixinsquared`；MixinExtras 仅允许 Embeddium 自带的 `0.3.5`；
 - Embeddium renderer mixins 未禁用；
-- 分辨率 `960x540`、渲染距离与 `-RenderDistance` 一致、模拟距离 `5`、FOV `70`、帧上限与 `-FrameLimit` 一致、垂直同步关闭；
+- 分辨率与 `-Width` / `-Height` 一致、渲染距离与 `-RenderDistance` 一致、模拟距离 `5`、FOV `70`、帧上限与 `-FrameLimit` 一致、垂直同步关闭；
 - 世界时间 `6000`、无雨；
 - 240 帧预热后采集有效样本；普通基线默认 720 帧，`-Jfr` 默认 20,000 帧。
 

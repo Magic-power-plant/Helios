@@ -3,6 +3,9 @@ param(
     [int]$FrameLimit = 240,
     [int]$Frames = 720,
     [int]$RenderDistance = 6,
+    [int]$Width = 960,
+    [int]$Height = 540,
+    [string]$GpuName = '',
     [switch]$SweepCamera,
     [switch]$ShowHud,
     [string]$Jfr = 'False',
@@ -13,6 +16,7 @@ Set-StrictMode -Version Latest
 
 $capture = Get-Content -Raw -Encoding UTF8 -LiteralPath (Join-Path $Root 'capture.json') | ConvertFrom-Json
 if ($capture.backend -ne 'opengl') { throw "Unexpected backend: $($capture.backend)" }
+if ($GpuName -and $capture.gpu -notlike "*$GpuName*") { throw "Unexpected GPU: $($capture.gpu)" }
 if ($capture.mods.embeddium -ne '0.3.31+mc1.20.1') { throw "Unexpected Embeddium version: $($capture.mods.embeddium)" }
 if ($capture.mods.'embeddium_baseline' -ne '1.0.0') { throw 'Baseline probe is not loaded' }
 foreach ($forbidden in 'vulkanmod', 'ldlib', 'mixinsquared') {
@@ -20,7 +24,7 @@ foreach ($forbidden in 'vulkanmod', 'ldlib', 'mixinsquared') {
 }
 if ($capture.mods.mixinextras -ne '0.3.5') { throw "Unexpected MixinExtras version: $($capture.mods.mixinextras)" }
 if ($capture.embeddiumMixins -match '(?im)^mixin\.[^=]+=false\s*$') { throw 'Embeddium renderer mixins are disabled' }
-if (($capture.resolution -join 'x') -ne '960x540' -or $capture.distance -ne $RenderDistance -or
+if (($capture.resolution -join 'x') -ne "${Width}x${Height}" -or $capture.distance -ne $RenderDistance -or
     $capture.sweepCamera -ne $SweepCamera.IsPresent -or $capture.showHud -ne $ShowHud.IsPresent -or
     $capture.simulationDistance -ne 5 -or $capture.fov -ne 70 -or $capture.frameLimit -ne $FrameLimit -or $capture.vsync) {
     throw 'Unexpected render settings'

@@ -404,12 +404,15 @@ public abstract class Options {
                             else
                                 return Component.nullToEmpty(String.valueOf(value));
                         }).markSharedWithEmbeddium()),
-                        vulkanOnly(new RangeOption(Component.translatable("vulkanmod.options.frameQueue"),
-                                        2, 5, 1,
+                        vulkanOnly(new CyclingOption<>(Component.translatable("vulkanmod.options.frameQueue"),
+                                        new Integer[]{0, 2, 3, 4, 5},
                                         value -> {
                                             config.frameQueueSize = value;
                                             Renderer.scheduleSwapChainUpdate();
                                         }, () -> config.frameQueueSize)
+                                .setTranslator(value -> value == 0
+                                        ? Component.translatable("vulkanmod.options.deviceSelector.auto")
+                                        : Component.literal(value.toString()))
                                 .setTooltip(Component.translatable("vulkanmod.options.frameQueue.tooltip"))
                                 .markSharedWithEmbeddium()),
                         vulkanOnly(new CyclingOption<>(Component.translatable("vulkanmod.options.swapchainImages"),

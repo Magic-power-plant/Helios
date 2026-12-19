@@ -147,6 +147,8 @@ public abstract class DeviceManager {
 
             // Get device properties
             deviceProperties = device.properties;
+            net.vulkanmod.config.SharedRenderSettings.configureFrameQueue(
+                    deviceProperties.deviceType() == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU);
 
             memoryProperties = VkPhysicalDeviceMemoryProperties.malloc();
             vkGetPhysicalDeviceMemoryProperties(physicalDevice, memoryProperties);

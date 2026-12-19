@@ -34,7 +34,7 @@
   "vulkanmod.options.entityCulling": "实体剔除",
   "vulkanmod.options.entityCulling.tooltip": "不渲染位于不可见区块段中的实体。",
   "vulkanmod.options.frameQueue": "渲染队列长度",
-  "vulkanmod.options.frameQueue.tooltip": "数值越大帧时间越平稳，但输入延迟也越高。",
+  "vulkanmod.options.frameQueue.tooltip": "自动模式下，独显搭配自动交换链图像数时使用 3 帧，其余情况使用 2 帧。加长队列可能让帧时间更平稳，也可能增加输入延迟。",
   "vulkanmod.options.swapchainImages": "交换链图像数",
   "vulkanmod.options.swapchainImages.tooltip": "自动按显示表面的最小图像数加一请求。选择 4 或 6 时，在设备支持的范围内请求至少相应数量的图像。更多图像可能减少长帧，也会增加显存占用。渲染队列长度单独设置。",
   "vulkanmod.options.backfaceCulling": "背面剔除",

@@ -6,6 +6,8 @@
 
 - 默认场景存档：`run/render-baseline/part1/prepare/saves/Baseline`
 - Helios 后端：`vulkan`（默认）或 `opengl`
+- 分辨率：默认 `960x540`，可用 `-Width` / `-Height` 调整
+- Vulkan 设备：默认 `0`，可用 `-Device` 指定；`-GpuName` 会在每轮验证后拒绝 GPU 名称不匹配的运行
 - 帧上限：默认 `260`，即 Minecraft 的不限帧设置
 
 默认存档由现有 `render-baseline` 探针创建，可能包含 LDLib 场景留下的注册表项。Helios 与 Embeddium 隔离基线都不会加载 LDLib，因此两边都会出现相同的缺失注册表提示；脚本只修改每次运行复制的存档，并校验源存档未变化。
@@ -18,6 +20,9 @@
 
 # OpenGL 后端，240 FPS 上限
 ./tests/helios-baseline/run.ps1 -Run helios-gl-240 -Backend opengl -Repeats 3 -FrameLimit 240
+
+# 独显 1080p，验证实际 GPU 为 NVIDIA
+./tests/helios-baseline/run.ps1 -Run helios-dgpu-1080p -Repeats 3 -FrameLimit 260 -Width 1920 -Height 1080 -Device 0 -GpuName NVIDIA
 
 # JFR 对照，默认 240 帧预热 + 20,000 帧正式采样
 ./tests/helios-baseline/run.ps1 -Run helios-jfr-20261215 -Repeats 3 -FrameLimit 260 -Jfr
@@ -33,13 +38,15 @@ Vulkan 普通基线默认启用 `PerformanceProbe` 的帧边界与 `full_frame` 
 ./tests/helios-baseline/run.ps1 -Run helios-present-20261218 -Repeats 3 -FrameLimit 260 -PresentMon
 ```
 
+混合显卡机器还需在 Windows 图形设置中把 Gradle 实际使用的 Java 启动器设为“高性能”。`javaw.exe` 的偏好不会自动应用到 `java.exe`。Vulkan 设备索引取决于枚举顺序，应始终用 `-GpuName` 验证；独显短跑和完整对照见 [2026-12-19 独显基准](DISCRETE-GPU-2026-12-19.md)。
+
 产物包括 `presentmon-raw.csv`、裁窗后的 `presentmon.csv`、`presentmon-summary.json` 和 `presentmon.log`。`baseline.json` 的 `runs[].presentMon` 保存每轮汇总。
 
 每次运行复制独立存档，并检查：
 
 - 加载 `vulkanmod`，不加载 `embeddium`、`ldlib`；
 - Vulkan 运行未回退到 OpenGL；
-- 分辨率 `960x540`、渲染距离 `6`、模拟距离 `5`、FOV `70`、垂直同步关闭；
+- 分辨率与 `-Width` / `-Height` 一致、渲染距离 `6`、模拟距离 `5`、FOV `70`、垂直同步关闭；
 - 世界时间 `6000`、无雨；
 - 240 帧预热后采集有效样本；普通基线默认 720 帧，`-Jfr` 默认 20,000 帧。
 
@@ -104,7 +111,9 @@ run/helios-baseline/<Run>/
 ./tests/helios-baseline/run.ps1 -Run timing-fifo -FrameTiming -Frames 2400 -Repeats 1 -FrameQueueSize 2 -PresentMode fifo
 ```
 
-队列长度可选 2–5，默认 2。呈现模式可选 `auto`、`immediate`、`mailbox`、`fifo`。显式指定模式会启用计时并校验实际模式，驱动回退时该轮对照失败。普通 JFR 分配对照使用默认 `auto`，单独运行 `-Jfr`。
+基准脚本默认固定 2 帧，可用 `-FrameQueueSize 2` 至 `5` 指定长度，或用 `-FrameQueueSize 0` 验证游戏的自动选择。新配置默认自动，独显搭配自动交换链图像数时使用 3 帧，其他情况使用 2 帧。已有配置可在「其他 → 渲染队列长度」选择「自动」。共用 Embeddium 设置时，以其 CPU 预渲染帧数为准。增加帧槽可能增加输入延迟和显存占用。
+
+呈现模式可选 `auto`、`immediate`、`mailbox`、`fifo`。显式指定模式会启用计时并校验实际模式，驱动回退时该轮对照失败。普通 JFR 分配对照使用默认 `auto`，单独运行 `-Jfr`。
 
 交换链图像数独立于帧队列。游戏内在「其他」页选择「交换链图像数」。配置文件 `vulkanmod_settings.json` 中 `swapchainImages` 为 0 时自动选择表面最小值加一，为 4 或 6 时取自动值与指定值中的较大值。非零表面上限会限制请求。基准参数 `-SwapchainImages` 可单独使用，支持 `auto`、`4` 和 `6`，记录请求值 `requestedSwapchainImages` 与实际值 `swapchainImages`。若表面上限低于指定值，基准会拒绝该轮。参见 [Radeon 780M 的帧耗时与 P95 对照](FRAME-TIME-2026-12-17-e1fa6f7.md)。
 

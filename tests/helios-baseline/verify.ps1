@@ -5,6 +5,9 @@ param(
     [int]$Frames = 720,
     [string]$Jfr = 'False',
     [int]$RenderDistance = 6,
+    [int]$Width = 960,
+    [int]$Height = 540,
+    [string]$GpuName = '',
     [string]$Scene = ''
 )
 $ErrorActionPreference = 'Stop'
@@ -12,11 +15,12 @@ Set-StrictMode -Version Latest
 
 $capture = Get-Content -Raw -Encoding UTF8 -LiteralPath (Join-Path $Root 'capture.json') | ConvertFrom-Json
 if ($capture.backend -ne $Backend) { throw "Unexpected backend: $($capture.backend)" }
+if ($GpuName -and $capture.gpu -notlike "*$GpuName*") { throw "Unexpected GPU: $($capture.gpu)" }
 if ($capture.mods.vulkanmod -ne '0.8-alpha') { throw "Unexpected Helios version: $($capture.mods.vulkanmod)" }
 foreach ($forbidden in 'embeddium', 'ldlib') {
     if ($capture.mods.PSObject.Properties.Name -contains $forbidden) { throw "Forbidden mod loaded: $forbidden" }
 }
-if (($capture.resolution -join 'x') -ne '960x540' -or $capture.distance -ne $RenderDistance -or
+if (($capture.resolution -join 'x') -ne "${Width}x${Height}" -or $capture.distance -ne $RenderDistance -or
     $capture.simulationDistance -ne 5 -or $capture.fov -ne 70 -or
     $capture.frameLimit -ne $FrameLimit -or $capture.vsync) {
     throw 'Unexpected render settings'

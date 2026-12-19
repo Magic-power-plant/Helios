@@ -8,6 +8,11 @@ param(
     [int]$FrameLimit = 240,
     [ValidateRange(1, 100000)]
     [int]$Frames = 0,
+    [ValidateRange(320, 7680)]
+    [int]$Width = 960,
+    [ValidateRange(240, 4320)]
+    [int]$Height = 540,
+    [string]$GpuName = '',
     [ValidateRange(2, 32)]
     [int]$RenderDistance = 6,
     [switch]$SweepCamera,
@@ -82,6 +87,7 @@ try {
                 '-I', 'tests/embeddium-baseline/probe.init.gradle',
                 "-PembeddiumBaselineRun=$Run", "-PembeddiumBaselineRepeat=$repeat",
                 "-PembeddiumBaselineFrameLimit=$FrameLimit", "-PembeddiumBaselineFrames=$Frames",
+                "-PbaselineWidth=$Width", "-PbaselineHeight=$Height",
                 "-PbaselineDistance=$RenderDistance", "-PbaselineSweep=$($SweepCamera.IsPresent)", "-PbaselineHud=$($ShowHud.IsPresent)",
                 "-PembeddiumBaselineJfr=$($Jfr.IsPresent)", "-PembeddiumBaselineGpuTiming=$($GpuTiming.IsPresent)",
                 "-PpipelineStatistics=$($PipelineStatistics.IsPresent)",
@@ -103,7 +109,7 @@ try {
             throw "Gradle failed in $stage ($exitCode)"
         }
         & "$PSScriptRoot/verify.ps1" -Root $directory -FrameLimit $FrameLimit -Frames $Frames -Jfr $($Jfr.IsPresent) -GpuTiming:$($GpuTiming.IsPresent) `
-            -RenderDistance $RenderDistance -SweepCamera:$SweepCamera -ShowHud:$ShowHud
+            -RenderDistance $RenderDistance -SweepCamera:$SweepCamera -ShowHud:$ShowHud -Width $Width -Height $Height -GpuName $GpuName
         $capture = Get-Content -Raw -Encoding UTF8 -LiteralPath "$directory/capture.json" | ConvertFrom-Json
         if ($PipelineStatistics -and ($capture.gpuTiming.vertexShaderInvocations -le 0 -or
             $capture.gpuTiming.fragmentShaderInvocations -le 0)) { throw 'Missing pipeline statistics' }
@@ -135,6 +141,9 @@ try {
         changes = @(git status --short -- build.gradle gradle/client-probes.gradle tests/embeddium-baseline tests/jfr)
         snapshotRun = $SnapshotRun
         repeats = $Repeats
+        width = $Width
+        height = $Height
+        gpuName = $GpuName
         frameLimit = $FrameLimit
         renderDistance = $RenderDistance
         pipelineStatistics = $PipelineStatistics.IsPresent

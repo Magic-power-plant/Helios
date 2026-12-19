@@ -29,7 +29,7 @@
   "vulkanmod.options.entityCulling.tooltip": "Enables culling for entities on not visible sections.",
 
   "vulkanmod.options.frameQueue": "Render queue size",
-  "vulkanmod.options.frameQueue.tooltip": "Higher values might help stabilize frametime but will increase input lag.",
+  "vulkanmod.options.frameQueue.tooltip": "Auto uses 3 frames on discrete GPUs with automatic swapchain images and 2 otherwise. A longer queue can smooth frame times and increase input lag.",
   "vulkanmod.options.swapchainImages": "Swapchain images",
   "vulkanmod.options.swapchainImages.tooltip": "Auto requests one more image than the surface minimum. Select 4 or 6 to request at least that many images where supported. More images may reduce long frames and use more video memory. Render queue size is set separately.",
 

@@ -25,6 +25,7 @@ import net.vulkanmod.render.chunk.build.light.data.QuadLightData;
 import net.vulkanmod.render.chunk.build.thread.BuilderResources;
 import net.vulkanmod.render.chunk.cull.QuadFacing;
 import net.vulkanmod.render.chunk.cull.VanillaCube;
+import net.vulkanmod.render.chunk.util.Util;
 import net.vulkanmod.render.model.quad.QuadUtils;
 import net.vulkanmod.render.model.quad.ModelQuadView;
 import net.vulkanmod.render.vertex.TerrainBufferBuilder;
@@ -36,6 +37,8 @@ import net.vulkanmod.dev.IceWaterProbe;
 import net.minecraftforge.client.model.data.ModelData;
 import org.joml.Vector3f;
 
+import java.util.List;
+import java.util.RandomAccess;
 import java.util.WeakHashMap;
 
 @SuppressWarnings("deprecation")
@@ -71,7 +74,8 @@ public class BlockRenderer extends AbstractBlockRenderContext {
         this.blockState = blockState;
         this.random.setSeed(blockState.getSeed(blockPos));
 
-        TerrainRenderType renderType = TerrainRenderType.get(ItemBlockRenderTypes.getChunkRenderType(blockState));
+        RenderType blockLayer = ItemBlockRenderTypes.getChunkRenderType(blockState);
+        TerrainRenderType renderType = TerrainRenderType.get(blockLayer);
         renderType = TerrainRenderType.getRemapped(renderType);
         this.renderType = renderType;
         this.terrainBuilder = this.resources.builderPack.builder(renderType);
@@ -86,8 +90,8 @@ public class BlockRenderer extends AbstractBlockRenderContext {
         BakedModel bakedModel = Minecraft.getInstance().getBlockRenderer().getBlockModel(blockState);
         this.blockModel = bakedModel;
         this.nonEmissive = blockState.getLightEmission(renderRegion, blockPos) == 0;
-        boolean modelAo = bakedModel.useAmbientOcclusion(blockState, ItemBlockRenderTypes.getChunkRenderType(blockState));
-        this.prepareForBlock(blockState, blockPos, modelAo);
+        boolean modelAo = bakedModel.useAmbientOcclusion(blockState, blockLayer);
+        this.prepareForBlock(blockState, blockPos, modelAo, ChunkSectionLayer.fromRenderType(blockLayer));
         // The shared context uses vanilla's static emission; Forge may override it per position.
         this.defaultAO = this.useAO && this.nonEmissive && modelAo;
         if (bakedModel instanceof BlockStateModel model) {
@@ -208,7 +212,7 @@ public class BlockRenderer extends AbstractBlockRenderContext {
             this.terrainBuilder.setBlockAttributes(blockState, this.blockPos);
 
             boolean cube = canBucketCube(model, vanillaRenderType);
-            for (Direction direction : Direction.values()) {
+            for (Direction direction : Util.DIRECTIONS) {
                 if (this.isFaceCulled(direction)) {
                     continue;
                 }
@@ -244,12 +248,20 @@ public class BlockRenderer extends AbstractBlockRenderContext {
         return cube;
     }
 
-    private void renderVanillaQuadList(java.util.List<BakedQuad> quads) {
-        for (BakedQuad bakedQuad : quads) {
-            MutableQuadViewImpl quad = (MutableQuadViewImpl) this.getEmitter();
-            quad.fromBakedQuad(bakedQuad);
-            this.endRenderQuad(quad);
+    private void renderVanillaQuadList(List<BakedQuad> quads) {
+        if (quads instanceof RandomAccess) {
+            for (int i = 0, size = quads.size(); i < size; i++) {
+                renderVanillaQuad(quads.get(i));
+            }
+        } else {
+            for (BakedQuad bakedQuad : quads) renderVanillaQuad(bakedQuad);
         }
+    }
+
+    private void renderVanillaQuad(BakedQuad bakedQuad) {
+        MutableQuadViewImpl quad = (MutableQuadViewImpl) this.getEmitter();
+        quad.fromBakedQuad(bakedQuad);
+        this.endRenderQuad(quad);
     }
 
 }

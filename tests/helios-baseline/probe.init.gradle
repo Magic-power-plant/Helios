@@ -6,6 +6,9 @@ allprojects {
         def backend = project.findProperty('heliosBaselineBackend')
         def frameLimit = project.findProperty('heliosBaselineFrameLimit') ?: '260'
         def frames = project.findProperty('heliosBaselineFrames') ?: '720'
+        def width = (project.findProperty('heliosBaselineWidth') ?: '960').toInteger()
+        def height = (project.findProperty('heliosBaselineHeight') ?: '540').toInteger()
+        def device = (project.findProperty('heliosBaselineDevice') ?: '0').toInteger()
         def distance = (project.findProperty('baselineDistance') ?: '6').toInteger()
         def detail = (project.findProperty('terrainProfile') ?: 'false').toBoolean()
         def profile = detail || (project.findProperty('frameTiming') ?: 'false').toBoolean()
@@ -16,7 +19,8 @@ allprojects {
         def jfr = (project.findProperty('heliosBaselineJfr') ?: 'false').toString().toLowerCase()
         if (!(run ==~ /[A-Za-z0-9_-]+/) || !(repeat ==~ /[0-9]+/) ||
                 !(backend in ['vulkan', 'opengl']) || !(frameLimit ==~ /[0-9]+/) ||
-                !(frames ==~ /[0-9]+/) || !(jfr in ['true', 'false'])) {
+                !(frames ==~ /[0-9]+/) || !(jfr in ['true', 'false']) ||
+                width < 320 || width > 7680 || height < 240 || height > 4320 || device < -1 || device > 32) {
             throw new GradleException('Specify heliosBaselineRun, heliosBaselineRepeat, heliosBaselineBackend, frameLimit, frames and jfr')
         }
 
@@ -51,7 +55,7 @@ allprojects {
         def compatibilityMod = client.mods.findByName('vulkanmod_fws')
         if (compatibilityMod != null) client.mods.remove(compatibilityMod)
         client.jvmArgs '--add-modules', 'jdk.jfr'
-        client.args '--width', '960', '--height', '540', '--username', 'Baseline'
+        client.args '--width', width.toString(), '--height', height.toString(), '--username', 'Baseline'
         [
                 'vulkanmod.backend': backend,
                 'vulkanmod.validation': validation,
@@ -112,7 +116,7 @@ allprojects {
                     def config = new File(directory, 'config')
                     config.mkdirs()
                     new File(config, 'vulkanmod_settings.json').setText(groovy.json.JsonOutput.toJson(
-                            [device: 0, frameQueueSize: queueSize, swapchainImages: images]), 'UTF-8')
+                            [device: device, frameQueueSize: queueSize, swapchainImages: images]), 'UTF-8')
                 }
                 new File(directory, 'options.txt').setText("""version:3465
 onboardAccessibility:false

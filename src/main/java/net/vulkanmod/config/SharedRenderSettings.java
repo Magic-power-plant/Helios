@@ -25,6 +25,7 @@ public final class SharedRenderSettings {
     }
 
     private static volatile Provider provider;
+    private static int automaticFrameQueue = MIN_FRAME_QUEUE;
 
     private SharedRenderSettings() {
     }
@@ -72,10 +73,21 @@ public final class SharedRenderSettings {
         return fromProvider() ? value.entityCulling(config().entityCulling) : config().entityCulling;
     }
 
-    /** Frames in flight. */
+    public static void configureFrameQueue(boolean discreteGpu) {
+        // With three presentable images, a third slot lets acquisition pace the CPU
+        // instead of stalling on the fence for a slot still in use by the GPU.
+        automaticFrameQueue = discreteGpu ? 3 : MIN_FRAME_QUEUE;
+    }
+
+    /** Resolve Helios auto before consulting Embeddium, where zero is an explicit limit. */
     public static int frameQueueSize() {
         Provider value = provider();
-        int configured = fromProvider() ? value.frameQueue(config().frameQueueSize) : config().frameQueueSize;
+        Config settings = config();
+        int configured = settings.frameQueueSize;
+        if (configured == 0) {
+            configured = settings.swapchainImages == 0 ? automaticFrameQueue : MIN_FRAME_QUEUE;
+        }
+        if (fromProvider()) configured = value.frameQueue(configured);
         return Math.max(MIN_FRAME_QUEUE, Math.min(MAX_FRAME_QUEUE, configured));
     }
 }

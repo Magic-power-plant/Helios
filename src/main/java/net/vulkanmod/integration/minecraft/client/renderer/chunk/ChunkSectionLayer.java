@@ -12,6 +12,7 @@ public enum ChunkSectionLayer {
     TRANSLUCENT(RenderType.translucent()),
     TRIPWIRE(RenderType.tripwire());
 
+    private static final ChunkSectionLayer[] LAYERS = values();
     private static final List<RenderType> CHUNK_BUFFER_LAYERS = RenderType.chunkBufferLayers();
     private final RenderType renderType;
 
@@ -28,7 +29,7 @@ public enum ChunkSectionLayer {
             return SOLID;
         }
 
-        for (ChunkSectionLayer layer : values()) {
+        for (ChunkSectionLayer layer : LAYERS) {
             if (layer.renderType == renderType || layer.renderType.equals(renderType)) {
                 return layer;
             }

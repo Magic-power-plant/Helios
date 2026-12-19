@@ -20,7 +20,7 @@ param(
     [switch]$FrameTiming,
     [switch]$Offscreen,
     [switch]$FrameSyncStress,
-    [ValidateRange(2, 5)]
+    [ValidateSet(0, 2, 3, 4, 5)]
     [int]$FrameQueueSize = 2,
     [ValidateSet('auto', '4', '6')]
     [string]$SwapchainImages = 'auto',
@@ -52,6 +52,13 @@ param(
     [switch]$ShaderOptimization,
     [ValidateSet('off', 'control', 'reuse', 'packed', 'candidate')]
     [string]$RendererExperiment = 'off',
+    [ValidateRange(320, 7680)]
+    [int]$Width = 960,
+    [ValidateRange(240, 4320)]
+    [int]$Height = 540,
+    [ValidateRange(-1, 32)]
+    [int]$Device = 0,
+    [string]$GpuName = '',
     [ValidateRange(2, 32)]
     [int]$RenderDistance = 6,
     [switch]$SectionApplyBudget,
@@ -89,9 +96,13 @@ if ($WorldSwitchStress) {
     $QueueStress = $FrameSyncStress = $true
 }
 $budgetEnabled = $SectionScheduling -or $SectionApplyBudget
-if ($PipelineStatistics -or $CpuIndirect -or $CutoutVertexFog -or $budgetEnabled -or $AsyncSectionUploads -or $StaticMeshes -or $ChestGrid -or $QueueStress) {
+if ($PipelineStatistics -or $CpuIndirect -or $CutoutVertexFog -or $StaticMeshes -or $ChestGrid -or $QueueStress) {
     if ($Backend -ne 'vulkan') { throw 'P1 experiments require Vulkan' }
     $TerrainProfile = $true
+}
+if ($budgetEnabled -or $AsyncSectionUploads) {
+    if ($Backend -ne 'vulkan') { throw 'P1 experiments require Vulkan' }
+    if (!$NoPerformanceProbe) { $TerrainProfile = $true }
 }
 if ($QueueStress) {
     if ($GraphStress -or $ChestGrid -or $SweepCamera -or $RendererExperiment -ne 'off') { throw 'Queue stress requires a dedicated run' }
@@ -242,7 +253,7 @@ function Get-FrameTiming([string]$Directory, $Capture) {
     $previousSerial = 0L
     $waits = foreach ($frame in $timingData.frames) {
         $slot = $frame.frameSlot
-        if ($slot -lt 0 -or $slot -ge $FrameQueueSize -or $frame.imageIndex -lt 0 -or
+        if ($slot -lt 0 -or $slot -ge $Capture.frameQueueSize -or $frame.imageIndex -lt 0 -or
             $frame.imageIndex -ge $Capture.colorImages -or $frame.submissionSerial -le $previousSerial -or
             $frame.submitStartNs -lt $frame.start -or $frame.submitEndNs -lt $frame.submitStartNs) {
             throw "Invalid submission at frame $($frame.index)"
@@ -451,6 +462,7 @@ try {
                 "-PheliosBaselineRun=$Run", "-PheliosBaselineRepeat=$repeat",
                 "-PheliosBaselineBackend=$Backend", "-PheliosBaselineFrameLimit=$FrameLimit",
                 "-PheliosBaselineFrames=$Frames", "-PheliosBaselineJfr=$($Jfr.IsPresent)",
+                "-PheliosBaselineWidth=$Width", "-PheliosBaselineHeight=$Height", "-PheliosBaselineDevice=$Device",
                 "-PterrainProfile=$($TerrainProfile.IsPresent)", "-PgpuChunkCulling=$($GpuChunkCulling.IsPresent)",
                 "-PpipelineStatistics=$($PipelineStatistics.IsPresent)",
                 "-PbandedQuadCulling=$($BandedQuadCulling.IsPresent)",
@@ -516,14 +528,14 @@ try {
         if ($RendererExperiment -ne 'off') {
             $startup = Get-Content -Raw -Encoding UTF8 -LiteralPath "$directory/startup.json" | ConvertFrom-Json
             foreach ($scene in 'PARTICLES','ITEMS','CHESTS','WEATHER','CLOUDS') {
-                & "$PSScriptRoot/verify.ps1" -Root "$directory/$scene" -Backend $Backend -FrameLimit $FrameLimit -Frames $Frames -Jfr True -RenderDistance $RenderDistance -Scene $scene
+                & "$PSScriptRoot/verify.ps1" -Root "$directory/$scene" -Backend $Backend -FrameLimit $FrameLimit -Frames $Frames -Jfr True -RenderDistance $RenderDistance -Scene $scene -Width $Width -Height $Height -GpuName $GpuName
                 if (!(Test-Path -LiteralPath "$directory/${scene}_performance.json")) { throw "Missing profile for $scene" }
                 if ($ParticlesOnly) { break }
             }
             $summaries += [ordered]@{ run = $stage; startup = $startup }
             continue
         }
-        & "$PSScriptRoot/verify.ps1" -Root $directory -Backend $Backend -FrameLimit $FrameLimit -Frames $Frames -Jfr $($Jfr.IsPresent) -RenderDistance $RenderDistance
+        & "$PSScriptRoot/verify.ps1" -Root $directory -Backend $Backend -FrameLimit $FrameLimit -Frames $Frames -Jfr $($Jfr.IsPresent) -RenderDistance $RenderDistance -Width $Width -Height $Height -GpuName $GpuName
         if ($GpuChunkCulling -and !(Select-String -Path $log -Encoding UTF8 -SimpleMatch 'GPU_CHUNK_CULLING final state=ACTIVE' -Quiet)) { throw 'GPU culling failed verification' }
         $capture = Get-Content -Raw -Encoding UTF8 -LiteralPath "$directory/capture.json" | ConvertFrom-Json
         if ($capture.sweepCamera -ne $SweepCamera.IsPresent -or $capture.showHud -ne $ShowHud.IsPresent) {
@@ -549,7 +561,10 @@ try {
             Get-Content -Raw -Encoding UTF8 -LiteralPath (Join-Path $directory 'presentmon-summary.json') | ConvertFrom-Json
         } else { $null }
         if ($Backend -eq 'vulkan') {
-            if ($capture.frameQueueSize -ne $FrameQueueSize) { throw "Unexpected frame queue size $($capture.frameQueueSize)" }
+            if (($FrameQueueSize -eq 0 -and $capture.frameQueueSize -notin 2, 3) -or
+                ($FrameQueueSize -ne 0 -and $capture.frameQueueSize -ne $FrameQueueSize)) {
+                throw "Unexpected frame queue size $($capture.frameQueueSize)"
+            }
             if ($capture.sectionScheduling -ne $SectionScheduling.IsPresent -or
                 $capture.asyncSectionUploads -ne $AsyncSectionUploads.IsPresent -or
                 ($capture.sectionBudgetNs -gt 0) -ne $budgetEnabled -or ($capture.sectionBudgetBytes -gt 0) -ne $budgetEnabled) {
@@ -557,7 +572,7 @@ try {
             }
             if ($Offscreen) {
                 if ($capture.presentMode -ne 'offscreen' -or $capture.swapchainImages -ne 0 -or
-                        $capture.colorImages -ne $FrameQueueSize) { throw 'Expected a private color target per frame slot' }
+                        $capture.colorImages -ne $capture.frameQueueSize) { throw 'Expected a private color target per frame slot' }
             } elseif ($capture.requestedSwapchainImages -lt 1 -or $capture.swapchainImages -lt $capture.requestedSwapchainImages -or
                     $capture.requestedSwapchainImages -lt $imageCount) {
                 throw "Swapchain experiment unavailable: requested $($capture.requestedSwapchainImages), actual $($capture.swapchainImages)"
@@ -608,6 +623,10 @@ try {
         shaderOptimization = $ShaderOptimization.IsPresent
         overlayLifecycle = $OverlayLifecycle.IsPresent
         backend = $Backend
+        width = $Width
+        height = $Height
+        gpuDevice = if ($Backend -eq 'vulkan') { $Device } else { $null }
+        gpuName = $GpuName
         frameLimit = $FrameLimit
         frames = $Frames
         jfr = $Jfr.IsPresent

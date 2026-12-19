@@ -104,9 +104,13 @@ public abstract class AbstractBlockRenderContext extends AbstractRenderContext {
 	}
 
 	public void prepareForBlock(BlockState blockState, BlockPos blockPos, boolean modelAo) {
+		prepareForBlock(blockState, blockPos, modelAo, ChunkSectionLayer.fromRenderType(ItemBlockRenderTypes.getChunkRenderType(blockState)));
+	}
+
+	protected void prepareForBlock(BlockState blockState, BlockPos blockPos, boolean modelAo, ChunkSectionLayer layer) {
 		this.blockPos = blockPos;
 		this.blockState = blockState;
-		this.defaultLayer = ChunkSectionLayer.fromRenderType(ItemBlockRenderTypes.getChunkRenderType(blockState));
+		this.defaultLayer = layer;
 
 		this.useAO = Minecraft.useAmbientOcclusion();
 		this.defaultAO = this.useAO && modelAo && blockState.getLightEmission() == 0;

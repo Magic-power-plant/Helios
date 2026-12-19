@@ -7,6 +7,7 @@ import me.jellysquid.mods.sodium.client.gui.SodiumGameOptions;
 import net.minecraftforge.fml.loading.FMLPaths;
 import net.vulkanmod.Initializer;
 import net.vulkanmod.config.Config;
+import net.vulkanmod.config.SharedRenderSettings;
 import org.jetbrains.annotations.Nullable;
 
 import java.io.Reader;
@@ -97,7 +98,7 @@ final class EmbeddiumSharedSettings {
         options.performance.chunkBuilderThreads = config.builderThreads;
         options.performance.useBlockFaceCulling = config.backFaceCulling;
         options.performance.useEntityCulling = config.entityCulling;
-        options.advanced.cpuRenderAheadLimit = config.frameQueueSize;
+        options.advanced.cpuRenderAheadLimit = SharedRenderSettings.frameQueueSize();
         try {
             options.writeChanges();
         } catch (Exception e) {

@@ -27,7 +27,8 @@ public class Config {
     public int device = -1;
 
     public int ambientOcclusion = 1;
-    public int frameQueueSize = 2;
+    /** Zero lets the renderer choose the number of frames in flight for the selected device. */
+    public int frameQueueSize = 0;
     /** Zero selects the surface default. Positive choices request a minimum where supported. */
     private static final List<Integer> SWAPCHAIN_IMAGE_COUNTS = List.of(0, 4, 6);
     public int swapchainImages = 0;
@@ -89,6 +90,10 @@ public class Config {
                     root = JsonParser.parseString(root.getAsString());
                 }
                 config = GSON.fromJson(root, Config.class);
+                if (config != null && config.frameQueueSize != 0) {
+                    config.frameQueueSize = Math.max(SharedRenderSettings.MIN_FRAME_QUEUE,
+                            Math.min(SharedRenderSettings.MAX_FRAME_QUEUE, config.frameQueueSize));
+                }
                 if (config != null && !SWAPCHAIN_IMAGE_COUNTS.contains(config.swapchainImages)) {
                     config.swapchainImages = 0;
                 }

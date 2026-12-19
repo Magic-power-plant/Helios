@@ -5,11 +5,14 @@ allprojects {
         def repeat = project.findProperty('embeddiumBaselineRepeat')
         def frameLimit = project.findProperty('embeddiumBaselineFrameLimit') ?: '240'
         def frames = project.findProperty('embeddiumBaselineFrames') ?: '720'
+        def width = (project.findProperty('baselineWidth') ?: '960').toInteger()
+        def height = (project.findProperty('baselineHeight') ?: '540').toInteger()
         def distance = (project.findProperty('baselineDistance') ?: '6').toInteger()
         def jfr = (project.findProperty('embeddiumBaselineJfr') ?: 'false').toString().toLowerCase()
         def gpuTiming = (project.findProperty('embeddiumBaselineGpuTiming') ?: 'false').toBoolean()
         if (!(run ==~ /[A-Za-z0-9_-]+/) || !(repeat ==~ /[0-9]+/) || !(frameLimit ==~ /[0-9]+/) ||
-                !(frames ==~ /[0-9]+/) || !(jfr in ['true', 'false'])) {
+                !(frames ==~ /[0-9]+/) || !(jfr in ['true', 'false']) ||
+                width < 320 || width > 7680 || height < 240 || height > 4320) {
             throw new GradleException('Specify embeddiumBaselineRun, embeddiumBaselineRepeat, frameLimit, frames and jfr')
         }
 
@@ -50,7 +53,7 @@ allprojects {
                 '--assetIndex', '{asset_index}', '--assetsDir', '{assets_root}', '--gameDir', '.',
                 '--fml.forgeVersion', project.forge_version, '--fml.mcVersion', project.minecraft_version,
                 '--fml.forgeGroup', 'net.minecraftforge', '--fml.mcpVersion', '20230612.114412',
-                '--width', '960', '--height', '540', '--username', 'Baseline'
+                '--width', width.toString(), '--height', height.toString(), '--username', 'Baseline'
         def baselineMod = client.mods.create('embeddium_baseline')
         baselineMod.source(probe)
         [
