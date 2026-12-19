@@ -69,6 +69,13 @@ public class ResettableQueue<T> implements Iterable<T> {
         this.position = 0;
     }
 
+    /** Keep a consumed prefix and its pending BFS layer, dropping all later entries. */
+    public void resume(int consumed, int retained) {
+        if (consumed < 0 || consumed > retained || retained > limit) throw new IndexOutOfBoundsException();
+        position = consumed;
+        limit = retained;
+    }
+
     public T get(int i) {
         return this.queue[i];
     }

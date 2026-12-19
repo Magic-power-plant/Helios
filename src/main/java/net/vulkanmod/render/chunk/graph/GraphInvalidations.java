@@ -8,12 +8,14 @@ import java.util.Arrays;
 public final class GraphInvalidations {
     public enum Reason {
         TRANSLATION, ROTATION, PROJECTION, CULL_MODE, DIRTY, EXTERNAL, RESET,
-        FULL_RESULT, TOPOLOGY, BLOCK_ENTITIES, DRAW_DATA, TRANSPARENT_INDEX, REJECTED, NEIGHBOUR_RETRY;
+        FULL_RESULT, TOPOLOGY, BLOCK_ENTITIES, DRAW_DATA, TRANSPARENT_INDEX, REJECTED, NEIGHBOUR_RETRY,
+        CAMERA_SECTION;
 
         public final int bit = 1 << ordinal();
     }
 
-    private static final int TRAVERSAL = Reason.TRANSLATION.bit | Reason.ROTATION.bit | Reason.PROJECTION.bit
+    private static final int VIEW = Reason.TRANSLATION.bit | Reason.ROTATION.bit | Reason.PROJECTION.bit;
+    private static final int TRAVERSAL = VIEW | Reason.CAMERA_SECTION.bit
             | Reason.CULL_MODE.bit | Reason.EXTERNAL.bit | Reason.RESET.bit | Reason.TOPOLOGY.bit
             | Reason.BLOCK_ENTITIES.bit;
     private static final int CONSERVATIVE = TRAVERSAL | Reason.DIRTY.bit | Reason.FULL_RESULT.bit
@@ -34,6 +36,11 @@ public final class GraphInvalidations {
 
     public boolean needsTraversal() {
         return (pending & traversalMask) != 0;
+    }
+
+    public boolean canResume(boolean exactView) {
+        int eligible = exactView ? VIEW : Reason.TRANSLATION.bit;
+        return (pending & eligible) != 0 && (pending & traversalMask & ~eligible) == 0;
     }
 
     public boolean has(Reason reason) {

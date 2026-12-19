@@ -200,7 +200,13 @@ public class ChunkAreaManager {
 
     public void resetQueues() {
         for (ChunkArea chunkArea : this.chunkAreasArr) {
-            chunkArea.resetQueue();
+            chunkArea.resetQueue(DrawBuffers.MOVING_TERRAIN_CACHE);
+        }
+    }
+
+    public void finishQueues() {
+        if (DrawBuffers.MOVING_TERRAIN_CACHE) {
+            for (ChunkArea area : chunkAreasArr) area.sectionQueue.finishRewrite();
         }
     }
 

@@ -148,13 +148,8 @@ public class Drawer {
                 case SHORT -> IndexBuffer.IndexType.UINT16;
                 case INT -> IndexBuffer.IndexType.UINT32;
             };
-            IndexBuffer indexBuffer = new IndexBuffer(indexData.remaining(), MemoryTypes.HOST_MEM, vkIndexType);
-            indexBuffer.copyBuffer(indexData, indexData.remaining());
-            try {
-                drawIndexed(vertexBuffer, indexBuffer, indexCount);
-            } finally {
-                indexBuffer.scheduleFree();
-            }
+            IndexBuffer indexBuffer = appendIndices(indexData, indexCount, vkIndexType.size);
+            drawIndexed(vertexBuffer, indexBuffer, indexCount, vkIndexType.value);
         }
         else {
             AutoIndexBuffer autoIndexBuffer = getAutoIndexBuffer(mode, vertexCount);
@@ -169,6 +164,17 @@ public class Drawer {
                 draw(vertexBuffer, vertexCount);
             }
         }
+    }
+
+    // Both native and Minecraft draws append to the retired frame slot. Mixed element
+    // widths require a fresh aligned offset and an explicit type at bind time.
+    private IndexBuffer appendIndices(ByteBuffer data, int count, int width) {
+        int bytes = Math.multiplyExact(count, width);
+        if (bytes < 0 || bytes > data.remaining()) throw new IllegalArgumentException("Invalid index range");
+        IndexBuffer buffer = indexBuffers[currentFrame];
+        int offset = Math.toIntExact((buffer.getUsedBytes() + 3L) & ~3L);
+        buffer.copyBuffer(data, bytes, offset);
+        return buffer;
     }
 
     /**
@@ -214,20 +220,9 @@ public class Drawer {
         long vertexOffset = 0L;
         long vertexBufferId = 0L;
         if (totalBytes != 0) {
-            // Exactly one copy/growth decision for both streams: a later instance copy
-            // must never invalidate the VkBuffer captured for the vertex stream.
-            ByteBuffer combined = MemoryUtil.memAlloc(totalBytes);
-            try {
-                if (hasVertexBinding) combined.put(vertices.duplicate());
-                if (hasInstanceBinding) combined.put(instances.duplicate());
-                combined.flip();
-                int alignedOffset = Math.toIntExact((vertexBuffer.getUsedBytes() + 15L) & ~15L);
-                vertexBuffer.copyBuffer(combined, totalBytes, alignedOffset);
-                vertexOffset = vertexBuffer.getOffset();
-                vertexBufferId = vertexBuffer.getId();
-            } finally {
-                MemoryUtil.memFree(combined);
-            }
+            vertexOffset = vertexBuffer.appendStreams(hasVertexBinding ? vertices : null,
+                    hasInstanceBinding ? instances : null);
+            vertexBufferId = vertexBuffer.getId();
         }
         VkCommandBuffer commandBuffer = Renderer.getCommandBuffer();
         try (org.lwjgl.system.MemoryStack stack = org.lwjgl.system.MemoryStack.stackPush()) {
@@ -240,9 +235,7 @@ public class Drawer {
             }
         }
         if (indices != null) {
-            IndexBuffer indexBuffer = this.indexBuffers[this.currentFrame];
-            int alignedOffset = Math.toIntExact((indexBuffer.getUsedBytes() + 3L) & ~3L);
-            indexBuffer.copyBuffer(indices.duplicate(), Math.multiplyExact(indexCount, indexSize), alignedOffset);
+            IndexBuffer indexBuffer = appendIndices(indices, indexCount, indexSize);
             bindIndexBuffer(commandBuffer, indexBuffer, indexType);
         }
         net.vulkanmod.dev.PerformanceProbe.count(net.vulkanmod.dev.PerformanceProbe.Count.DRAWS);
@@ -309,7 +302,7 @@ public class Drawer {
     }
 
     public void bindIndexBuffer(VkCommandBuffer commandBuffer, Buffer indexBuffer, int indexType) {
-        vkCmdBindIndexBuffer(commandBuffer, indexBuffer.getId(), indexBuffer.getOffset(), indexType);
+        Renderer.bindIndexBuffer(commandBuffer, indexBuffer.getId(), indexBuffer.getOffset(), indexType);
     }
 
     public void cleanUpResources() {

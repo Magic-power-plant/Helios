@@ -795,7 +795,7 @@ public class VkCommandEncoder implements CommandEncoder {
                     case INT -> VK_INDEX_TYPE_UINT32;
                 };
 
-                VK11.vkCmdBindIndexBuffer(vkCommandBuffer, indexBuffer.buffer.getId(), 0, vkIndexType);
+                Renderer.bindIndexBuffer(vkCommandBuffer, indexBuffer.buffer.getId(), 0, vkIndexType);
                 net.vulkanmod.dev.PerformanceProbe.count(net.vulkanmod.dev.PerformanceProbe.Count.DRAWS);
                 { net.vulkanmod.dev.PerformanceProbe.Cpu phase4DrawScope = net.vulkanmod.dev.PerformanceProbe.drawScope(); long commandStart = net.vulkanmod.dev.PerformanceProbe.start(phase4DrawScope);
                 try { if (Renderer.isDrawReady()) VK11.vkCmdDrawIndexed(vkCommandBuffer, vertexCount, instanceCount, firstIndex, vertexOffset, 0); }
@@ -805,7 +805,7 @@ public class VkCommandEncoder implements CommandEncoder {
                 var autoIndexBuffer = Renderer.getDrawer().getAutoIndexBuffer(RenderPipelineCompat.vertexFormatMode(renderPipeline), vertexCount);
                 if (autoIndexBuffer != null) {
                     int indexCount = autoIndexBuffer.getIndexCount(vertexCount);
-                    VK11.vkCmdBindIndexBuffer(vkCommandBuffer, autoIndexBuffer.getIndexBuffer().getId(), 0, autoIndexBuffer.getIndexBuffer().indexType.value);
+                    Renderer.bindIndexBuffer(vkCommandBuffer, autoIndexBuffer.getIndexBuffer().getId(), 0, autoIndexBuffer.getIndexBuffer().indexType.value);
                     net.vulkanmod.dev.PerformanceProbe.count(net.vulkanmod.dev.PerformanceProbe.Count.DRAWS);
                     { net.vulkanmod.dev.PerformanceProbe.Cpu phase4DrawScope = net.vulkanmod.dev.PerformanceProbe.drawScope(); long commandStart = net.vulkanmod.dev.PerformanceProbe.start(phase4DrawScope);
                     try { if (Renderer.isDrawReady()) VK11.vkCmdDrawIndexed(vkCommandBuffer, indexCount, instanceCount, firstIndex, vertexOffset, 0); }

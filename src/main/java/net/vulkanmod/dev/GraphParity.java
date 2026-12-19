@@ -7,8 +7,8 @@ import net.vulkanmod.render.chunk.RenderSection;
 import net.vulkanmod.render.chunk.graph.SectionGraph;
 import net.vulkanmod.render.vertex.TerrainRenderType;
 
-import java.util.HashSet;
-import java.util.Set;
+import java.util.ArrayList;
+import java.util.List;
 
 /** Diagnostic run only. A forced traversal replaces the reused lists for the rest of this frame. */
 public final class GraphParity {
@@ -18,20 +18,35 @@ public final class GraphParity {
 
     public static void verify(SectionGraph graph, Camera camera, Frustum frustum, boolean smartCull) {
         if (!PerformanceProbe.settledSample()) return;
-        Set<Entry> actual = snapshot(graph);
+        List<Entry> actual = snapshot(graph);
         graph.update(camera, frustum, smartCull);
-        Set<Entry> expected = snapshot(graph);
+        compare(graph, actual);
+    }
+
+    public static void verifyPrepared(SectionGraph graph, Camera camera, boolean smartCull) {
+        if (!PerformanceProbe.settledSample()) return;
+        List<Entry> actual = snapshot(graph);
+        graph.rebuildPrepared(camera, smartCull);
+        compare(graph, actual);
+    }
+
+    private static void compare(SectionGraph graph, List<Entry> actual) {
+        List<Entry> expected = snapshot(graph);
         PerformanceProbe.count(PerformanceProbe.Count.GRAPH_PARITY_CHECKS);
         if (!actual.equals(expected)) {
-            Set<Entry> missing = new HashSet<>(expected);
-            missing.removeAll(actual);
-            actual.removeAll(expected);
-            throw new AssertionError("Section graph mismatch, missing=" + missing + " extra=" + actual);
+            int i = 0;
+            while (i < Math.min(actual.size(), expected.size()) && actual.get(i).equals(expected.get(i))) i++;
+            throw new AssertionError("Section graph mismatch at " + i + ", actual="
+                    + (i < actual.size() ? actual.get(i) : "end") + ", expected="
+                    + (i < expected.size() ? expected.get(i) : "end"));
         }
     }
 
-    private static Set<Entry> snapshot(SectionGraph graph) {
-        Set<Entry> entries = new HashSet<>();
+    private static List<Entry> snapshot(SectionGraph graph) {
+        List<Entry> entries = new ArrayList<>();
+        for (RenderSection section : graph.getSectionQueue()) {
+            entries.add(new Entry(origin(section), section.visibleIn(graph.getLastFrame()) ? "accepted" : "rejected", 0));
+        }
         for (var areas = graph.getChunkAreaQueue().iterator(); areas.hasNext();) {
             var area = areas.next();
             for (RenderSection section : area.sectionQueue) {

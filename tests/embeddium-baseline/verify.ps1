@@ -2,6 +2,9 @@ param(
     [Parameter(Mandatory)][string]$Root,
     [int]$FrameLimit = 240,
     [int]$Frames = 720,
+    [int]$RenderDistance = 6,
+    [switch]$SweepCamera,
+    [switch]$ShowHud,
     [string]$Jfr = 'False',
     [switch]$GpuTiming
 )
@@ -17,7 +20,8 @@ foreach ($forbidden in 'vulkanmod', 'ldlib', 'mixinsquared') {
 }
 if ($capture.mods.mixinextras -ne '0.3.5') { throw "Unexpected MixinExtras version: $($capture.mods.mixinextras)" }
 if ($capture.embeddiumMixins -match '(?im)^mixin\.[^=]+=false\s*$') { throw 'Embeddium renderer mixins are disabled' }
-if (($capture.resolution -join 'x') -ne '960x540' -or $capture.distance -ne 6 -or
+if (($capture.resolution -join 'x') -ne '960x540' -or $capture.distance -ne $RenderDistance -or
+    $capture.sweepCamera -ne $SweepCamera.IsPresent -or $capture.showHud -ne $ShowHud.IsPresent -or
     $capture.simulationDistance -ne 5 -or $capture.fov -ne 70 -or $capture.frameLimit -ne $FrameLimit -or $capture.vsync) {
     throw 'Unexpected render settings'
 }

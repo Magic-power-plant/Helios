@@ -11,6 +11,7 @@ public class StaticQueue<T> implements Iterable<T> {
     int limit = 0;
     final int capacity;
     private long revision;
+    private int previousSize = -1;
 
     public StaticQueue() {
         this(1024);
@@ -35,8 +36,20 @@ public class StaticQueue<T> implements Iterable<T> {
     }
 
     public void add(T t) {
+        if (limit >= previousSize || queue[limit] != t) revision++;
         this.queue[this.limit++] = t;
-        revision++;
+    }
+
+    /** Compare the next complete publication in place, including order and a shorter tail. */
+    public void beginRewrite() {
+        if (previousSize >= 0) clear();
+        previousSize = limit;
+        position = limit = 0;
+    }
+
+    public void finishRewrite() {
+        if (limit < previousSize) revision++;
+        previousSize = -1;
     }
 
     public long revision() {
@@ -48,6 +61,7 @@ public class StaticQueue<T> implements Iterable<T> {
     }
 
     public void clear() {
+        previousSize = -1;
         revision++;
         this.position = 0;
         this.limit = 0;

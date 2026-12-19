@@ -126,6 +126,9 @@ public class Renderer {
     private net.vulkanmod.integration.opengl.GlSmallState.Snapshot boundSmallState;
     private final DescriptorDrawGate descriptorDrawGate = new DescriptorDrawGate();
     private final DescriptorBindCache graphicsDescriptors = new DescriptorBindCache();
+    private long boundIndexBuffer;
+    private long boundIndexOffset;
+    private int boundIndexType;
 
     private long lastReadyDrawVersion = Long.MIN_VALUE;
     private Pipeline lastReadyDrawPipeline;
@@ -625,6 +628,7 @@ public class Renderer {
 
         recordingCmds = true;
         graphicsDescriptors.reset();
+        boundIndexBuffer = 0;
         submissionSerial++;
         net.vulkanmod.dev.PerformanceProbe.gpuBegin(commandBuffer, currentFrame);
         // Pass startup may already draw; initialize the new command buffer first.
@@ -1341,6 +1345,19 @@ public class Renderer {
         addUsedPipeline(pipeline);
     
         } finally { net.vulkanmod.dev.PerformanceProbe.stop(net.vulkanmod.dev.PerformanceProbe.Cpu.ENTITY_PIPELINE, phase4EntityPipeline); net.vulkanmod.dev.PerformanceProbe.leaveBindingProgram(phase4PreviousProgram); }
+    }
+
+    /** Index binding belongs to a recording, including restarts within the same frame slot. */
+    public static void bindIndexBuffer(VkCommandBuffer commands, long buffer, long offset, int type) {
+        Renderer renderer = INSTANCE;
+        if (renderer != null && renderer.recordingCmds && commands == renderer.currentCmdBuffer) {
+            if (buffer == renderer.boundIndexBuffer && offset == renderer.boundIndexOffset
+                    && type == renderer.boundIndexType && buffer != 0) return;
+            renderer.boundIndexBuffer = buffer;
+            renderer.boundIndexOffset = offset;
+            renderer.boundIndexType = type;
+        }
+        vkCmdBindIndexBuffer(commands, buffer, offset, type);
     }
 
     public DescriptorBindCache graphicsDescriptors(VkCommandBuffer commandBuffer) {

@@ -5,6 +5,7 @@ allprojects {
         def repeat = project.findProperty('embeddiumBaselineRepeat')
         def frameLimit = project.findProperty('embeddiumBaselineFrameLimit') ?: '240'
         def frames = project.findProperty('embeddiumBaselineFrames') ?: '720'
+        def distance = (project.findProperty('baselineDistance') ?: '6').toInteger()
         def jfr = (project.findProperty('embeddiumBaselineJfr') ?: 'false').toString().toLowerCase()
         def gpuTiming = (project.findProperty('embeddiumBaselineGpuTiming') ?: 'false').toBoolean()
         if (!(run ==~ /[A-Za-z0-9_-]+/) || !(repeat ==~ /[0-9]+/) || !(frameLimit ==~ /[0-9]+/) ||
@@ -56,6 +57,10 @@ allprojects {
                 'embeddium.baseline.directory': directory.absolutePath,
                 'embeddium.baseline.warmup': 240,
                 'embeddium.baseline.frames': frames,
+                'embeddium.baseline.statistics': project.findProperty('pipelineStatistics') ?: 'false',
+                'embeddium.baseline.distance': distance,
+                'embeddium.baseline.sweep': project.findProperty('baselineSweep') ?: 'false',
+                'embeddium.baseline.hud': project.findProperty('baselineHud') ?: 'false',
                 'embeddium.baseline.frameLimit': frameLimit,
                 'embeddium.baseline.jfr': jfr,
                 'embeddium.baseline.gpuTiming': gpuTiming.toString()
@@ -79,7 +84,7 @@ allprojects {
 onboardAccessibility:false
 pauseOnLostFocus:false
 tutorialStep:none
-renderDistance:6
+renderDistance:${distance}
 simulationDistance:5
 guiScale:2
 enableVsync:false

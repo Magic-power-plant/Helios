@@ -17,6 +17,26 @@ import static org.junit.jupiter.api.Assertions.*;
 class OrderedSideCullingTest {
     private static final int QUAD = 64;
 
+    @Test
+    void bandCacheMatchesNeighbourMasksAtEveryThreshold() {
+        for (int origin : new int[]{-32, -16, 0, 16}) {
+            for (int plane = origin; plane <= origin + 16; plane += 4) {
+                for (double margin : new double[]{-0.125, 0.125}) {
+                    double at = plane + margin;
+                    if (at < origin || at >= origin + 16) continue;
+                    for (double near : new double[]{Math.nextDown(at), Math.nextUp(at), at + 0.01}) {
+                        boolean same = true;
+                        for (int x = origin - 48; x <= origin + 48; x += 16) {
+                            same &= OrderedSideCulling.bandMask(at, 0, 0, x, 0, 0)
+                                    == OrderedSideCulling.bandMask(near, 0, 0, x, 0, 0);
+                        }
+                        assertEquals(same, OrderedSideCulling.sameAxis(at, near, origin, true));
+                    }
+                }
+            }
+        }
+    }
+
     private static OrderedSideCulling classify(ByteBuffer vertices) {
         return classify(vertices, false);
     }

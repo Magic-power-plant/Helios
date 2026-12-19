@@ -35,8 +35,20 @@ public class Config {
 
     public boolean backFaceCulling = true;
     public boolean textureAnimations = true;
+    public boolean particlePacked = false;
     /** VulkanMod's shared settings have been copied into Embeddium's once (see SharedRenderSettings). */
     public boolean embeddiumSettingsImported = false;
+
+    private static final String PARTICLE_OVERRIDE = System.getProperty("vulkanmod.particlePacked");
+    private static final boolean PACKED_OVERRIDE = Boolean.parseBoolean(PARTICLE_OVERRIDE);
+
+    public boolean usePackedParticles() {
+        return particlePackingOverridden() ? PACKED_OVERRIDE : particlePacked;
+    }
+
+    public static boolean particlePackingOverridden() {
+        return PARTICLE_OVERRIDE != null;
+    }
 
     public void write() {
 

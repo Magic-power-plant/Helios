@@ -28,6 +28,11 @@ allprojects {
             client.property('vulkanmod.debug.overlayMetrics', 'true')
         }
         def variant = project.findProperty('rendererExperiment') ?: 'off'
+        if ((project.findProperty('sceneProfile') ?: 'false').toBoolean()) {
+            client.args '--mixin.config', 'helios.scenes.mixins.json'
+            client.property('helios.baseline.sceneProfile', 'true')
+            client.property('helios.baseline.shaderOptimization', project.findProperty('shaderOptimization') ?: 'false')
+        }
         if (variant != 'off') {
             if (!(variant in ['control', 'reuse', 'packed', 'candidate']) || !detail || backend != 'vulkan') {
                 throw new GradleException('Renderer experiments require Vulkan and terrainProfile')
@@ -35,8 +40,10 @@ allprojects {
             client.args '--mixin.config', 'helios.experiments.mixins.json'
             client.property('helios.baseline.experiment', variant)
             client.property('helios.baseline.particlesOnly', project.findProperty('particlesOnly') ?: 'false')
+            def dynamicParticles = (project.findProperty('dynamicParticles') ?: 'false').toBoolean()
+            client.property('helios.baseline.dynamicParticles', dynamicParticles.toString())
             client.property('vulkanmod.particleReuse', (variant in ['reuse', 'candidate']).toString())
-            client.property('vulkanmod.particlePacked', (variant in ['packed', 'candidate']).toString())
+            if (!dynamicParticles) client.property('vulkanmod.particlePacked', (variant in ['packed', 'candidate']).toString())
             client.property('vulkanmod.performance.cloudLod', (variant == 'candidate').toString())
         }
         client.workingDirectory = directory
@@ -51,12 +58,20 @@ allprojects {
                 'vulkanmod.syncValidation': validation,
                 'vulkanmod.gpuChunkCulling': project.findProperty('gpuChunkCulling') ?: 'false',
                 'vulkanmod.cpuIndirect': project.findProperty('cpuIndirect') ?: 'false',
+                'vulkanmod.cutoutVertexFog': project.findProperty('cutoutVertexFog') ?: 'false',
+                'vulkanmod.cutoutSharedFog': project.findProperty('cutoutSharedFog') ?: 'false',
+                'vulkanmod.graphProjection': project.findProperty('graphProjection') ?: 'false',
+                'vulkanmod.exactTerrainView': project.findProperty('exactTerrainView') ?: 'false',
+                'vulkanmod.movingTerrainCache': project.findProperty('movingTerrainCache') ?: 'false',
+                'helios.baseline.move': project.findProperty('baselineMove') ?: 'false',
                 'vulkanmod.sectionScheduling': project.findProperty('sectionScheduling') ?: 'false',
+                'vulkanmod.sectionApplyBudget': project.findProperty('sectionApplyBudget') ?: 'false',
                 'vulkanmod.asyncSectionUploads': project.findProperty('asyncSectionUploads') ?: 'false',
                 'vulkanmod.staticMeshes': project.findProperty('staticMeshes') ?: 'false',
                 'helios.baseline.chestGrid': project.findProperty('chestGrid') ?: 'false',
                 'helios.baseline.queueStress': project.findProperty('queueStress') ?: 'false',
                 'helios.baseline.frameSyncStress': project.findProperty('frameSyncStress') ?: 'false',
+                'helios.baseline.worldSwitchStress': project.findProperty('worldSwitchStress') ?: 'false',
                 'vulkanmod.sectionGraphReuse': project.findProperty('graphReuse') ?: 'false',
                 'vulkanmod.verifySectionGraph': project.findProperty('graphVerify') ?: 'false',
                 'helios.baseline.graphStress': project.findProperty('graphStress') ?: 'false',
@@ -71,6 +86,7 @@ allprojects {
                 'vulkanmod.devPerformanceDir': directory.absolutePath,
                 'helios.baseline.distance': distance,
                 'helios.baseline.sweep': project.findProperty('baselineSweep') ?: 'false',
+                'helios.baseline.hud': project.findProperty('baselineHud') ?: 'false',
                 'vulkanmod.glRedirect.diagnostics': false,
                 'helios.baseline.directory': directory.absolutePath,
                 'helios.baseline.backend': backend,

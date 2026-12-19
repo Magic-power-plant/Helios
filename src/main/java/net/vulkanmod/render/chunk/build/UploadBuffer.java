@@ -1,6 +1,7 @@
 package net.vulkanmod.render.chunk.build;
 
 import net.vulkanmod.render.chunk.cull.QuadFacing;
+import net.vulkanmod.render.chunk.cull.TerrainBounds;
 import net.vulkanmod.render.chunk.util.BufferUtil;
 import net.vulkanmod.render.vertex.TerrainBuilder;
 import net.vulkanmod.render.vertex.TerrainGeometryEncoding;
@@ -12,6 +13,7 @@ public class UploadBuffer {
     public final int indexCount;
     public final boolean autoIndices;
     public final boolean indexOnly;
+    public final TerrainBounds bounds;
     private final int vertexSize;
     private final TerrainGeometryEncoding geometryEncoding;
     private final ByteBuffer[] vertexBuffers;
@@ -42,6 +44,8 @@ public class UploadBuffer {
             this.vertexBuffers = null;
         }
 
+        // Run on the builder thread while the compact vertices are still cache hot.
+        this.bounds = indexOnly ? null : TerrainBounds.measure(vertexBuffers, geometryEncoding);
         if (!drawState.sequentialIndex()) {
             this.indexBuffer = BufferUtil.clone(terrainBuilder.getIndexBuffer());
         }

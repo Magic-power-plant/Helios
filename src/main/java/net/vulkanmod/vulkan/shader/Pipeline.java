@@ -356,7 +356,8 @@ public abstract class Pipeline {
             this(vertexFormat, null, path);
         }
 
-        private Builder(VertexFormat vertexFormat, VertexInputLayout vertexInputLayout, String path) {
+        /** Keep the logical writer format when a shader decodes the same bytes through a native layout. */
+        public Builder(VertexFormat vertexFormat, VertexInputLayout vertexInputLayout, String path) {
             this.vertexFormat = vertexFormat;
             this.vertexInputLayout = vertexInputLayout;
             this.shaderPath = path;

@@ -4,12 +4,15 @@ import com.google.gson.GsonBuilder;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.Screenshot;
 import net.minecraft.client.gui.screens.TitleScreen;
+import net.minecraft.client.player.RemotePlayer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.world.level.GameRules;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.levelgen.WorldOptions;
 import net.minecraft.world.level.levelgen.presets.WorldPresets;
+import net.minecraft.world.level.storage.LevelResource;
 import net.minecraft.world.phys.Vec3;
 import net.minecraftforge.api.distmarker.Dist;
 import net.minecraftforge.client.event.RenderLevelStageEvent;
@@ -20,7 +23,10 @@ import net.minecraftforge.fml.common.Mod;
 import net.minecraftforge.forgespi.language.IModInfo;
 import net.vulkanmod.backend.BackendSelection;
 import net.vulkanmod.dev.PerformanceProbe;
+import net.vulkanmod.render.chunk.WorldRenderer;
+import net.vulkanmod.render.chunk.buffer.UploadManager;
 import net.vulkanmod.render.chunk.build.task.RecycledSectionTrial;
+import net.vulkanmod.render.chunk.build.task.TaskDispatcher;
 import net.vulkanmod.vulkan.Renderer;
 import net.vulkanmod.vulkan.device.DeviceManager;
 import net.vulkanmod.vulkan.util.ScreenshotUtil;
@@ -42,19 +48,24 @@ import java.util.TreeMap;
 
 @Mod.EventBusSubscriber(modid = "vulkanmod", value = Dist.CLIENT)
 public final class HeliosBaseline {
-    private enum Phase { TITLE, LOAD, SETTLE, MEASURE, DRAIN, LIFECYCLE, DONE }
+    private enum Phase { TITLE, LOAD, SETTLE, MEASURE, DRAIN, WAIT_TITLE, LOAD_SECOND, WAIT_TERRAIN, LIFECYCLE, SCENES, DONE }
+    private static SceneProfile scenes;
     private static OverlayLifecycle lifecycle;
 
     private static final Logger LOGGER = LogManager.getLogger("HeliosBaseline");
     private static final String WORLD = "Baseline";
+    private static final String SECOND_WORLD = "BaselineSecond";
     private static final Path ROOT = Path.of(System.getProperty("helios.baseline.directory"));
     private static final String BACKEND = System.getProperty("helios.baseline.backend", "vulkan");
     private static final int WARMUP = Integer.getInteger("helios.baseline.warmup", 240);
     private static final int SAMPLES = Integer.getInteger("helios.baseline.frames", 720);
     private static final int FRAME_LIMIT = Integer.getInteger("helios.baseline.frameLimit", 240);
     private static final boolean SWEEP = Boolean.getBoolean("helios.baseline.sweep");
+    private static final boolean MOVE = Boolean.getBoolean("helios.baseline.move");
+    private static RemotePlayer movingCamera;
     private static final boolean QUEUE_STRESS = Boolean.getBoolean("helios.baseline.queueStress");
     private static final boolean FRAME_SYNC_STRESS = Boolean.getBoolean("helios.baseline.frameSyncStress");
+    private static final boolean WORLD_SWITCH_STRESS = Boolean.getBoolean("helios.baseline.worldSwitchStress");
     private static final boolean CHEST_GRID = Boolean.getBoolean("helios.baseline.chestGrid");
     private static final boolean GRAPH_STRESS = Boolean.getBoolean("helios.baseline.graphStress");
     private static final boolean EXPERIMENT = System.getProperty("helios.baseline.experiment") != null;
@@ -75,6 +86,9 @@ public final class HeliosBaseline {
     private static long previousFrame;
     private static long previousCpu;
     private static long previousAllocation;
+    private static long readbackGeneration;
+    private static boolean visitedNether;
+    private static Thread firstServerThread;
     private static int frame;
     private static int ticks;
 
@@ -111,6 +125,7 @@ public final class HeliosBaseline {
             case TITLE -> {
                 if (!(mc.screen instanceof TitleScreen)) return;
                 validateLaunch(mc);
+                if (Boolean.getBoolean("helios.baseline.sceneProfile")) scenes = new SceneProfile();
                 PresentMonMarkers.pid(ROOT);
                 if (EXPERIMENT) {
                     Files.writeString(ROOT.resolve("startup.json"), new GsonBuilder().setPrettyPrinting().create().toJson(AtlasTrial.finish()));
@@ -143,6 +158,7 @@ public final class HeliosBaseline {
             }
             case MEASURE -> {
                 if (FRAME_SYNC_STRESS && frame == WARMUP + 60) {
+                    readbackGeneration = Renderer.getCurrentSwapchainGeneration();
                     try (var image = ScreenshotUtil.takeScreenshot(Renderer.getInstance().getSwapChain())) {
                         image.writeToFile(output.resolve("readback.png"));
                     }
@@ -173,6 +189,41 @@ public final class HeliosBaseline {
             case DRAIN -> {
                 pinCamera(mc);
                 if (PerformanceProbe.complete()) finish(mc);
+            }
+            case WAIT_TITLE -> {
+                if (!(mc.screen instanceof TitleScreen) || mc.level != null || mc.player != null
+                        || firstServerThread.isAlive()) return;
+                if (WorldRenderer.getInstance() != null && WorldRenderer.getLevel() != null) return;
+                firstServerThread = null;
+                phase = Phase.LOAD_SECOND;
+                mc.createWorldOpenFlows().loadLevel(mc.screen, SECOND_WORLD);
+            }
+            case LOAD_SECOND -> {
+                if (mc.player == null || mc.level == null || mc.screen != null) return;
+                var save = mc.getSingleplayerServer().getWorldPath(LevelResource.ROOT);
+                if (!Files.isSameFile(save, ROOT.resolve("saves").resolve(SECOND_WORLD))) {
+                    throw new IllegalStateException("Unexpected second save: " + save);
+                }
+                prepareScene(mc);
+                phase = Phase.WAIT_TERRAIN;
+            }
+            case WAIT_TERRAIN -> {
+                if (mc.player == null || mc.level == null || mc.screen != null) return;
+                pinCamera(mc);
+                var renderer = WorldRenderer.getInstance();
+                if (renderer == null || WorldRenderer.getLevel() != mc.level || mc.level.dimension() != Level.OVERWORLD
+                        || renderer.getVisibleSectionsCount() == 0 || !renderer.isSectionCompiled(new BlockPos(-400, 109, 155))) return;
+                try (var image = ScreenshotUtil.takeScreenshot(Renderer.getInstance().getSwapChain())) {
+                    image.writeToFile(ROOT.resolve("switched.png"));
+                }
+                LOGGER.info("World switch passed save={} visibleSections={}", SECOND_WORLD, renderer.getVisibleSectionsCount());
+                startLifecycle(mc);
+            }
+            case SCENES -> {
+                if (scenes.tick(mc, ROOT)) {
+                    phase = Phase.DONE;
+                    mc.stop();
+                }
             }
             case LIFECYCLE -> {
                 if (lifecycle.tick(mc, ROOT)) {
@@ -217,6 +268,7 @@ public final class HeliosBaseline {
                 }
             }
             var player = server.getPlayerList().getPlayer(id);
+            if (scenes != null) player.setGameMode(net.minecraft.world.level.GameType.SURVIVAL);
             if (QUEUE_STRESS) player.setGameMode(net.minecraft.world.level.GameType.SPECTATOR);
             player.setDeltaMovement(Vec3.ZERO);
             player.teleportTo(world, -399.5, 110, 155.5, 0, 30);
@@ -224,7 +276,7 @@ public final class HeliosBaseline {
         for (var entity : com.google.common.collect.ImmutableList.copyOf(mc.level.entitiesForRendering())) {
             if (entity != mc.player) entity.discard();
         }
-        mc.options.hideGui = true;
+        mc.options.hideGui = !Boolean.getBoolean("helios.baseline.hud");
         mc.options.enableVsync().set(false);
         mc.options.framerateLimit().set(FRAME_LIMIT);
         mc.options.renderDistance().set(Integer.getInteger("helios.baseline.distance", 6));
@@ -233,7 +285,19 @@ public final class HeliosBaseline {
     }
 
     private static void pinCamera(Minecraft mc) {
+        if (MOVE) {
+            // Keep the server player fixed. One 720-frame cycle crosses both sides of x = -400.
+            if (movingCamera == null) {
+                movingCamera = new RemotePlayer(mc.level, mc.player.getGameProfile());
+            }
+            double x = -399.5 + 4 * Math.sin(frame * Math.PI / 360);
+            movingCamera.moveTo(x, 110, 155.5, 0, 30);
+            movingCamera.setOldPosAndRot();
+            movingCamera.yHeadRotO = movingCamera.yHeadRot = 0;
+            if (mc.getCameraEntity() != movingCamera) mc.setCameraEntity(movingCamera);
+        }
         mc.player.setYRot(SWEEP ? frame * 0.5f : 0);
+        if (SWEEP) mc.player.yRotO = mc.player.getYRot();
         if (GRAPH_STRESS) {
             int sample = frame - WARMUP;
             float yaw = sample >= 60 && sample < 120 ? 180 : 0;
@@ -247,6 +311,9 @@ public final class HeliosBaseline {
 
     // All edits and teleports target the disposable copy in this run's working directory.
     private static void stressQueue(Minecraft mc, int sample) {
+        if (WORLD_SWITCH_STRESS && mc.level.dimension() == Level.NETHER && WorldRenderer.getLevel() == mc.level) {
+            visitedNether = true;
+        }
         if (sample < 0 || sample > 1080 || sample % 12 != 0) return;
         var server = mc.getSingleplayerServer();
         var id = mc.player.getUUID();
@@ -255,7 +322,7 @@ public final class HeliosBaseline {
                 BlockPos pos = new BlockPos(-406 + i % 16, 109 + i / 16, 160);
                 mc.level.setBlock(pos, (sample % 24 == 0 ? Blocks.GLASS : Blocks.STONE).defaultBlockState(), 3);
             }
-            net.vulkanmod.render.chunk.WorldRenderer.getInstance().setSectionDirty(-25, 6, 10, true);
+            WorldRenderer.getInstance().setSectionDirty(-25, 6, 10, true);
             return;
         }
         if (sample > 600 && sample != 720 && sample != 840 && sample != 1080) return;
@@ -309,17 +376,38 @@ public final class HeliosBaseline {
         phase = Phase.DONE;
         if (trial != null) evidence.put("experiment", trial.result());
         evidence.put("queueStress", QUEUE_STRESS);
+        if (WORLD_SWITCH_STRESS) {
+            if (!net.vulkanmod.vulkan.Vulkan.SYNC_VALIDATION) throw new IllegalStateException("Sync validation disabled");
+            if (!visitedNether || mc.level.dimension() != Level.OVERWORLD || WorldRenderer.getLevel() != mc.level) {
+                throw new IllegalStateException("Missing client-side Nether round trip");
+            }
+            long generation = Renderer.getCurrentSwapchainGeneration();
+            if (generation <= readbackGeneration) throw new IllegalStateException("Swapchain was not rebuilt after readback");
+            evidence.put("netherRoundTrip", true);
+            evidence.put("readbackGeneration", readbackGeneration);
+            evidence.put("rebuiltGeneration", generation);
+        }
         evidence.put("chestGrid", CHEST_GRID);
         evidence.put("staticMeshes", Boolean.getBoolean("vulkanmod.staticMeshes"));
         evidence.put("cpuIndirect", Boolean.getBoolean("vulkanmod.cpuIndirect"));
+        evidence.put("cutoutVertexFog", Boolean.getBoolean("vulkanmod.cutoutVertexFog"));
+        evidence.put("cutoutSharedFog", Boolean.getBoolean("vulkanmod.cutoutSharedFog"));
+        evidence.put("graphProjection", Boolean.getBoolean("vulkanmod.graphProjection"));
+        evidence.put("exactTerrainView", Boolean.getBoolean("vulkanmod.exactTerrainView"));
+        evidence.put("movingTerrainCache", Boolean.getBoolean("vulkanmod.movingTerrainCache"));
+        evidence.put("moveCamera", MOVE);
         evidence.put("sectionScheduling", Boolean.getBoolean("vulkanmod.sectionScheduling"));
         evidence.put("gpuChunkCulling", Boolean.getBoolean("vulkanmod.gpuChunkCulling"));
         evidence.put("syncValidation", Boolean.getBoolean("vulkanmod.syncValidation"));
         evidence.put("sweepCamera", SWEEP);
+        evidence.put("showHud", !mc.options.hideGui);
         var camera = mc.gameRenderer.getMainCamera();
         boolean vulkan = BackendSelection.isVulkan();
         evidence.put("backend", vulkan ? "vulkan" : "opengl");
         if (vulkan) {
+            evidence.put("sectionBudgetNs", TaskDispatcher.SECTION_BUDGET_NS);
+            evidence.put("sectionBudgetBytes", TaskDispatcher.SECTION_BUDGET_BYTES);
+            evidence.put("asyncSectionUploads", UploadManager.ASYNC_SECTIONS);
             evidence.put("frameQueueSize", Renderer.getFramesNum());
             var swapchain = Renderer.getInstance().getSwapChain();
             evidence.put("presentMode", swapchain.getPresentModeName());
@@ -373,13 +461,25 @@ public final class HeliosBaseline {
                 return;
             }
         }
-        if (Boolean.getBoolean("helios.baseline.overlayLifecycle")) {
-            mc.options.hideGui = false;
-            lifecycle = new OverlayLifecycle();
-            phase = Phase.LIFECYCLE;
+        if (scenes != null) {
+            scenes.begin(mc);
+            phase = Phase.SCENES;
+        } else if (WORLD_SWITCH_STRESS) {
+            firstServerThread = mc.getSingleplayerServer().getRunningThread();
+            mc.level.disconnect();
+            mc.clearLevel(new TitleScreen());
+            phase = Phase.WAIT_TITLE;
+        } else if (Boolean.getBoolean("helios.baseline.overlayLifecycle")) {
+            startLifecycle(mc);
         } else {
             mc.stop();
         }
+    }
+
+    private static void startLifecycle(Minecraft mc) {
+        mc.options.hideGui = false;
+        lifecycle = new OverlayLifecycle();
+        phase = Phase.LIFECYCLE;
     }
 
     private static Map<String, Double> summarize(List<Sample> values) {

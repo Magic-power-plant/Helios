@@ -1,6 +1,7 @@
 package net.vulkanmod.render.chunk.frustum;
 
 import net.minecraft.world.phys.AABB;
+import net.vulkanmod.render.chunk.RenderSection;
 import net.vulkanmod.render.chunk.cull.ChunkCullingProtocol;
 import org.joml.FrustumIntersection;
 import org.joml.Matrix4f;
@@ -19,6 +20,10 @@ public class VFrustum {
 
     public Matrix4fc projection() {
         return projection;
+    }
+
+    public Matrix4fc viewProjection() {
+        return matrix;
     }
 
     public void snapshot(ChunkCullingProtocol.Frustum destination) {
@@ -64,6 +69,11 @@ public class VFrustum {
         float f4 = (float) (y2 - this.camY);
         float f5 = (float) (z2 - this.camZ);
         return this.intersectAab(f, f1, f2, f3, f4, f5);
+    }
+
+    public boolean testSection(RenderSection section) {
+        return testFrustum(section.xOffset, section.yOffset, section.zOffset,
+                section.xOffset + 16, section.yOffset + 16, section.zOffset + 16);
     }
 
     public boolean testFrustum(float x1, float y1, float z1, float x2, float y2, float z2) {

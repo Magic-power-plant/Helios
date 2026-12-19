@@ -42,7 +42,9 @@ public final class PerformanceProbe {
         MAIN_CLEAR_COMMANDS, OFFSCREEN_CLEAR_COMMANDS, IMAGE_READBACKS, TARGET_CLEARS_REUSED,
         OPAQUE_INDICES, TRANSLUCENT_INDICES, CPU_VISIBLE_RANGES,
         SIDE_INDEX_BYTES, SIDE_HITS, SIDE_UPDATES, SIDE_SKIPPED_INDICES,
-        DESCRIPTOR_BINDS_SKIPPED, ASYNC_SECTION_BATCHES }
+        DESCRIPTOR_BINDS_SKIPPED, ASYNC_SECTION_BATCHES,
+        GRAPH_VIEW_CHECKS, GRAPH_REUSED_SECTIONS, GRAPH_REUSED_VIEWS,
+        GRAPH_BOUNDARY_HITS, GRAPH_BOUNDARY_SKIPPED }
     private static final int WARMUP = Integer.getInteger("vulkanmod.performance.warmup", 240);
     private static final int SAMPLES = Integer.getInteger("vulkanmod.performance.frames", 720);
     private static final int QUERIES = 256;

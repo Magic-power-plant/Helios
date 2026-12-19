@@ -365,9 +365,19 @@ public abstract class Options {
                                 .setTooltip(Component.translatable("vulkanmod.options.backfaceCulling.tooltip"))
                                 .markSharedWithEmbeddium()),
                         vulkanOnly(createIndirectDrawOption()),
+                        vulkanOnly(createParticlePackingOption()),
                 })
         };
 
+    }
+
+    private static Option<Boolean> createParticlePackingOption() {
+        SwitchOption option = new SwitchOption(Component.translatable("vulkanmod.options.particlePacked"),
+                value -> config.particlePacked = value, config::usePackedParticles);
+        if (Config.particlePackingOverridden()) {
+            option.setUnavailable(Component.translatable("vulkanmod.options.particlePacked.override"));
+        }
+        return option.setTooltip(Component.translatable("vulkanmod.options.particlePacked.tooltip"));
     }
 
     private static Option<Boolean> createIndirectDrawOption() {

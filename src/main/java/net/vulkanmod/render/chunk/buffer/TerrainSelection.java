@@ -13,7 +13,19 @@ abstract class TerrainSelection {
 
     final boolean matches(StaticQueue<?> sections, long version, Vec3 camera) {
         return queue == sections && revision == sections.revision() && geometry == version
-                && view.x == camera.x && view.y == camera.y && view.z == camera.z;
+                && (view.x == camera.x && view.y == camera.y && view.z == camera.z
+                    || DrawBuffers.MOVING_TERRAIN_CACHE && sameSelection(view, camera));
+    }
+
+    abstract boolean sameSelection(Vec3 previous, Vec3 current);
+
+    // visibleFaces uses half-open, section-aligned intervals on all three axes.
+    static boolean sameSection(Vec3 a, Vec3 b) {
+        return section(a.x) == section(b.x) && section(a.y) == section(b.y) && section(a.z) == section(b.z);
+    }
+
+    private static int section(double coordinate) {
+        return (int) Math.floor(coordinate) >> 4;
     }
 
     final void capture(StaticQueue<?> sections, long version, Vec3 camera) {
@@ -26,6 +38,15 @@ abstract class TerrainSelection {
     static final class Sides extends TerrainSelection {
         int hits;
         long skippedIndices;
+
+        @Override
+        boolean sameSelection(Vec3 previous, Vec3 current) {
+            if (!sameSection(previous, current)) return false;
+            boolean banded = DrawBuffers.BANDED_CULLING;
+            return OrderedSideCulling.sameAxis(previous.x, current.x, section(previous.x) << 4, banded)
+                    && OrderedSideCulling.sameAxis(previous.z, current.z, section(previous.z) << 4, banded)
+                    && (!banded || OrderedSideCulling.sameAxis(previous.y, current.y, section(previous.y) << 4, true));
+        }
     }
 
     static final class Range extends TerrainSelection {
@@ -38,6 +59,12 @@ abstract class TerrainSelection {
         int count;
         int ranges;
         long indices;
+
+        @Override
+        boolean sameSelection(Vec3 previous, Vec3 current) {
+            // Side stream replacement advances geometryVersion before any range can match.
+            return sides || !directional || sameSection(previous, current);
+        }
 
         // Only the immediately preceding use of this retired slot proves that the
         // bytes survived. The current frame appends, so its prefix ends at offset.

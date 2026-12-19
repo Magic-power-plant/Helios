@@ -25,8 +25,12 @@ import java.util.IdentityHashMap;
 
 public class TaskDispatcher {
     private static final boolean SCHEDULING = Boolean.getBoolean("vulkanmod.sectionScheduling");
-    private static final long FRAME_NS = Math.max(1, Long.getLong("vulkanmod.sectionBudgetNs", 1_000_000L));
-    private static final long FRAME_BYTES = Math.max(1, Long.getLong("vulkanmod.sectionBudgetBytes", 2L << 20));
+    // Limit render-thread work independently of distance-based worker prioritization.
+    private static final boolean APPLY_BUDGET = SCHEDULING || Boolean.getBoolean("vulkanmod.sectionApplyBudget");
+    public static final long SECTION_BUDGET_NS = APPLY_BUDGET
+            ? Math.max(1, Long.getLong("vulkanmod.sectionBudgetNs", 1_000_000L)) : 0;
+    public static final long SECTION_BUDGET_BYTES = APPLY_BUDGET
+            ? Math.max(1, Long.getLong("vulkanmod.sectionBudgetBytes", 2L << 20)) : 0;
     private static final long HIGH_WATER = 32L << 20;
     private final ArrayDeque<CompileResult> compileResults = new ArrayDeque<>();
     private long backlogBytes;
@@ -145,7 +149,7 @@ public class TaskDispatcher {
 
     @Nullable
     private ChunkTask pollTask() {
-        if (SCHEDULING && (backlogBytes >= 2 * HIGH_WATER || compileResults.size() >= 4096)) return null;
+        if (APPLY_BUDGET && atBacklogLimit()) return null;
         long now = System.nanoTime();
         ChunkTask task = null;
         if (consecutiveHighPriority < HIGH_PRIORITY_BUDGET) {
@@ -194,12 +198,12 @@ public class TaskDispatcher {
 
     public void updateSections(GraphInvalidations changes) {
         long start = PerformanceProbe.start(PerformanceProbe.Cpu.SECTION_APPLY);
-        long deadline = System.nanoTime() + FRAME_NS;
+        long deadline = APPLY_BUDGET ? System.nanoTime() + SECTION_BUDGET_NS : 0;
         long bytes = 0;
         boolean first = true;
         try {
             recordBacklog();
-            while (first || !SCHEDULING || System.nanoTime() - deadline < 0) {
+            while (first || !APPLY_BUDGET || System.nanoTime() - deadline < 0) {
                 CompileResult result = takeResult(first, bytes);
                 if (result == null) break;
                 first = false;
@@ -216,7 +220,7 @@ public class TaskDispatcher {
                 }
             }
         } finally {
-            if (SCHEDULING && !first && System.nanoTime() - deadline >= 0 && hasResults()) {
+            if (APPLY_BUDGET && !first && System.nanoTime() - deadline >= 0 && hasResults()) {
                 PerformanceProbe.count(Count.TIME_BUDGET_STOPS);
             }
             PerformanceProbe.stop(PerformanceProbe.Cpu.SECTION_APPLY, start);
@@ -230,7 +234,7 @@ public class TaskDispatcher {
     private synchronized CompileResult takeResult(boolean first, long bytes) {
         CompileResult result = compileResults.peek();
         if (result == null) return null;
-        if (SCHEDULING && !first && result.bytes > FRAME_BYTES - bytes) {
+        if (APPLY_BUDGET && !first && result.bytes > SECTION_BUDGET_BYTES - bytes) {
             PerformanceProbe.count(Count.BYTE_BUDGET_STOPS);
             return null;
         }
@@ -252,7 +256,14 @@ public class TaskDispatcher {
         result.finish();
         compileResults.add(result);
         backlogBytes += result.bytes;
-        if (SCHEDULING && (backlogBytes >= HIGH_WATER || compileResults.size() >= 2048)) throttled = true;
+        if (SCHEDULING && (backlogBytes >= HIGH_WATER || compileResults.size() >= 2048)
+                || APPLY_BUDGET && atBacklogLimit()) {
+            throttled = true;
+        }
+    }
+
+    private boolean atBacklogLimit() {
+        return backlogBytes >= 2 * HIGH_WATER || compileResults.size() >= 4096;
     }
 
     private synchronized void recordBacklog() {

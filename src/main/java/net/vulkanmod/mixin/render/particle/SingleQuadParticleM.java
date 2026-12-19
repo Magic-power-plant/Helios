@@ -7,6 +7,7 @@ import net.minecraft.client.particle.Particle;
 import net.minecraft.client.particle.SingleQuadParticle;
 import net.minecraft.util.Mth;
 import net.minecraft.world.phys.Vec3;
+import net.vulkanmod.Initializer;
 import net.vulkanmod.dev.PerformanceProbe;
 import net.vulkanmod.dev.PerformanceProbe.Count;
 import net.vulkanmod.interfaces.ExtendedVertexBuilder;
@@ -24,7 +25,6 @@ import java.nio.ByteOrder;
 public abstract class SingleQuadParticleM extends Particle {
 
     @Unique private static final boolean vulkanmod$reuseCorner = Boolean.getBoolean("vulkanmod.particleReuse");
-    @Unique private static final boolean vulkanmod$packVertices = Boolean.getBoolean("vulkanmod.particlePacked");
 
     @Shadow public abstract float getQuadSize(float partialTick);
     @Shadow protected abstract float getU0();
@@ -83,7 +83,7 @@ public abstract class SingleQuadParticleM extends Particle {
 
     @Unique
     private static ExtendedVertexBuilder vulkanmod$particleWriter(VertexConsumer consumer) {
-        if (!vulkanmod$packVertices) {
+        if (!Initializer.CONFIG.usePackedParticles()) {
             PerformanceProbe.count(Count.PARTICLE_CHAINED);
         } else if (consumer.getClass() != BufferBuilder.class) {
             PerformanceProbe.count(Count.PARTICLE_CUSTOM_CONSUMER);

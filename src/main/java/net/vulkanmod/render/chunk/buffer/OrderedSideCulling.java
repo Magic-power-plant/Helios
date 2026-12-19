@@ -57,6 +57,21 @@ final class OrderedSideCulling extends SectionIndexStream {
         return side(cameraX, sectionX) | (side(cameraZ, sectionZ) << 2);
     }
 
+    /** Inside one section only its bands and the two adjacent margins can change. */
+    static boolean sameAxis(double previous, double current, int origin, boolean banded) {
+        if (previous == current) return true;
+        if (!banded) {
+            return side(previous, origin - 16) == side(current, origin - 16)
+                    && side(previous, origin + 16) == side(current, origin + 16);
+        }
+        // Use the same subtraction order as bandMask at floating-point boundaries.
+        for (int offset = -16; offset <= 16; offset += 16) {
+            int start = origin + offset;
+            if (axisMask(previous - start) != axisMask(current - start)) return false;
+        }
+        return true;
+    }
+
     private static int side(double camera, int origin) {
         if (camera < origin - MARGIN) return 1;
         if (camera > origin + 16 + MARGIN) return 2;

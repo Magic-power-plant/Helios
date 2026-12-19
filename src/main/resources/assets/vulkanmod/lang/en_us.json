@@ -37,6 +37,9 @@
   "vulkanmod.options.backfaceCulling.tooltip": "Culls not visible block faces on the CPU improving GPU performance. To prevent increased CPU overhead enable Indirect Draw.",
 
   "vulkanmod.options.indirectDraw": "Indirect Draw",
+  "vulkanmod.options.particlePacked": "Packed Particle Vertices",
+  "vulkanmod.options.particlePacked.tooltip": "Write standard particle vertices directly to reduce CPU time in particle-heavy scenes. Custom consumers and other formats use the regular writer.",
+  "vulkanmod.options.particlePacked.override": "Set by the -Dvulkanmod.particlePacked launch option.",
   "vulkanmod.options.indirectDraw.tooltip": "Reduces CPU overhead but might increases GPU overhead.",
 
   "vulkanmod.options.refreshRate": "Refresh Rate",

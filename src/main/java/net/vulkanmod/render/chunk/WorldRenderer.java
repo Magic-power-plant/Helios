@@ -47,6 +47,8 @@ import net.vulkanmod.render.chunk.build.task.TaskDispatcher;
 import net.vulkanmod.render.chunk.build.task.ChunkTask;
 import net.vulkanmod.render.chunk.graph.SectionGraph;
 import net.vulkanmod.render.chunk.cull.ChunkCuller;
+import net.vulkanmod.render.chunk.cull.TerrainView;
+import net.vulkanmod.render.vertex.TerrainGeometryEncoding;
 import net.vulkanmod.render.model.StaticMeshCache;
 import net.vulkanmod.config.SharedRenderSettings;
 import net.vulkanmod.vulkan.VulkanChunkCuller;
@@ -62,7 +64,6 @@ import net.vulkanmod.internal.terrain.TerrainSurfaceSemantics;
 import net.vulkanmod.vulkan.Renderer;
 import net.vulkanmod.vulkan.VRenderSystem;
 import net.vulkanmod.vulkan.memory.buffer.Buffer;
-import net.vulkanmod.vulkan.memory.buffer.IndexBuffer;
 import net.vulkanmod.vulkan.memory.buffer.IndirectBuffer;
 import net.vulkanmod.vulkan.memory.MemoryTypes;
 import net.vulkanmod.vulkan.shader.GraphicsPipeline;
@@ -107,16 +108,21 @@ public class WorldRenderer {
     private int lastCameraSectionX;
     private int lastCameraSectionY;
     private int lastCameraSectionZ;
-    private float lastCameraX;
-    private float lastCameraY;
-    private float lastCameraZ;
+    private double lastCameraX;
+    private double lastCameraY;
+    private double lastCameraZ;
     private float lastCamRotX;
     private float lastCamRotY;
 
     private SectionGrid sectionGrid;
 
     private SectionGraph sectionGraph;
+    private final TerrainView terrainView = new TerrainView();
+    private static final boolean FOG_OCCLUSION = Boolean.parseBoolean(System.getProperty("vulkanmod.fogOcclusion", "true"));
     private static final boolean REUSE_GRAPH = Boolean.getBoolean("vulkanmod.sectionGraphReuse");
+    private static final boolean GRAPH_PROJECTION = Boolean.parseBoolean(System.getProperty("vulkanmod.graphProjection", "true"));
+    private static final boolean EXACT_VIEW = Boolean.getBoolean("vulkanmod.exactTerrainView");
+    private final Matrix4f lastViewProjection = new Matrix4f();
     private final GraphInvalidations graphChanges = new GraphInvalidations(REUSE_GRAPH);
     private final Matrix4f lastProjection = new Matrix4f();
     private boolean lastSmartCull;
@@ -199,15 +205,16 @@ public class WorldRenderer {
         }
 
         mcProfiler.push("camera");
-        float cameraX = (float) cameraPos.x();
-        float cameraY = (float) cameraPos.y();
-        float cameraZ = (float) cameraPos.z();
+        double cameraX = cameraPos.x();
+        double cameraY = cameraPos.y();
+        double cameraZ = cameraPos.z();
         int sectionX = SectionPos.posToSectionCoord(cameraX);
         int sectionY = SectionPos.posToSectionCoord(cameraY);
         int sectionZ = SectionPos.posToSectionCoord(cameraZ);
 
         profiler.push("reposition");
         if (this.lastCameraSectionX != sectionX || this.lastCameraSectionY != sectionY || this.lastCameraSectionZ != sectionZ) {
+            graphChanges.request(Reason.CAMERA_SECTION);
             this.lastCameraSectionX = sectionX;
             this.lastCameraSectionY = sectionY;
             this.lastCameraSectionZ = sectionZ;
@@ -236,22 +243,30 @@ public class WorldRenderer {
 
         float d_xRot = Math.abs(camera.getXRot() - this.lastCamRotX);
         float d_yRot = Math.abs(camera.getYRot() - this.lastCamRotY);
-        if (d_xRot > 2.0f || d_yRot > 2.0f) graphChanges.request(Reason.ROTATION);
+        if (!EXACT_VIEW && (d_xRot > 2.0f || d_yRot > 2.0f)) graphChanges.request(Reason.ROTATION);
         if (cameraX != lastCameraX || cameraY != lastCameraY || cameraZ != lastCameraZ) {
             graphChanges.request(Reason.TRANSLATION);
         }
 
         if (!isCapturedFrustum) {
-            var projection = ((FrustumMixed) frustum).customFrustum().projection();
+            var viewFrustum = ((FrustumMixed) frustum).customFrustum();
+            var projection = viewFrustum.projection();
             if (!lastProjection.equals(projection)) graphChanges.request(Reason.PROJECTION);
+            if (EXACT_VIEW && !lastViewProjection.equals(viewFrustum.viewProjection())) {
+                graphChanges.request(Reason.ROTATION);
+            }
             boolean smartCull = sectionGraph.smartCull(camera, spectator);
             if (smartCull != lastSmartCull || lastCullingLimit != Initializer.CONFIG.advCulling) {
                 graphChanges.request(Reason.CULL_MODE);
             }
             boolean traverse = graphChanges.needsTraversal();
+            // During a continuous turn the frontier changes near the root. Keep the normal
+            // rotation threshold and full traversal unless measuring exact per-view updates.
+            boolean resume = GRAPH_PROJECTION && graphChanges.canResume(EXACT_VIEW);
             graphChanges.consume();
             if (traverse) {
                 lastProjection.set(projection);
+                if (EXACT_VIEW) lastViewProjection.set(viewFrustum.viewProjection());
                 lastSmartCull = smartCull;
                 lastCullingLimit = Initializer.CONFIG.advCulling;
                 this.lastCameraX = cameraX;
@@ -260,8 +275,9 @@ public class WorldRenderer {
                 this.lastCamRotX = camera.getXRot();
                 this.lastCamRotY = camera.getYRot();
 
-                this.sectionGraph.update(camera, frustum, smartCull);
+                this.sectionGraph.update(camera, frustum, smartCull, resume);
                 this.directDrawFrames = Math.max(this.directDrawFrames, 3);
+                if (GraphParity.ENABLED && resume) GraphParity.verifyPrepared(sectionGraph, camera, smartCull);
             } else if (GraphParity.ENABLED) {
                 GraphParity.verify(sectionGraph, camera, frustum, smartCull);
             }
@@ -491,6 +507,16 @@ public class WorldRenderer {
         VRenderSystem.applyMVP(modelView, projection);
         VRenderSystem.setPrimitiveTopologyGL(GL11.GL_TRIANGLES);
 
+        // Merged layers still delimit uploads and restore the GL state above. They have
+        // no geometry or descriptor consumers in the built-in renderer.
+        if (!allowedRenderTypes.contains(renderType) && PipelineManager.isBuiltinTerrainShader(pipeline)) {
+            if (renderType == TerrainRenderType.CUTOUT || renderType == TerrainRenderType.TRIPWIRE) {
+                indirectBuffers[Renderer.getCurrentFrame()].submitUploads();
+            }
+            mcProfiler.pop();
+            return;
+        }
+
         Renderer renderer = Renderer.getInstance();
         renderer.bindGraphicsPipeline(pipeline);
 
@@ -515,14 +541,15 @@ public class WorldRenderer {
 
         VTextureSelector.bindShaderTextures(pipeline);
 
-        IndexBuffer indexBuffer = Renderer.getDrawer().getQuadsIndexBuffer().getIndexBuffer();
-        Renderer.getDrawer().bindIndexBuffer(Renderer.getCommandBuffer(), indexBuffer, indexBuffer.indexType.value);
-
         int currentFrame = Renderer.getCurrentFrame();
         if (allowedRenderTypes.contains(renderType)) {
             renderType.setCutoutUniform();
 
             boolean builtin = PipelineManager.isBuiltinTerrainShader(pipeline);
+            boolean filterDraws = builtin && rebindMainTarget && !capturedFrustum && chunkCuller == null
+                    && PipelineManager.terrainEncoding() == TerrainGeometryEncoding.COMPACT_SHORT_XYZ
+                    && !net.vulkanmod.dev.IceWaterProbe.ACTIVE;
+            if (filterDraws) terrainView.update(modelView, projection, view, terrainFogRadius());
             boolean layerConstants = builtin && pipeline.getBuffers().isEmpty();
             boolean layerBound = false;
             boolean reuseUniforms = builtin && !layerConstants;
@@ -535,6 +562,10 @@ public class WorldRenderer {
                     var queue = chunkArea.sectionQueue;
                     DrawBuffers drawBuffers = chunkArea.drawBuffers;
                     if (drawBuffers.getAreaBuffer(renderType) == null || queue.size() == 0) continue;
+                    if (filterDraws) {
+                        queue = drawBuffers.visibleSections(queue, renderType, terrainView);
+                        if (queue.size() == 0) continue;
+                    }
 
                     boolean useSides = drawBuffers.usesSideIndices(renderType, directional);
                     if (useSides && gpuBatch == null) drawBuffers.prepareSideDraws(queue, view);
@@ -580,6 +611,16 @@ public class WorldRenderer {
             PerformanceProbe.stop(PerformanceProbe.Cpu.TERRAIN_SETUP, perfStart);
             PerformanceProbe.gpuStop(perfGpu);
         }
+    }
+
+    private static float terrainFogRadius() {
+        var fog = VRenderSystem.getFogData();
+        if (!FOG_OCCLUSION || fog == null || VRenderSystem.isGuiRenderPass()
+                || VRenderSystem.getShaderFogColor().getFloat(12) != 1.0f
+                || !(fog.renderDistanceEnd > fog.renderDistanceStart) || !(fog.renderDistanceEnd > 0)) {
+            return Float.POSITIVE_INFINITY;
+        }
+        return fog.renderDistanceEnd + 0.5f;
     }
 
     private boolean shouldUseIndirectDraw() {

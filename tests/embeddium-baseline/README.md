@@ -44,13 +44,37 @@
 
 `-GpuTiming` 启用仅测试模组使用的 Mixin 与 OpenGL timer query，不改变 Embeddium 渲染逻辑。GPU 结果写入 `capture.json` 的 `gpuTiming`，范围为 `GameRenderer.render`。计时运行会引入少量探针开销，应与 Helios 的独立 `-FrameTiming` 运行比较，不与无计时 JFR 基线混用。
 
+`-PipelineStatistics` 同时开启 GPU 计时，并通过 `GL_ARB_pipeline_statistics_query` 查询提交图元、顶点和片元着色器调用数。结果为采样窗口内各项的逐帧中位数，保存在 `gpuTiming.primitivesSubmitted`、`vertexShaderInvocations` 和 `fragmentShaderInvocations`。OpenGL 覆盖整个 `GameRenderer.render`，Helios 的 Vulkan 计数覆盖主视图 `CUTOUT_MIPPED` 层。两者只适合观察工作量级，跨后端的帧耗时对照请使用下方的无探针命令。
+
 `-FrameLimit` 默认 `240`；`260` 是 Minecraft 的不限帧设置。与 Helios 对照时应显式使用相同值。
+
+### 跨渲染器帧耗时对照
+
+两套脚本都接受 `-RenderDistance`、`-ShowHud` 和 `-SweepCamera`。默认视距 6、隐藏 HUD、固定相机。转镜时每帧偏航增加 0.5°，上一帧与当前帧的偏航同步写入，避免 tick 插值使两个后端的实际视角不同。两套脚本都保存相机、HUD 状态和视距。使用同一份存档依次启动两个客户端。
+
+```powershell
+$tag = Get-Date -Format 'yyyyMMdd-HHmmss'
+foreach ($scene in 'fixed','hud','turn') {
+    $case = @{ FrameLimit = 260; Repeats = 1; Frames = 7200; RenderDistance = 6 }
+    if ($scene -eq 'hud') {
+        $case.RenderDistance = 10
+        $case.ShowHud = $true
+    }
+    if ($scene -eq 'turn') {
+        $case.RenderDistance = 16
+        $case.Frames = 5040
+        $case.SweepCamera = $true
+    }
+    & ./tests/embeddium-baseline/run.ps1 @case -Run "$tag-emb-$scene"
+    & ./tests/helios-baseline/run.ps1 @case -Run "$tag-vk-$scene" -NoPerformanceProbe -GraphProjection -MovingTerrainCache -BandedQuadCulling
+}
+```
 
 脚本会为每次运行复制独立存档，并依次检查：
 
 - 模组集合包含 Embeddium，且不包含 `vulkanmod`、`ldlib`、`mixinsquared`；MixinExtras 仅允许 Embeddium 自带的 `0.3.5`；
 - Embeddium renderer mixins 未禁用；
-- 分辨率 `960x540`、渲染距离 `6`、模拟距离 `5`、FOV `70`、帧上限与 `-FrameLimit` 一致、垂直同步关闭；
+- 分辨率 `960x540`、渲染距离与 `-RenderDistance` 一致、模拟距离 `5`、FOV `70`、帧上限与 `-FrameLimit` 一致、垂直同步关闭；
 - 世界时间 `6000`、无雨；
 - 240 帧预热后采集有效样本；普通基线默认 720 帧，`-Jfr` 默认 20,000 帧。
 

@@ -6,15 +6,21 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.particle.Particle;
 import net.minecraft.client.renderer.LightTexture;
 import net.minecraft.client.renderer.MultiBufferSource;
+import net.minecraft.network.chat.Component;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraftforge.client.event.RenderLevelStageEvent;
+import net.vulkanmod.Initializer;
 import net.vulkanmod.baseline.mixin.ItemPose;
+import net.vulkanmod.config.Config;
+import net.vulkanmod.config.option.Options;
+import net.vulkanmod.config.option.SwitchOption;
 import net.vulkanmod.dev.PerformanceProbe;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 
@@ -22,6 +28,8 @@ public enum RendererTrial {
     PARTICLES, ITEMS, CHESTS, WEATHER, CLOUDS;
 
     public static final boolean CANDIDATE = "candidate".equals(System.getProperty("helios.baseline.experiment"));
+    static final boolean DYNAMIC_PARTICLES = Boolean.getBoolean("helios.baseline.dynamicParticles");
+    private static final boolean PACKED = CANDIDATE || "packed".equals(System.getProperty("helios.baseline.experiment"));
     private static RendererTrial active;
     private final List<Particle> particles = new ArrayList<>();
     private MultiBufferSource.BufferSource buffers;
@@ -40,10 +48,12 @@ public enum RendererTrial {
         cpuNs = new long[frames];
         mc.options.cloudStatus().set(this == CLOUDS ? CloudStatus.FANCY : CloudStatus.OFF);
         if (this == PARTICLES) {
+            verifyParticleOption(mc);
             var sprite = mc.getBlockRenderer().getBlockModel(Blocks.GOLD_BLOCK.defaultBlockState()).getParticleIcon();
             new TrialParticle(mc.level, sprite, 0).verifyVertices(mc.gameRenderer.getMainCamera());
             for (int i = 0; i < 3200; i++) {
                 var particle = new TrialParticle(mc.level, sprite, i);
+                if (DYNAMIC_PARTICLES) particle.animate(i);
                 particles.add(particle);
                 mc.particleEngine.add(particle);
             }
@@ -54,6 +64,29 @@ public enum RendererTrial {
             ((ItemPose) item).trial$setOffset(0.65f);
         }
         if (this == CHESTS) chests = new ChestTrial();
+    }
+
+    private static void verifyParticleOption(Minecraft mc) {
+        var option = Arrays.stream(Options.getOptimizationOpts())
+                .flatMap(block -> Arrays.stream(block.options()))
+                .filter(entry -> entry.getName().equals(Component.translatable("vulkanmod.options.particlePacked")))
+                .map(SwitchOption.class::cast).findFirst().orElseThrow();
+        if (!DYNAMIC_PARTICLES) {
+            if (option.isAvailable() || option.currentValue() != PACKED) {
+                throw new AssertionError("Particle launch override missing");
+            }
+            return;
+        }
+        if (!option.isAvailable() || option.currentValue()) throw new AssertionError("Expected opt-in packing");
+        var file = mc.gameDirectory.toPath().resolve("config/vulkanmod_settings.json");
+        for (boolean enabled : new boolean[]{true, false, PACKED}) {
+            option.setNewValue(enabled);
+            option.apply();
+            Initializer.CONFIG.write();
+            if (option.currentValue() != enabled || Config.load(file).usePackedParticles() != enabled) {
+                throw new AssertionError("Particle option failed to persist " + enabled);
+            }
+        }
     }
 
     void pin(Minecraft mc) {
@@ -100,6 +133,11 @@ public enum RendererTrial {
 
     public boolean measuring() { return start != 0; }
 
+    float particleTime() {
+        // Repeat the same interpolation sequence across launches and freeze the capture pose.
+        return measuring() ? (samples % 61) / 60.0f : 0.375f;
+    }
+
     public void begin() {
         if (active != this) return;
         // Keep the selected implementation through warmup, fence drain and the screenshot.
@@ -124,12 +162,11 @@ public enum RendererTrial {
         }
         String variant = System.getProperty("helios.baseline.experiment");
         if (this == PARTICLES) {
-            boolean packed = variant.equals("packed") || variant.equals("candidate");
-            if (work != 3200L * samples || hits != (packed ? work : 0)) {
+            if (work != 3200L * samples || hits != (PACKED ? work : 0)) {
                 throw new IllegalStateException("Particle path mismatch " + variant + " work=" + work + " hits=" + hits);
             }
         }
         return Map.of("scene", name(), "candidate", CANDIDATE, "variant", variant,
-                "stageCpuNs", cpuNs, "work", work, "hits", hits);
+                "stageCpuNs", cpuNs, "work", work, "hits", hits, "dynamicParticles", DYNAMIC_PARTICLES);
     }
 }

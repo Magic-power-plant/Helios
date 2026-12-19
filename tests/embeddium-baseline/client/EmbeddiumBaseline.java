@@ -45,6 +45,7 @@ public final class EmbeddiumBaseline {
     private static final int WARMUP = Integer.getInteger("embeddium.baseline.warmup", 240);
     private static final int SAMPLES = Integer.getInteger("embeddium.baseline.frames", 720);
     private static final int FRAME_LIMIT = Integer.getInteger("embeddium.baseline.frameLimit", 240);
+    private static final boolean SWEEP = Boolean.getBoolean("embeddium.baseline.sweep");
     private static final boolean GPU_TIMING = Boolean.getBoolean("embeddium.baseline.gpuTiming");
     private static final long DEADLINE = System.nanoTime() + Duration.ofMinutes(6).toNanos();
     private static final com.sun.management.ThreadMXBean THREADS =
@@ -160,16 +161,17 @@ public final class EmbeddiumBaseline {
         for (var entity : com.google.common.collect.ImmutableList.copyOf(mc.level.entitiesForRendering())) {
             if (entity != mc.player) entity.discard();
         }
-        mc.options.hideGui = true;
+        mc.options.hideGui = !Boolean.getBoolean("embeddium.baseline.hud");
         mc.options.enableVsync().set(false);
         mc.options.framerateLimit().set(FRAME_LIMIT);
-        mc.options.renderDistance().set(6);
+        mc.options.renderDistance().set(Integer.getInteger("embeddium.baseline.distance", 6));
         mc.options.simulationDistance().set(5);
         mc.options.fov().set(70);
     }
 
     private static void pinCamera(Minecraft mc) {
-        mc.player.setYRot(0);
+        mc.player.setYRot(SWEEP ? frame * 0.5f : 0);
+        if (SWEEP) mc.player.yRotO = mc.player.getYRot();
         mc.player.setXRot(30);
         mc.player.setDeltaMovement(Vec3.ZERO);
     }
@@ -189,6 +191,8 @@ public final class EmbeddiumBaseline {
         evidence.put("resolution", List.of(mc.getWindow().getWidth(), mc.getWindow().getHeight()));
         evidence.put("seed", mc.getSingleplayerServer().overworld().getSeed());
         evidence.put("distance", mc.options.renderDistance().get());
+        evidence.put("sweepCamera", SWEEP);
+        evidence.put("showHud", !mc.options.hideGui);
         evidence.put("simulationDistance", mc.options.simulationDistance().get());
         evidence.put("guiScale", mc.getWindow().getGuiScale());
         evidence.put("fov", mc.options.fov().get());

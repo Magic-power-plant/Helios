@@ -1,0 +1,8 @@
+{
+  "required": true,
+  "minVersion": "0.8",
+  "compatibilityLevel": "JAVA_17",
+  "package": "net.vulkanmod.baseline.scenes",
+  "client": ["ShaderTiming", "GraphicsTiming", "ComputeTiming", "PassTiming", "BatchTiming"],
+  "injectors": { "defaultRequire": 1 }
+}

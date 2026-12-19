@@ -8,10 +8,15 @@ param(
     [int]$FrameLimit = 240,
     [ValidateRange(1, 100000)]
     [int]$Frames = 0,
+    [ValidateRange(2, 32)]
+    [int]$RenderDistance = 6,
+    [switch]$SweepCamera,
+    [switch]$ShowHud,
     [switch]$Jfr,
     [switch]$PresentMon,
     [string]$PresentMonPath = '',
-    [switch]$GpuTiming
+    [switch]$GpuTiming,
+    [switch]$PipelineStatistics
 )
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
@@ -22,6 +27,7 @@ $OutputEncoding = $utf8
 $repo = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
 . (Join-Path $PSScriptRoot '../performance/presentmon.ps1')
 $root = Join-Path $repo "run/embeddium-baseline/$Run"
+if ($PipelineStatistics) { $GpuTiming = $true }
 if ($Frames -eq 0) { $Frames = if ($Jfr) { 20000 } else { 720 } }
 $embeddium = Join-Path $repo 'libs/embeddium-0.3.31+mc1.20.1.jar'
 $expectedEmbeddiumSha256 = 'eed3d1325f2acc2fd4e69bb495e5ccb91d962126ac5330f0582ebc2a3daf47fb'
@@ -76,7 +82,9 @@ try {
                 '-I', 'tests/embeddium-baseline/probe.init.gradle',
                 "-PembeddiumBaselineRun=$Run", "-PembeddiumBaselineRepeat=$repeat",
                 "-PembeddiumBaselineFrameLimit=$FrameLimit", "-PembeddiumBaselineFrames=$Frames",
+                "-PbaselineDistance=$RenderDistance", "-PbaselineSweep=$($SweepCamera.IsPresent)", "-PbaselineHud=$($ShowHud.IsPresent)",
                 "-PembeddiumBaselineJfr=$($Jfr.IsPresent)", "-PembeddiumBaselineGpuTiming=$($GpuTiming.IsPresent)",
+                "-PpipelineStatistics=$($PipelineStatistics.IsPresent)",
                 'runEmbeddiumBaseline'
             )
             if ($PresentMon) {
@@ -94,8 +102,11 @@ try {
             Get-Content -LiteralPath $log -Encoding UTF8 -Tail 40
             throw "Gradle failed in $stage ($exitCode)"
         }
-        & "$PSScriptRoot/verify.ps1" -Root $directory -FrameLimit $FrameLimit -Frames $Frames -Jfr $($Jfr.IsPresent) -GpuTiming:$($GpuTiming.IsPresent)
+        & "$PSScriptRoot/verify.ps1" -Root $directory -FrameLimit $FrameLimit -Frames $Frames -Jfr $($Jfr.IsPresent) -GpuTiming:$($GpuTiming.IsPresent) `
+            -RenderDistance $RenderDistance -SweepCamera:$SweepCamera -ShowHud:$ShowHud
         $capture = Get-Content -Raw -Encoding UTF8 -LiteralPath "$directory/capture.json" | ConvertFrom-Json
+        if ($PipelineStatistics -and ($capture.gpuTiming.vertexShaderInvocations -le 0 -or
+            $capture.gpuTiming.fragmentShaderInvocations -le 0)) { throw 'Missing pipeline statistics' }
         $presentMonSummary = if ($PresentMon) {
             Get-Content -Raw -Encoding UTF8 -LiteralPath (Join-Path $directory 'presentmon-summary.json') | ConvertFrom-Json
         } else { $null }
@@ -125,6 +136,10 @@ try {
         snapshotRun = $SnapshotRun
         repeats = $Repeats
         frameLimit = $FrameLimit
+        renderDistance = $RenderDistance
+        pipelineStatistics = $PipelineStatistics.IsPresent
+        sweepCamera = $SweepCamera.IsPresent
+        showHud = $ShowHud.IsPresent
         frames = $Frames
         jfr = $Jfr.IsPresent
         presentMon = $PresentMon.IsPresent

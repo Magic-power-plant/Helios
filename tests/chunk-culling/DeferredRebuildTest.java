@@ -16,6 +16,33 @@ class DeferredRebuildTest {
     private final List<Long> scheduled = new ArrayList<>();
 
     @Test
+    void onlyCameraChangesWithinTheSameRootCanResumeTraversal() {
+        for (boolean reuse : List.of(false, true)) {
+            var requests = new GraphInvalidations(reuse);
+            assertFalse(requests.canResume(true));
+            for (Reason reason : List.of(Reason.TRANSLATION, Reason.ROTATION, Reason.PROJECTION)) {
+                requests.consume();
+                requests.request(reason);
+                assertTrue(requests.canResume(true));
+                assertEquals(reason == Reason.TRANSLATION, requests.canResume(false));
+            }
+            requests.request(Reason.TRANSLATION);
+            assertFalse(requests.canResume(false));
+            requests.request(Reason.DIRTY);
+            assertEquals(reuse, requests.canResume(true));
+            for (Reason reason : List.of(Reason.CAMERA_SECTION, Reason.CULL_MODE, Reason.EXTERNAL,
+                    Reason.TOPOLOGY, Reason.BLOCK_ENTITIES, Reason.RESET)) {
+                requests.consume();
+                requests.request(Reason.TRANSLATION);
+                requests.request(reason);
+                assertTrue(requests.needsTraversal());
+                assertFalse(requests.canResume(true), reason.name());
+                assertFalse(requests.canResume(false), reason.name());
+            }
+        }
+    }
+
+    @Test
     void onlyVisibilityAndMembershipChangesForceTraversalInReuseMode() {
         var pending = new GraphInvalidations(true);
         for (Reason reason : List.of(Reason.DIRTY, Reason.NEIGHBOUR_RETRY, Reason.REJECTED,

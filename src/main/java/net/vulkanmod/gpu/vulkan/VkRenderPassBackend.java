@@ -179,7 +179,7 @@ final class VkRenderPassBackend implements RenderPassBackend {
             if (autoIndices != null) {
                 autoIndices.checkCapacity(vertexCount);
                 IndexBuffer indices = autoIndices.getIndexBuffer();
-                vkCmdBindIndexBuffer(commandBuffer, indices.getId(), indices.getOffset(), indices.indexType.value);
+                Renderer.bindIndexBuffer(commandBuffer, indices.getId(), indices.getOffset(), indices.indexType.value);
                 if (Renderer.isDrawReady()) vkCmdDrawIndexed(commandBuffer, autoIndices.getIndexCount(vertexCount), instanceCount, 0, firstVertex, 0);
             } else {
                 if (Renderer.isDrawReady()) vkCmdDraw(commandBuffer, vertexCount, instanceCount, firstVertex, 0);
@@ -200,7 +200,7 @@ final class VkRenderPassBackend implements RenderPassBackend {
             }
             VkCommandBuffer commandBuffer = Renderer.getCommandBuffer();
             bindVertexBuffer(commandBuffer, this.vertexBuffer.deviceBuffer());
-            vkCmdBindIndexBuffer(commandBuffer, this.indexBuffer.deviceBuffer().getId(), 0,
+            Renderer.bindIndexBuffer(commandBuffer, this.indexBuffer.deviceBuffer().getId(), 0,
                     this.indexType == VertexFormat.IndexType.SHORT ? VK_INDEX_TYPE_UINT16 : VK_INDEX_TYPE_UINT32);
             if (Renderer.isDrawReady()) vkCmdDrawIndexed(commandBuffer, indexCount, instanceCount, firstIndex, baseVertex, 0);
         });
@@ -232,7 +232,7 @@ final class VkRenderPassBackend implements RenderPassBackend {
             bindVertexBuffer(commandBuffer, vertices);
             net.vulkanmod.dev.PerformanceProbe.count(net.vulkanmod.dev.PerformanceProbe.Count.DRAWS);
             if (indexed) {
-                vkCmdBindIndexBuffer(commandBuffer, this.indexBuffer.deviceBuffer().getId(), 0,
+                Renderer.bindIndexBuffer(commandBuffer, this.indexBuffer.deviceBuffer().getId(), 0,
                         this.indexType == VertexFormat.IndexType.SHORT ? VK_INDEX_TYPE_UINT16 : VK_INDEX_TYPE_UINT32);
                 if (Renderer.isDrawReady()) vkCmdDrawIndexed(commandBuffer, count, 1, first, base, 0);
                 return;
@@ -241,7 +241,7 @@ final class VkRenderPassBackend implements RenderPassBackend {
             if (autoIndices != null) {
                 autoIndices.checkCapacity(count);
                 IndexBuffer generated = autoIndices.getIndexBuffer();
-                vkCmdBindIndexBuffer(commandBuffer, generated.getId(), generated.getOffset(), generated.indexType.value);
+                Renderer.bindIndexBuffer(commandBuffer, generated.getId(), generated.getOffset(), generated.indexType.value);
                 if (Renderer.isDrawReady()) vkCmdDrawIndexed(commandBuffer, autoIndices.getIndexCount(count), 1, 0, base, 0);
             } else {
                 if (Renderer.isDrawReady()) vkCmdDraw(commandBuffer, count, 1, base, 0);

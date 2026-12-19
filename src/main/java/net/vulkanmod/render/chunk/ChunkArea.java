@@ -142,7 +142,12 @@ public class ChunkArea {
     }
 
     public void resetQueue() {
-        this.sectionQueue.clear();
+        resetQueue(false);
+    }
+
+    void resetQueue(boolean compareOrder) {
+        if (compareOrder) sectionQueue.beginRewrite();
+        else sectionQueue.clear();
         if (cullingCandidates != null) {
             cullingCandidates.clear();
             candidateIndices.clear();

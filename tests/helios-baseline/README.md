@@ -64,9 +64,35 @@ run/helios-baseline/<Run>/
 - `p95FrameMs` 和 `p99FrameMs` 分别取排序后第 ⌈0.95 × 帧数⌉ 和第 ⌈0.99 × 帧数⌉ 项。
 - `meanAllocatedBytes`：每帧 Render thread 平均分配量。
 
-原始样本保留 `renderThreadCpuNs`。当前 Windows JVM 的 ThreadMXBean CPU 时间分辨率为 `15.625ms`，比较时使用整段均值。普通基线默认关闭 GPU 时间戳，Vulkan 可用 `-TerrainProfile` 开启分段测量。
+原始样本保留 `renderThreadCpuNs`。当前 Windows JVM 的 ThreadMXBean CPU 时间分辨率为 `15.625ms`，比较时使用整段均值。普通 Vulkan 基线在支持时间戳的设备上默认采集整帧与主通道 GPU 时间。
 
 ## Vulkan 帧计时
+
+### 2026-12-19 跨渲染器复测
+
+基于 b5fc6be 工作区，Radeon 780M、Java 17、Minecraft 1.20.1、Forge 47.4.10、960×540、模拟距离 5、FOV 70、垂直同步关闭、帧上限 260。各次启动使用 part1 独立副本，进入世界后等待 8 秒，预热 240 帧。Vulkan 使用 2 帧槽、实际 3 张图像、immediate。两端关闭 JFR、同步验证、GPU 计时和详细探针。[同参数复现命令](../embeddium-baseline/README.md#跨渲染器帧耗时对照)
+
+每轮取 `capture.json` 的 `samples[].intervalNs`，以 ms 表示。P50 取中位数，P95 取排序后第 ⌈0.95 × 样本数⌉ 项。两端各取三轮分位数的中位数。改动前的工作区已启用平移复查与移动缓存，每场景仅一次独立启动。场景间视角、视距和 HUD 状态有差异，仅做组内比较。基线没有固定每帧的实体和已加载区段数量。
+
+| 场景 | 每轮帧数 | 改动前 P50 / P95 | Helios P50 / P95 | Embeddium 0.3.31 P50 / P95 | Helios 相对改动前 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 视距 6 固定视角 | 7200 | 0.51975 / 0.7090 | 0.49760 / 0.6758 | 0.32170 / 0.5190 | −4.26% / −4.68% |
+| 视距 10 固定视角和 HUD | 7200 | 1.28935 / 2.0019 | 1.20730 / 1.8403 | 0.77390 / 1.1617 | −6.36% / −8.07% |
+| 视距 16 转镜七圈 | 5040 | 2.24430 / 4.8233 | 2.18150 / 4.4543 | 1.35195 / 2.8963 | −2.80% / −7.65% |
+
+每个场景的 Helios P50 和 P95 都高于 Embeddium。三组 P99 依次为 Helios 1.3122、2.3649、7.5386 ms，Embeddium 0.7257、2.3119、5.5853 ms。Helios 渲染线程分配量分别为 15,887、36,386、57,068 B/帧，Embeddium 为 20,528、33,116、67,753 B/帧。
+
+本机运行目录为 `run/helios-baseline/general-{before,end,f2,f3}-{fixed,hud,turn}` 和 `run/embeddium-baseline/general-{emb,end,f3}-{fixed,hud,turn}`，Embeddium 首轮 HUD 和转镜前缀为 `general-emb2`。转镜每帧增加 0.5°，对齐两端的 tick 插值后末帧偏航为 2639°。最终对照涵盖每层实际网格边界、全不透明雾距离、三轴面剔除、合并空层的提交开销、索引绑定去重和帧槽内索引及原生流上传。对照记录组合收益，单项贡献尚未分离。
+
+独立的 `general-stat-*` 计数轮中，Helios 混合地形层的顶点着色器调用中位数依次为 211,626、882,118、1,570,026，GPU 时间为 0.285、0.821、1.553 ms。Embeddium 的整个 GameRenderer.render 为 270,018、1,032,618、1,569,947 次，GPU 时间为 0.201、0.613、1.020 ms。两种查询覆盖范围不同，计数轮与无探针帧时分开统计。
+
+单属性顶点读取在 3,600 帧固定视角实验中降低了主通道 GPU 时间，但 HUD 无探针两轮 P95 为 1.7948 和 1.8361 ms，同构建关闭时为 1.7196 ms，因此保留为可选项。单独测试简化光照和雾计算时，原版与变体主通道 GPU P50 两轮均值分别为 0.34128 和 0.34191 ms。独立深度图实验每组两轮各 12,000 帧，第二对的 P50 和 P95 都略有回退，默认沿用共享深度图。
+
+另参考 Actinium 的可见方向传播，在三个坐标平面各用 21 个方向区间表示可达路径。保留原遍历，仅过滤完全位于区段内的网格，每场景三轮。固定视角、HUD 和转镜的 P50 / P95 依次为 0.5127 / 0.6838、1.2275 / 1.8252 和 2.16585 / 4.4478 ms。固定视角和 HUD 的 P50 分别增加 3.03% 和 1.67%，转镜 P50 下降 0.72%，已撤回。原始数据位于 `general-{los,los2,los3}-*`。
+
+最终 `general-final-stress` 开启图对照、同步验证、回读、窗口缩放与资源重载，1,343 次区段图对照和 80,918 条间接命令校验均通过，验证错误 0，OBS 重复层警告 2，退出时 VMA 缓冲和图像为 0。不同启动的截图在水面和远景等位置存在差异，尚未验证逐像素等价。
+
+### 帧槽与 GPU 时间戳
 
 [第二轮帧耗时实验](GPU-SCHEDULING-2026-12-17.md) 记录了 Windows GPU 调度与 40 ms 长帧的关联、交换链和帧末拷贝对照，以及保持侧面绘制顺序的地形剔除实验。
 
@@ -99,13 +125,28 @@ foreach ($variant in '1-auto','1-4','2-4','2-auto','3-auto','3-4') {
 
 - `cpuSections` 中的 `FRAME_FENCE_WAIT`、`FRAME_ACQUIRE`、`FRAME_SUBMIT`、`FRAME_PRESENT` 对应 `cpuNs` 和 `cpuCalls` 的同一索引，记录帧槽等待、获取图像、各次图形提交和呈现调用的耗时及次数。
 - 通过 `retiredSubmissionSerial` 匹配同一 `frameSlot` 上一次帧末 `submissionSerial`。零表示该槽没有待退休提交。每帧记录 `imageIndex`、`waitSemaphoreCount` 和 `acquireWait`，中途提交单列在 `flushes` 中。仅首次提交等待取图信号量。
+- `runs[].frameTiming.imageUses` 按颜色图像索引统计正式样本中的使用次数，便于核对驱动返回的图像是否都参与了轮转。
 - `gpuStartTick`、`gpuEndTick` 为设备原始时间戳。`gpuGapMs` 为本帧起点减去上一帧终点，按设备有效位数处理回绕，负值表示重叠。首个样本省略此字段。`gpuGapWindows` 按帧的 `index` 标识每个超过 0.5 ms 的间隔及其前后各两帧，边界截到采样范围。
 - Windows 下可用 `processId` 和 `clockStart`、`clockEnd` 对齐 DxgKrnl 事件。以锚点前后两次纳秒读数的中点作为 CPU 参考时刻，按 `timerFrequency` 将 `submitStartNs`、`submitEndNs`、`presentStartNs`、`presentEndNs` 相对参考时刻的偏移换算成 QPC tick，再加锚点的 `timerTicks`。GPU 时间戳只在设备时钟域内求差。
 - 逐帧按 `labels` 查找 `gpuMs`。`full_frame` 覆盖整帧命令，`main_pass` 覆盖交换链首次清屏通道，重新绑定后的每个加载通道单独标为 `main_pass_load`。GPU 区间可能重叠，分别比较各自的分布。设备缺少时间戳支持时，查看 `timestampCapability` 和 CPU 结果。
 
+### CPU 区段与慢帧定位
+
+Vulkan 地形基线加 `-TerrainProfile` 后，每轮的 `runs[].frameTiming.cpuProfile.sections` 按 `cpuSections` 名称汇总绘制、管线、描述符绑定、屏障、区段应用、地形准备、区段图及四个帧边界。使用方法见 [PerformanceProbe 场景复测](PERFORMANCE-PROBE-2026-12-18-b5fc6be.md)。
+
+- `callsPerFrame` 取 `cpuCalls` 的逐帧均值。`medianMs`、`p95Ms`、`p99Ms` 取每帧累计的 `cpuNs`，包含子区段及零调用帧。
+- `meanExclusiveMs` 取 `cpuExclusiveNs` 的逐帧均值，扣除已计时子区段。比较嵌套的 `TERRAIN_SETUP` 和 `COMMAND_DRAW` 时使用独占值。
+- `slowMeanExclusiveMs` 取同一批慢帧的独占均值。每轮按渲染线程从 `cpuBegin` 到 `cpuEnd` 的墙钟时间 `cpuWallNs` 降序取前 ⌈帧数 × 5%⌉ 帧，同值按 `index` 升序。`cpuProfile.slowFrameCount` 和 `slowMinWallMs` 给出入选帧数和最低耗时。探针的 `intervalNs` 在本帧开始时截止，整帧间隔另看 `capture.json`。
+
 ## 其他渲染器与 Addon API
 
-### P0 粒子和区段图
+### P2 场景验证
+
+Vulkan 的「优化 → 粒子紧排写入」会保存到 `vulkanmod_settings.json` 的 `particlePacked`。旧配置默认关闭，显式 JVM 参数优先并锁定选项。`-RendererExperiment control` 或 `packed` 加 `-DynamicParticles` 会通过该选项切换并验证持久化，单独采集 3,200 个带旋转、位移和动态尺寸的粒子。此模式启用 JFR 与详细探针，正确性轮另加 `-SyncValidation`。
+
+`-SceneProfile` 记录启动、固定视角渲染通道、HUD、背包与资源重载，写入 `scenes.json` 及截图。`-ShaderOptimization` 自动启用此模式，在基准进程中启用 shaderc performance。逐轮数据和交错运行命令见 [P2 场景实测](P2-SCENES-2026-12-19.md)。
+
+### 静态粒子和区段图
 
 生产客户端可用 `-Dvulkanmod.particleReuse=true`、`-Dvulkanmod.particlePacked=true` 和 `-Dvulkanmod.sectionGraphReuse=true` 独立启用三项优化。默认关闭，动态尺寸修正和投影变化检测始终生效。基准脚本按实验组显式设置开关。
 
@@ -129,17 +170,57 @@ foreach ($mode in 'reuse','packed','candidate') {
 
 `-GraphStress` 在存档副本执行回头、改变 FOV、开关区段内通路、彩色玻璃前平移、边界光照与箱体切换、远距离传送往返。`-GraphVerify` 自动启用复用，在正式窗口对跳过的帧强制同步遍历，对比世界坐标、绘制层及面掩码、方块实体和 GPU 候选集合，差异会使验证失败。该模式的计时包含对照遍历，性能比较用独立的 `-GraphReuse` 运行。
 
+### 主通道和相机移动
+
+[与 Embeddium 同参数运行](../embeddium-baseline/README.md#跨渲染器帧耗时对照) 可对照固定视角、带 HUD 和高视距转镜。生产客户端内置紧凑地形默认开启三轴分段面剔除，基准需显式传入 `-BandedQuadCulling`。可通过 `-Dvulkanmod.bandedQuadCulling=false` 切回原有 X/Z 侧面剔除。内置主视图会按当前绘制矩阵和各层网格实际边界过滤绘制列表，雾色完全不透明时还会过滤整层网格都在雾距以外的区段。可通过 `-Dvulkanmod.fogOcclusion=false` 关闭雾距剔除。
+
+小端平台可用 `-Dvulkanmod.packedTerrainInput=true` 试用单个 128 位属性读取内置 16 B 地形顶点。默认沿用三个属性。自定义管线和 24 B 完整布局沿用各自的顶点输入定义。
+
+[主通道与移动实测](MAIN-PASS-MOTION-2026-12-19.md) 记录固定视角 ABBA、视距 16 的平移和转镜，以及正确性对照。生产客户端默认启用平移复查和移动地形缓存，可分别通过 `-Dvulkanmod.graphProjection=false`、`-Dvulkanmod.movingTerrainCache=false` 关闭。基准脚本显式指定各项开关，省略参数时按关闭运行，以便复现历史对照。
+
+| 参数 | JVM 属性 | 行为 |
+| --- | --- | --- |
+| `-CutoutVertexFog` | `vulkanmod.cutoutVertexFog` | 内置 CUTOUT_MIPPED 在顶点计算雾因子后插值 |
+| `-CutoutSharedFog` | `vulkanmod.cutoutSharedFog` | 同一层在两个雾区间相等时对插值距离的最大值计算一次雾，和顶点雾互斥 |
+| `-MoveCamera` | `helios.baseline.move` | 独立相机横向往返，每 720 帧两次经过 x = −400 的区段边界 |
+| `-GraphProjection` | `vulkanmod.graphProjection` | 平移时复查上一轮 BFS 队列。八叉树粗分结果相同时只复测边界区段，从首个可见性变化所在层重新传播 |
+| `-ExactTerrainView` | `vulkanmod.exactTerrainView` | 按视图投影矩阵变化更新，和 GraphProjection 同用时也在转镜及投影变化时尝试复用。GraphVerify 与 SweepCamera 同用时自动启用 |
+| `-MovingTerrainCache` | `vulkanmod.movingTerrainCache` | 按区段队列顺序和面选择边界复用侧面流、间接命令。移动时可搭配 CpuIndirect 检查可提交区域 |
+
+移动实验默认开启详细探针。测整帧时可用下面的命令关闭逐边计时和命令核验，另跑同步验证检查可见性与绘制顺序。
+
+```powershell
+$probe = './tests/helios-baseline/run.ps1'
+$tag = Get-Date -Format 'yyyyMMdd-HHmmss'
+$motion = @{ Frames = 7200; RenderDistance = 16; Repeats = 1; MoveCamera = $true; NoPerformanceProbe = $true }
+& $probe @motion -Run "$tag-full"
+& $probe @motion -Run "$tag-boundary" -GraphProjection -MovingTerrainCache
+& $probe -Run "$tag-parity" -Repeats 1 -Frames 1440 -MoveCamera -GraphProjection -MovingTerrainCache -GraphVerify -CpuIndirect
+```
+
+`frameTiming.p1Totals` 中的 `GRAPH_VIEW_CHECKS` 是复测次数，`GRAPH_REUSED_VIEWS` 是全部决定一致的次数，`GRAPH_REUSED_SECTIONS` 累加跳过邻接传播的节点数。`GRAPH_BOUNDARY_HITS` 统计只复查边界的次数，`GRAPH_BOUNDARY_SKIPPED` 累加对应队列中边界列表以外的节点数。`frameTiming.graph.traversals` 计入部分及完整遍历，扣除验证遍历和整图复用。`frameTiming.passTotals` 记录命令命中次数、复用和新写入字节。验证层开启时还会按当前相机重新计算侧面选择，检查已发布索引流。
+
 ### P0 地形绑定与上传
+
+[交换链轮转与区段应用预算实测](FRAME-PACING-2026-12-18.md) 包含 2 与 3 帧槽、自动与 6 张图像的对照，以及高视距下独立应用预算、异步上传和两者组合的正反序结果。
 
 `-TerrainProfile` 在 `runs[].frameTiming.passTotals` 汇总实际绑定次数 `DESCRIPTOR_BINDS`、缓存命中次数 `DESCRIPTOR_BINDS_SKIPPED`、UBO 上传和复用次数。各项除以采样帧数即可得到每帧均值。开发模式可加 `-Dvulkanmod.performance.verifyUniformScope=true` 对复用的 UBO 逐字节校验。
 
-`-AsyncSectionUploads` 对应 `-Dvulkanmod.asyncSectionUploads=true`，`-SectionScheduling` 启用默认 1 ms、2 MiB 的区段处理预算。两个开关默认关闭。地形绘制提交通过信号量等待上传，含 CPU 完成回调的批次仍等待 fence。联合压力测试检查 `ASYNC_SECTION_BATCHES` 大于零、同步验证错误为零和退出时 VMA 计数归零。
+`-SectionApplyBudget` 对应 `-Dvulkanmod.sectionApplyBudget=true`，按原有任务顺序限制渲染线程每帧处理的区段结果，默认 1 ms、2 MiB。时间检查发生在结果之间，首项允许超额。积压达到 64 MiB 或 4096 项时暂停取新任务。`-SectionScheduling` 自带相同预算，另启用距离分桶、老化和远处任务限流。两个开关同时使用时共享一份预算。
+
+`-AsyncSectionUploads` 对应 `-Dvulkanmod.asyncSectionUploads=true`。地形绘制提交通过信号量等待上传，含 CPU 完成回调的批次仍等待 fence。联合压力测试检查 `ASYNC_SECTION_BATCHES` 大于零、同步验证错误为零和退出时 VMA 计数归零。
+
+`-WorldSwitchStress` 自动开启 `-QueueStress`、`-FrameSyncStress` 及同步验证，使用同一快照的两份独立副本。采样期间确认客户端往返下界、回读后交换链代次增加。采样后返回标题页，等待首个内置服务器线程退出和渲染器解绑，再加载 `BaselineSecond`。确认存档路径、可见区段和指定地形区段编译完成后保存 `switched.png`，继续检查 HUD、缩放、资源重载及退出回收。该模式需要窗口呈现和源存档。
+
+以上开关默认关闭。Vulkan 每轮在 `runs[]` 记录生效的 `sectionBudgetNs` 与 `sectionBudgetBytes`，关闭时均为 0。详细采样在 `frameTiming.p1Totals` 汇总预算触发次数、应用量、丢弃量及字节数。`frameTiming.sectionBacklog` 给出应用前队列长度、字节数和最老结果等待时间的峰值与末帧值。异步批次数见 `frameTiming.passTotals.ASYNC_SECTION_BATCHES`。
 
 ```powershell
 $trial = Get-Date -Format 'yyyyMMdd-HHmmss'
+$env:VK_LAYER_PATH = Join-Path $env:VULKAN_SDK 'Bin'
 $stress = @{ QueueStress = $true; FrameSyncStress = $true; FrameQueueSize = 3; SwapchainImages = '6'; Frames = 1800; Repeats = 1 }
 ./tests/helios-baseline/run.ps1 @stress -Run "$trial-sync"
 ./tests/helios-baseline/run.ps1 @stress -Run "$trial-async" -SectionScheduling -AsyncSectionUploads
+./tests/helios-baseline/run.ps1 -Run "$trial-world" -WorldSwitchStress -FrameQueueSize 2 -SwapchainImages 6 -AsyncSectionUploads -SectionApplyBudget -Repeats 1
 ```
 
 ### P1 地形、调度和静态箱体

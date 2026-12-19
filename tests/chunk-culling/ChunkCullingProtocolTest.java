@@ -1,5 +1,7 @@
 package net.vulkanmod.render.chunk.cull;
 
+import net.minecraft.world.phys.Vec3;
+import net.vulkanmod.render.vertex.TerrainGeometryEncoding;
 import org.joml.FrustumIntersection;
 import org.joml.Matrix4f;
 import org.junit.jupiter.api.Test;
@@ -11,6 +13,43 @@ import static net.vulkanmod.render.chunk.cull.ChunkCullingProtocol.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 class ChunkCullingProtocolTest {
+    @Test
+    void layerBoundsIncludeOverhangingGeometryAndRespectBufferWindows() {
+        var encoding = TerrainGeometryEncoding.COMPACT_SHORT_XYZ;
+        ByteBuffer first = ByteBuffer.allocate(32).order(ByteOrder.nativeOrder()).position(16);
+        first.putShort(16, (short) -12288).putShort(18, (short) 4096).putShort(20, (short) 0);
+        ByteBuffer second = ByteBuffer.allocate(16).order(ByteOrder.nativeOrder());
+        second.putShort(0, (short) 26624).putShort(2, (short) 2048).putShort(4, (short) 8192);
+        ByteBuffer[] buckets = { first, null, second };
+        assertEquals(new TerrainBounds(-2, 5, 4, 17, 6, 8), TerrainBounds.measure(buckets, encoding));
+        assertEquals(16, first.position());
+        assertNull(TerrainBounds.measure(buckets, TerrainGeometryEncoding.DEFAULT_FLOAT_XYZ));
+        assertNull(TerrainBounds.measure(new ByteBuffer[1], encoding));
+    }
+
+    @Test
+    void exactDrawVolumeTracksProjectionTranslationAndNearestFogEdge() {
+        TerrainView view = new TerrainView();
+        var model = new Matrix4f();
+        var projection = new Matrix4f().ortho(-100, 100, -100, 100, -100, 100);
+        var bounds = new TerrainBounds(-1, 0, 0, 16, 16, 16);
+        view.update(model, projection, Vec3.ZERO, 16);
+        long original = view.revision();
+        view.update(model, projection, Vec3.ZERO, 16);
+        assertEquals(original, view.revision());
+        assertTrue(view.visible(bounds, 17, 0, 0));
+        assertFalse(view.visible(bounds, 18, 0, 0));
+        assertFalse(view.visible(bounds, 14, 0, 14));
+        view.update(model, projection, Vec3.ZERO, Float.POSITIVE_INFINITY);
+        assertNotEquals(original, view.revision());
+        assertTrue(view.visible(bounds, 18, 0, 0));
+        view.update(model, projection.identity(), Vec3.ZERO, Float.POSITIVE_INFINITY);
+        assertFalse(view.visible(bounds, 18, 0, 0));
+        view.update(model, projection, new Vec3(18, 0, 0), Float.POSITIVE_INFINITY);
+        assertTrue(view.visible(bounds, 18, 0, 0));
+        assertTrue(view.visible(null, -100, 0, 0));
+    }
+
     @Test
     void faceBitsAndHalfOpenCameraBoundariesMatchShader() {
         assertEquals(FACE_COUNT, QuadFacing.COUNT);

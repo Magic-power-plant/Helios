@@ -11,6 +11,7 @@ import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.Vec3;
 import net.vulkanmod.Initializer;
+import net.vulkanmod.dev.PerformanceProbe;
 import net.vulkanmod.interfaces.FrustumMixed;
 import net.vulkanmod.render.chunk.*;
 import net.vulkanmod.render.chunk.build.RenderRegionBuilder;
@@ -35,6 +36,8 @@ public class SectionGraph {
     private final ResettableQueue<RenderSection> sectionQueue = new ResettableQueue<>();
     private AreaSetQueue chunkAreaQueue;
     private long lastFrame = 0;
+    private boolean singleRoot;
+    private FrustumBoundary boundary;
 
     private final ResettableQueue<RenderSection> blockEntitiesSections = new ResettableQueue<>();
     private final ResettableQueue<RenderSection> rebuildQueue = new ResettableQueue<>();
@@ -75,6 +78,10 @@ public class SectionGraph {
     }
 
     public void update(Camera camera, Frustum frustum, boolean smartCull) {
+        update(camera, frustum, smartCull, false);
+    }
+
+    public void update(Camera camera, Frustum frustum, boolean smartCull, boolean viewOnly) {
         Profiler profiler = Profiler.getMainProfiler();
         ProfilerFiller mcProfiler = this.minecraft.getProfiler();
 
@@ -88,28 +95,81 @@ public class SectionGraph {
 
         mcProfiler.push("partial_update");
 
-        this.initUpdate();
-        this.initializeQueueForFullUpdate(camera);
-
-        long graphStart = net.vulkanmod.dev.PerformanceProbe.start(net.vulkanmod.dev.PerformanceProbe.Cpu.SECTION_GRAPH);
+        long previousFrame = lastFrame;
         try {
+            traverse(camera, smartCull, viewOnly);
+        } finally {
+            if (boundary != null && previousFrame != lastFrame) boundary.invalidate();
+            mcProfiler.pop();
+        }
+    }
+
+    /** The parity check asserts identical queue order, so boundary indices survive this reference pass. */
+    public void rebuildPrepared(Camera camera, boolean smartCull) {
+        traverse(camera, smartCull, false);
+    }
+
+    private void traverse(Camera camera, boolean smartCull, boolean viewOnly) {
+        long graphStart = PerformanceProbe.start(PerformanceProbe.Cpu.SECTION_GRAPH);
+        try {
+            // GPU candidates depend on the coarser octree decision even if the exact test agrees.
+            if (viewOnly && singleRoot && cullingFrustum == null) {
+                if (!resumeChangedLayer(smartCull)) return;
+            } else {
+                this.initUpdate();
+                this.sectionQueue.clear();
+                this.initializeQueueForFullUpdate(camera);
+            }
             if (smartCull)
                 this.updateRenderChunks();
             else
                 this.updateRenderChunksSpectator();
+            chunkAreaManager.finishQueues();
         } finally {
-            net.vulkanmod.dev.PerformanceProbe.stop(net.vulkanmod.dev.PerformanceProbe.Cpu.SECTION_GRAPH, graphStart);
+            PerformanceProbe.stop(PerformanceProbe.Cpu.SECTION_GRAPH, graphStart);
         }
 
         this.scheduleRebuilds();
+    }
 
-        mcProfiler.pop();
+    private boolean resumeChangedLayer(boolean smartCull) {
+        PerformanceProbe.count(PerformanceProbe.Count.GRAPH_VIEW_CHECKS);
+        int maxChanges = smartCull ? Initializer.CONFIG.advCulling - 1 : Integer.MAX_VALUE;
+        int size = sectionQueue.size();
+        if (boundary == null) boundary = new FrustumBoundary(chunkAreaManager);
+        int i = boundary.firstChange(sectionQueue, lastFrame, frustum, maxChanges);
+        if (i >= 0) {
+            RenderSection section = sectionQueue.get(i);
+
+            // With one root each step forbids its opposite for the rest of that path. All
+            // paths to a section therefore have the same Manhattan depth. The previous layer
+            // has already supplied every incoming direction and cost for this entire layer.
+            int begin = i;
+            int end = i + 1;
+            while (begin > 0 && sectionQueue.get(begin - 1).steps == section.steps) begin--;
+            while (end < size && sectionQueue.get(end).steps == section.steps) end++;
+            long previous = lastFrame;
+            initUpdate();
+            sectionQueue.resume(begin, end);
+            for (int j = 0; j < end; j++) {
+                RenderSection retained = sectionQueue.get(j);
+                retained.setLastFrame(lastFrame);
+                retained.queuedForTraversal = j >= begin;
+                if (j < begin && retained.visibleIn(previous)) queueSectionForDrawing(retained);
+            }
+            PerformanceProbe.count(PerformanceProbe.Count.GRAPH_REUSED_SECTIONS, begin);
+            return true;
+        }
+        PerformanceProbe.count(PerformanceProbe.Count.GRAPH_REUSED_SECTIONS, size);
+        PerformanceProbe.count(PerformanceProbe.Count.GRAPH_REUSED_VIEWS);
+        return false;
     }
 
     private void initializeQueueForFullUpdate(Camera camera) {
         Vec3 vec3 = camera.getPosition();
         BlockPos blockpos = camera.getBlockPosition();
         RenderSection renderSection = this.sectionGrid.getSectionAtBlockPos(blockpos);
+        singleRoot = renderSection != null;
 
         if (renderSection == null) {
             boolean flag = blockpos.getY() > this.level.getMinBuildHeight();
@@ -160,7 +220,6 @@ public class SectionGraph {
     private void resetUpdateQueues() {
         this.chunkAreaQueue.clear();
         this.sectionGrid.getChunkAreaManager().resetQueues();
-        this.sectionQueue.clear();
         this.blockEntitiesSections.clear();
         this.rebuildQueue.clear();
     }
@@ -263,8 +322,7 @@ public class SectionGraph {
             candidateCount++;
         }
         if (frustumRes == FrustumIntersection.INTERSECT) {
-            return !frustum.testFrustum(renderSection.xOffset, renderSection.yOffset, renderSection.zOffset,
-                    renderSection.xOffset + 16, renderSection.yOffset + 16, renderSection.zOffset + 16);
+            return !frustum.testSection(renderSection);
         }
         return false;
     }

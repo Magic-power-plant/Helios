@@ -22,8 +22,12 @@ abstract class SectionIndexStream {
     protected abstract int indexCount(int selection);
     protected abstract void writeIndices(ByteBuffer destination, int indexSize, int selection);
 
+    final boolean matches(Storage storage, int selection) {
+        return owner == storage && this.selection == selection;
+    }
+
     final boolean update(Storage storage, int selection) {
-        if (owner == storage && this.selection == selection) return false;
+        if (matches(storage, selection)) return false;
         int count = indexCount(selection);
         int first = -1;
         if (count > 0) {
