@@ -41,7 +41,7 @@ public class DrawBuffers {
     public static final int UNDEFINED_FACING_IDX = QuadFacing.UNDEFINED.ordinal();
     public static final float POS_OFFSET = CustomVertexFormat.getPositionOffset();
     private static final TerrainCommands COMMANDS = new TerrainCommands(ChunkAreaManager.AREA_SIZE * QuadFacing.COUNT);
-    static final boolean BANDED_CULLING = Boolean.parseBoolean(System.getProperty("vulkanmod.bandedQuadCulling", "true"));
+    public static final boolean BANDED_CULLING = Boolean.parseBoolean(System.getProperty("vulkanmod.bandedQuadCulling", "true"));
     public static final boolean MOVING_TERRAIN_CACHE = Boolean.parseBoolean(System.getProperty("vulkanmod.movingTerrainCache", "true"));
 
     private final Vector3i origin;
@@ -50,6 +50,7 @@ public class DrawBuffers {
 
     private int pendingTransfers;
     private long geometryVersion;
+    private long commandVersion;
     private TerrainSelection.Sides preparedSides;
     private TerrainSelection.Range[] commandRanges;
     private final EnumMap<TerrainRenderType, LayerDrawList> layerLists = new EnumMap<>(TerrainRenderType.class);
@@ -73,6 +74,7 @@ public class DrawBuffers {
 
     public void invalidateDraws() {
         geometryVersion++;
+        commandVersion++;
     }
 
     public void upload(RenderSection section, UploadBuffer buffer, TerrainRenderType renderType) {
@@ -132,19 +134,16 @@ public class DrawBuffers {
         int startVertex = segment.offset / stride;
         int baseInstance = encodeSectionOffset(section.xOffset(), section.yOffset(), section.zOffset());
         int firstIndex = -1;
-        int offset = 0;
         OrderedSideCulling sides;
         boolean compact = renderType == TerrainRenderType.CUTOUT_MIPPED
                 && encoding == TerrainGeometryEncoding.COMPACT_SHORT_XYZ;
         try {
             sides = compact && buffer.autoIndices && SharedRenderSettings.backFaceCulling()
-                    ? new OrderedSideCulling(vertexBuffers[UNDEFINED_FACING_IDX], vertexCounts, startVertex, baseInstance, BANDED_CULLING)
+                    ? new OrderedSideCulling(buffer.sideClassification(), vertexCounts, startVertex, baseInstance)
                     : null;
+            area.uploadSection(segment, vertexBuffers);
             for (int i = 0; i < QuadFacing.COUNT; i++) {
-                ByteBuffer vertices = vertexBuffers[i];
                 if (vertexCounts[i] == 0) continue;
-                area.upload(segment, vertices, offset);
-                offset += vertices.remaining();
                 if (i != UNDEFINED_FACING_IDX || buffer.autoIndices) {
                     Renderer.getDrawer().getQuadsIndexBuffer().checkCapacity(vertexCounts[i]);
                 }
@@ -209,7 +208,8 @@ public class DrawBuffers {
         if (list.viewRevision != view.revision() || list.sourceRevision != source.revision()
                 || list.geometry != geometryVersion || list.source != source || list.view != view) {
             list.visible.beginRewrite();
-            for (RenderSection section : source) {
+            for (int i = 0; i < source.size(); i++) {
+                RenderSection section = source.get(i);
                 if (section.drawableFaces(layer) == 0) continue;
                 TerrainBounds bounds = section.getDrawParameters(layer, UNDEFINED_FACING_IDX).bounds;
                 if (view.visible(bounds, section.xOffset, section.yOffset, section.zOffset)) {
@@ -248,8 +248,6 @@ public class DrawBuffers {
             PerformanceProbe.count(PerformanceProbe.Count.SIDE_SKIPPED_INDICES, preparedSides.skippedIndices);
             return;
         }
-        // Even a secondary view can retire firstIndex ranges used by the main view.
-        invalidateDraws();
         int hits = 0;
         long skippedIndices = 0;
         if (sideIndices == null || sideIndices.indexSize() != sideIndexSize) {
@@ -257,13 +255,15 @@ public class DrawBuffers {
             if (sideIndices != null) sideIndices.freeBuffer();
             sideIndices = replacement;
         }
-        for (var iterator = queue.iterator(false); iterator.hasNext(); ) {
-            RenderSection section = iterator.next();
+        for (int index = 0; index < queue.size(); index++) {
+            RenderSection section = queue.get(index);
             int drawable = section.drawableFaces(TerrainRenderType.CUTOUT_MIPPED);
             if (drawable == 0) continue;
             OrderedSideCulling sides = section.getDrawParameters(TerrainRenderType.CUTOUT_MIPPED, UNDEFINED_FACING_IDX).side;
-            int selection = sideSelection(camera, section, sides, drawable);
+            long selection = sideSelection(camera, section, sides, drawable);
             boolean changed = sides.update(sideIndices, selection);
+            // A new firstIndex invalidates recorded draws, but leaves mesh bounds and membership intact.
+            if (changed) commandVersion++;
             if (PerformanceProbe.ENABLED && PerformanceProbe.DETAIL) {
                 int skipped = sides.skippedIndices(selection);
                 if (skipped > 0) hits++;
@@ -281,9 +281,10 @@ public class DrawBuffers {
         PerformanceProbe.count(PerformanceProbe.Count.SIDE_SKIPPED_INDICES, skippedIndices);
     }
 
-    private int sideSelection(Vec3 camera, RenderSection section, OrderedSideCulling sides, int drawable) {
+    private long sideSelection(Vec3 camera, RenderSection section, OrderedSideCulling sides, int drawable) {
         int mask = BANDED_CULLING
                 ? OrderedSideCulling.bandMask(camera.x, camera.y, camera.z, section.xOffset, section.yOffset, section.zOffset)
+                    | OrderedSideCulling.diagonalMask(camera.x, camera.z, section.xOffset, section.zOffset)
                 : OrderedSideCulling.mask(camera.x, camera.z, section.xOffset, section.zOffset);
         return sides.selection(getMask(camera, section) & drawable, mask);
     }
@@ -392,7 +393,7 @@ public class DrawBuffers {
         ByteBuffer mapped = indirectBuffer.mappedStorage(maxBytes);
         TerrainSelection.Range cached = mapped != null && !net.vulkanmod.dev.IceWaterProbe.ACTIVE
                 ? commandRange(terrainRenderType) : null;
-        if (cached != null && cached.matches(queue, geometryVersion, cameraPos)
+        if (cached != null && cached.matches(queue, commandVersion, cameraPos)
                 && cached.reuse(indirectBuffer, capacity, directional, boundSides)) {
             PerformanceProbe.count(PerformanceProbe.Count.CPU_COMMAND_CACHE_HITS);
             PerformanceProbe.count(PerformanceProbe.Count.CPU_COMMAND_REUSED_BYTES, (long) cached.count * TerrainCommands.STRIDE);
@@ -404,8 +405,8 @@ public class DrawBuffers {
         else COMMANDS.begin(capacity);
         int ranges = 0;
         long indices = 0;
-        for (var iterator = queue.iterator(sorted); iterator.hasNext(); ) {
-            RenderSection section = iterator.next();
+        for (int index = 0; index < queue.size(); index++) {
+            RenderSection section = queue.get(sorted ? queue.size() - index - 1 : index);
             int remaining = visibleDraws(section, terrainRenderType, cameraPos, directional);
             COMMANDS.beginSection();
             for (int faces = remaining; faces != 0; faces &= faces - 1) {
@@ -432,7 +433,7 @@ public class DrawBuffers {
             indirectBuffer.appendMapped(bytes);
             PerformanceProbe.count(PerformanceProbe.Count.CPU_COMMAND_MAPPED_BYTES, bytes);
             if (cached != null) {
-                cached.capture(queue, geometryVersion, cameraPos);
+                cached.capture(queue, commandVersion, cameraPos);
                 cached.record(indirectBuffer, capacity, directional, boundSides, drawCount, ranges, indices);
             }
         } else if (drawCount > 0) {
@@ -520,8 +521,8 @@ public class DrawBuffers {
         int drawCount = 0;
 
         if (backFaceCulling) {
-            for (var iterator = queue.iterator(false); iterator.hasNext(); ) {
-                final RenderSection section = iterator.next();
+            for (int index = 0; index < queue.size(); index++) {
+                RenderSection section = queue.get(index);
                 int remaining = visibleDraws(section, terrainRenderType, cameraPos, true);
                 for (int faces = remaining; faces != 0; faces &= faces - 1) {
                     int i = Integer.numberOfTrailingZeros(faces);
@@ -545,8 +546,8 @@ public class DrawBuffers {
                 }
             }
         } else {
-            for (var iterator = queue.iterator(isTranslucent); iterator.hasNext(); ) {
-                final RenderSection section = iterator.next();
+            for (int index = 0; index < queue.size(); index++) {
+                RenderSection section = queue.get(isTranslucent ? queue.size() - index - 1 : index);
                 if ((section.drawableFaces(terrainRenderType) & (1 << UNDEFINED_FACING_IDX)) == 0) continue;
                 DrawParameters drawParameters = section.getDrawParameters(terrainRenderType, UNDEFINED_FACING_IDX);
 

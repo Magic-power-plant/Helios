@@ -45,7 +45,9 @@ abstract class TerrainSelection {
             boolean banded = DrawBuffers.BANDED_CULLING;
             return OrderedSideCulling.sameAxis(previous.x, current.x, section(previous.x) << 4, banded)
                     && OrderedSideCulling.sameAxis(previous.z, current.z, section(previous.z) << 4, banded)
-                    && (!banded || OrderedSideCulling.sameAxis(previous.y, current.y, section(previous.y) << 4, true));
+                    && (!banded || (OrderedSideCulling.sameAxis(previous.y, current.y, section(previous.y) << 4, true)
+                    && OrderedSideCulling.sameDiagonal(previous.x + previous.z, current.x + current.z)
+                    && OrderedSideCulling.sameDiagonal(previous.x - previous.z, current.x - current.z)));
         }
     }
 

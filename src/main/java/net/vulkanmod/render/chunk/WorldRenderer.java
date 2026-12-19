@@ -119,7 +119,7 @@ public class WorldRenderer {
     private SectionGraph sectionGraph;
     private final TerrainView terrainView = new TerrainView();
     private static final boolean FOG_OCCLUSION = Boolean.parseBoolean(System.getProperty("vulkanmod.fogOcclusion", "true"));
-    private static final boolean REUSE_GRAPH = Boolean.getBoolean("vulkanmod.sectionGraphReuse");
+    private static final boolean REUSE_GRAPH = Boolean.parseBoolean(System.getProperty("vulkanmod.sectionGraphReuse", "true"));
     private static final boolean GRAPH_PROJECTION = Boolean.parseBoolean(System.getProperty("vulkanmod.graphProjection", "true"));
     private static final boolean EXACT_VIEW = Boolean.getBoolean("vulkanmod.exactTerrainView");
     private final Matrix4f lastViewProjection = new Matrix4f();

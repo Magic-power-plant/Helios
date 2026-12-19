@@ -12,6 +12,7 @@ import net.vulkanmod.vulkan.queue.CommandPool;
 import net.vulkanmod.vulkan.queue.Queue;
 import net.vulkanmod.vulkan.queue.TransferQueue;
 import org.lwjgl.system.MemoryStack;
+import org.lwjgl.system.MemoryUtil;
 import org.lwjgl.vulkan.VkBufferMemoryBarrier;
 import org.lwjgl.vulkan.VkCommandBuffer;
 import org.lwjgl.vulkan.VkMemoryBarrier;
@@ -27,7 +28,7 @@ public class UploadManager {
         INSTANCE = new UploadManager();
     }
 
-    public static final boolean ASYNC_SECTIONS = Boolean.getBoolean("vulkanmod.asyncSectionUploads");
+    public static final boolean ASYNC_SECTIONS = Boolean.parseBoolean(System.getProperty("vulkanmod.asyncSectionUploads", "true"));
     private Queue queue;
     private CommandPool.CommandBuffer commandBuffer;
     private boolean requiresFence;
@@ -65,7 +66,7 @@ public class UploadManager {
         }
 
         if (async) {
-            Synchronization.INSTANCE.addGraphicsUpload(submitted, null);
+            Synchronization.INSTANCE.addSectionUpload(submitted);
             PerformanceProbe.count(PerformanceProbe.Count.ASYNC_SECTION_BATCHES);
             // Only publish draw metadata. The GPU waits before any consumer reads the buffers.
             if (completionCallback != null) completionCallback.run();
@@ -104,9 +105,29 @@ public class UploadManager {
         recordUpload(buffer, dstOffset, src.remaining(), src, true);
     }
 
+    // The allocator packs all face buckets into one contiguous vertex segment.
+    void recordSectionVertices(Buffer buffer, int dstOffset, int size, ByteBuffer[] buckets) {
+        StagingBuffer staging = Vulkan.getStagingBuffer();
+        long address = staging.reserve(size);
+        int copied = 0;
+        for (ByteBuffer bucket : buckets) {
+            if (bucket == null) continue;
+            int bytes = bucket.remaining();
+            if (bytes > size - copied) throw new IllegalArgumentException("Section exceeds its vertex segment");
+            MemoryUtil.memCopy(MemoryUtil.memAddress(bucket), address + copied, bytes);
+            copied += bytes;
+        }
+        if (copied != size) throw new IllegalArgumentException("Incomplete section vertex segment");
+        recordStagedCopy(buffer, dstOffset, size, staging, true);
+    }
+
     private void recordUpload(Buffer buffer, long dstOffset, long bufferSize, ByteBuffer src, boolean section) {
         StagingBuffer stagingBuffer = Vulkan.getStagingBuffer();
         stagingBuffer.copyBuffer((int) bufferSize, src);
+        recordStagedCopy(buffer, dstOffset, bufferSize, stagingBuffer, section);
+    }
+
+    private void recordStagedCopy(Buffer buffer, long dstOffset, long bufferSize, StagingBuffer stagingBuffer, boolean section) {
 
         beginCommands(section);
         VkCommandBuffer commandBuffer = this.commandBuffer.getHandle();

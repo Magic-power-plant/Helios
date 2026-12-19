@@ -8,14 +8,14 @@ import net.vulkanmod.render.vertex.VertexBuilder.PackedVertexBuilder;
 import java.nio.ByteBuffer;
 
 /** The vertex allocation stays in bucket order. Only the index stream depends on the view. */
-final class OrderedSideCulling extends SectionIndexStream {
+public final class OrderedSideCulling extends SectionIndexStream {
     private static final int STRIDE = TerrainGeometryEncoding.COMPACT_SHORT_XYZ.vertexStride();
     private static final int QUAD = 4 * STRIDE;
     private static final int X = 0, Y = Short.BYTES, Z = 2 * Short.BYTES;
     private static final int MIN = (int) PackedVertexBuilder.POS_OFFSET_CONV;
     private static final int MAX = MIN + (int) (16 * PackedVertexBuilder.POS_CONV_MUL);
     private static final double MARGIN = 0.125;
-    // Four conservative plane thresholds per direction fit alongside seven face bits.
+    // Four conservative plane thresholds per axis direction, then four diagonal groups.
     private static final int BANDS = 4;
     private static final int BAND_WIDTH = 16 / BANDS;
     private static final int BAND_UNITS = BAND_WIDTH * (int) PackedVertexBuilder.POS_CONV_MUL;
@@ -24,33 +24,52 @@ final class OrderedSideCulling extends SectionIndexStream {
     private static final int UNDEFINED = QuadFacing.UNDEFINED.ordinal();
     private static final int SIDE_SHIFT = QuadFacing.COUNT;
     private final int[] vertexCounts;
-    private final byte[] hiddenBy;
-    private final int[] sideCounts;
-    private int presentSides;
+    private static final int DIAGONAL_SHIFT = 3 * AXIS_BITS;
+    private static final double DIAGONAL_MARGIN = 2 * MARGIN;
+    private final Classification classification;
 
-    OrderedSideCulling(ByteBuffer vertices, int[] vertexCounts, int startVertex, int baseInstance, boolean banded) {
-        super(startVertex, baseInstance);
-        sideCounts = new int[banded ? 3 * AXIS_BITS : 4];
-        this.vertexCounts = vertexCounts;
-        int bytes = vertices == null ? 0 : vertices.remaining();
-        if (bytes % QUAD != 0 || bytes / STRIDE != vertexCounts[UNDEFINED]) {
-            throw new IllegalArgumentException("Incomplete compact terrain quad");
-        }
-        hiddenBy = new byte[bytes / QUAD];
-        for (int i = 0; i < hiddenBy.length; i++) {
-            int offset = vertices.position() + i * QUAD;
-            int side = hiddenSide(vertices, offset, X, Y, Z, banded);
-            if (side == 0) side = hiddenSide(vertices, offset, Z, X, Y, banded) << (banded ? 2 * AXIS_BITS : 2);
-            if (banded && side == 0) side = hiddenSide(vertices, offset, Y, Z, X, true) << AXIS_BITS;
-            if (side != 0) {
-                int group = Integer.numberOfTrailingZeros(side);
-                hiddenBy[i] = (byte) group;
-                presentSides |= side;
-                sideCounts[group]++;
-            } else {
-                hiddenBy[i] = -1;
+    /** Builder-owned until publication. Contains no references to the native upload buffers. */
+    public static final class Classification {
+        private final byte[] hiddenBy;
+        private final int[] sideCounts;
+        private int presentSides;
+
+        public Classification(ByteBuffer vertices, boolean banded) {
+            sideCounts = new int[banded ? DIAGONAL_SHIFT + 4 : 4];
+            int bytes = vertices == null ? 0 : vertices.remaining();
+            if (bytes % QUAD != 0) {
+                throw new IllegalArgumentException("Incomplete compact terrain quad");
+            }
+            hiddenBy = new byte[bytes / QUAD];
+            for (int i = 0; i < hiddenBy.length; i++) {
+                int offset = vertices.position() + i * QUAD;
+                int side = hiddenSide(vertices, offset, X, Y, Z, banded);
+                if (side == 0) side = hiddenSide(vertices, offset, Z, X, Y, banded) << (banded ? 2 * AXIS_BITS : 2);
+                if (banded && side == 0) side = hiddenSide(vertices, offset, Y, Z, X, true) << AXIS_BITS;
+                if (banded && side == 0) side = diagonalSide(vertices, offset) << DIAGONAL_SHIFT;
+                if (side != 0) {
+                    int group = Integer.numberOfTrailingZeros(side);
+                    hiddenBy[i] = (byte) group;
+                    presentSides |= side;
+                    sideCounts[group]++;
+                } else {
+                    hiddenBy[i] = -1;
+                }
             }
         }
+    }
+
+    OrderedSideCulling(ByteBuffer vertices, int[] counts, int start, int instance, boolean banded) {
+        this(new Classification(vertices, banded), counts, start, instance);
+    }
+
+    OrderedSideCulling(Classification classification, int[] counts, int start, int instance) {
+        super(start, instance);
+        if (classification.hiddenBy.length * 4 != counts[UNDEFINED]) {
+            throw new IllegalArgumentException("Mismatched quad classification");
+        }
+        this.classification = classification;
+        this.vertexCounts = counts;
     }
 
     static int mask(double cameraX, double cameraZ, int sectionX, int sectionZ) {
@@ -84,6 +103,28 @@ final class OrderedSideCulling extends SectionIndexStream {
                 | (axisMask(cameraZ - sectionZ) << (2 * AXIS_BITS));
     }
 
+    // For x+z and x-z the projected section spans 32 blocks around an aligned center.
+    static int diagonalMask(double x, double z, int originX, int originZ) {
+        int sum = diagonalHalfSpace(x + z, originX + originZ + 16);
+        int difference = diagonalHalfSpace(x - z, originX - originZ);
+        return (sum | (difference << 2)) << DIAGONAL_SHIFT;
+    }
+
+    private static int diagonalHalfSpace(double coordinate, int center) {
+        if (coordinate < center - 16 - DIAGONAL_MARGIN) return 1;
+        if (coordinate > center + 16 + DIAGONAL_MARGIN) return 2;
+        return 0;
+    }
+
+    static boolean sameDiagonal(double previous, double current) {
+        if (previous == current) return true;
+        // Only the two nearest grid planes can change the result inside this interval.
+        int lower = (int) Math.floor(previous / 16) * 16;
+        return current >= lower && current < lower + 16
+                && (previous > lower + DIAGONAL_MARGIN) == (current > lower + DIAGONAL_MARGIN)
+                && (previous < lower + 16 - DIAGONAL_MARGIN) == (current < lower + 16 - DIAGONAL_MARGIN);
+    }
+
     private static int axisMask(double local) {
         if (!Double.isFinite(local)) return 0;
         if (local < -MARGIN) return BAND_MASK;
@@ -97,38 +138,38 @@ final class OrderedSideCulling extends SectionIndexStream {
         return (BAND_MASK << firstHidden) & BAND_MASK;
     }
 
-    int selection(int visibleFaces, int sides) {
-        int hidden = (visibleFaces & ChunkCullingProtocol.UNDEFINED_BIT) == 0 ? 0 : sides & presentSides;
-        return visibleFaces | (hidden << SIDE_SHIFT);
+    long selection(int visibleFaces, int sides) {
+        int hidden = (visibleFaces & ChunkCullingProtocol.UNDEFINED_BIT) == 0 ? 0 : sides & classification.presentSides;
+        return visibleFaces | ((long) hidden << SIDE_SHIFT);
     }
 
-    int skippedIndices(int selection) {
+    int skippedIndices(long selection) {
         int skipped = 0;
-        for (int sides = selection >>> SIDE_SHIFT; sides != 0; sides &= sides - 1) {
-            skipped += sideCounts[Integer.numberOfTrailingZeros(sides)] * 6;
+        for (int sides = (int) (selection >>> SIDE_SHIFT); sides != 0; sides &= sides - 1) {
+            skipped += classification.sideCounts[Integer.numberOfTrailingZeros(sides)] * 6;
         }
         return skipped;
     }
 
     @Override
-    protected int indexCount(int selection) {
+    protected int indexCount(long selection) {
         int vertices = 0;
-        for (int faces = selection & ((1 << SIDE_SHIFT) - 1); faces != 0; faces &= faces - 1) {
+        for (int faces = (int) selection & ((1 << SIDE_SHIFT) - 1); faces != 0; faces &= faces - 1) {
             vertices += vertexCounts[Integer.numberOfTrailingZeros(faces)];
         }
         return vertices / 4 * 6 - skippedIndices(selection);
     }
 
     @Override
-    protected void writeIndices(ByteBuffer destination, int indexSize, int selection) {
-        int sides = selection >>> SIDE_SHIFT;
+    protected void writeIndices(ByteBuffer destination, int indexSize, long selection) {
+        int sides = (int) (selection >>> SIDE_SHIFT);
         int start = 0;
         for (int face = 0; face < vertexCounts.length; face++) {
             int end = start + vertexCounts[face];
             if ((selection & (1 << face)) != 0) {
                 for (int vertex = start; vertex < end; vertex += 4) {
                     if (face == UNDEFINED) {
-                        int group = hiddenBy[(vertex - start) / 4];
+                        int group = classification.hiddenBy[(vertex - start) / 4];
                         if (group >= 0 && (sides & (1 << group)) != 0) continue;
                     }
                     if (indexSize == Short.BYTES) {
@@ -142,6 +183,28 @@ final class OrderedSideCulling extends SectionIndexStream {
             }
             start = end;
         }
+    }
+
+    // Crossed foliage has vertical planes x + z = c or x - z = c. Require both
+    // triangles to agree on winding and all four packed positions to lie on the plane.
+    private static int diagonalSide(ByteBuffer source, int offset) {
+        int x = source.getShort(offset + X);
+        int z = source.getShort(offset + Z);
+        boolean sum = true;
+        boolean difference = true;
+        for (int i = 0; i < 4; i++) {
+            int px = source.getShort(offset + i * STRIDE + X);
+            int pz = source.getShort(offset + i * STRIDE + Z);
+            if (px < MIN || px > MAX || pz < MIN || pz > MAX) return 0;
+            sum &= px + pz == x + z;
+            difference &= px - pz == x - z;
+            if (!sum && !difference) return 0;
+        }
+        long first = orientation(source, offset, Y, Z, STRIDE, 2 * STRIDE);
+        long second = orientation(source, offset, Y, Z, 2 * STRIDE, 3 * STRIDE);
+        if (first > 0 && second > 0) return sum ? 1 : 4;
+        if (first < 0 && second < 0) return sum ? 2 : 8;
+        return 0;
     }
 
     private static int hiddenSide(ByteBuffer source, int offset, int axis, int u, int v, boolean banded) {

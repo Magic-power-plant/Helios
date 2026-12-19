@@ -26,7 +26,7 @@ import java.util.IdentityHashMap;
 public class TaskDispatcher {
     private static final boolean SCHEDULING = Boolean.getBoolean("vulkanmod.sectionScheduling");
     // Limit render-thread work independently of distance-based worker prioritization.
-    private static final boolean APPLY_BUDGET = SCHEDULING || Boolean.getBoolean("vulkanmod.sectionApplyBudget");
+    private static final boolean APPLY_BUDGET = SCHEDULING || Boolean.parseBoolean(System.getProperty("vulkanmod.sectionApplyBudget", "true"));
     public static final long SECTION_BUDGET_NS = APPLY_BUDGET
             ? Math.max(1, Long.getLong("vulkanmod.sectionBudgetNs", 1_000_000L)) : 0;
     public static final long SECTION_BUDGET_BYTES = APPLY_BUDGET

@@ -3,6 +3,7 @@ package net.vulkanmod.render.chunk.buffer;
 import it.unimi.dsi.fastutil.ints.Int2ReferenceOpenHashMap;
 import net.vulkanmod.Initializer;
 import net.vulkanmod.render.chunk.util.Util;
+import net.vulkanmod.vulkan.Vulkan;
 import net.vulkanmod.vulkan.memory.MemoryManager;
 import net.vulkanmod.vulkan.memory.MemoryType;
 import net.vulkanmod.vulkan.memory.MemoryTypes;
@@ -115,6 +116,20 @@ public class AreaBuffer {
         if (offset != -1) {
             MemoryManager.getInstance().addToFreeSegment(this, offset);
         }
+    }
+
+    void uploadSection(Segment segment, ByteBuffer[] buckets) {
+        if (segment.size > Vulkan.getStagingBuffer().getBufferSize()) {
+            // Large modded meshes can span multiple staging batches.
+            int offset = 0;
+            for (ByteBuffer bucket : buckets) {
+                if (bucket == null) continue;
+                upload(segment, bucket, offset);
+                offset += bucket.remaining();
+            }
+            return;
+        }
+        UploadManager.INSTANCE.recordSectionVertices(buffer, segment.offset, segment.size, buckets);
     }
 
     public void upload(Segment segment, ByteBuffer byteBuffer, int offset) {

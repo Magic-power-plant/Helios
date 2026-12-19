@@ -148,7 +148,7 @@ Vulkan 的「优化 → 粒子紧排写入」会保存到 `vulkanmod_settings.js
 
 ### 静态粒子和区段图
 
-生产客户端可用 `-Dvulkanmod.particleReuse=true`、`-Dvulkanmod.particlePacked=true` 和 `-Dvulkanmod.sectionGraphReuse=true` 独立启用三项优化。默认关闭，动态尺寸修正和投影变化检测始终生效。基准脚本按实验组显式设置开关。
+生产客户端可用 `-Dvulkanmod.particleReuse=true` 和 `-Dvulkanmod.particlePacked=true` 独立启用两项粒子优化。区段图复用默认开启，可用 `-Dvulkanmod.sectionGraphReuse=false` 关闭。动态尺寸修正和投影变化检测始终生效。基准脚本按实验组显式设置开关。
 
 ```powershell
 $probe = '.\tests\helios-baseline\run.ps1'
@@ -212,7 +212,9 @@ $motion = @{ Frames = 7200; RenderDistance = 16; Repeats = 1; MoveCamera = $true
 
 `-WorldSwitchStress` 自动开启 `-QueueStress`、`-FrameSyncStress` 及同步验证，使用同一快照的两份独立副本。采样期间确认客户端往返下界、回读后交换链代次增加。采样后返回标题页，等待首个内置服务器线程退出和渲染器解绑，再加载 `BaselineSecond`。确认存档路径、可见区段和指定地形区段编译完成后保存 `switched.png`，继续检查 HUD、缩放、资源重载及退出回收。该模式需要窗口呈现和源存档。
 
-以上开关默认关闭。Vulkan 每轮在 `runs[]` 记录生效的 `sectionBudgetNs` 与 `sectionBudgetBytes`，关闭时均为 0。详细采样在 `frameTiming.p1Totals` 汇总预算触发次数、应用量、丢弃量及字节数。`frameTiming.sectionBacklog` 给出应用前队列长度、字节数和最老结果等待时间的峰值与末帧值。异步批次数见 `frameTiming.passTotals.ASYNC_SECTION_BATCHES`。
+生产客户端默认开启区段应用预算与异步上传，可分别通过 `-Dvulkanmod.sectionApplyBudget=false` 和 `-Dvulkanmod.asyncSectionUploads=false` 关闭。启用距离调度时始终使用预算。基准脚本复现生产默认地形路径时需传入 `-BandedQuadCulling -GraphProjection -MovingTerrainCache -GraphReuse -SectionApplyBudget -AsyncSectionUploads`。
+
+Vulkan 每轮在 `runs[]` 记录生效的 `sectionBudgetNs` 与 `sectionBudgetBytes`，关闭时均为 0。详细采样在 `frameTiming.p1Totals` 汇总预算触发次数、应用量、丢弃量及字节数。`frameTiming.sectionBacklog` 给出应用前队列长度、字节数和最老结果等待时间的峰值与末帧值。异步批次数见 `frameTiming.passTotals.ASYNC_SECTION_BATCHES`。
 
 ```powershell
 $trial = Get-Date -Format 'yyyyMMdd-HHmmss'

@@ -1,5 +1,6 @@
 package net.vulkanmod.vulkan;
 
+import it.unimi.dsi.fastutil.ints.IntArrayList;
 import it.unimi.dsi.fastutil.longs.LongArrayList;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import net.vulkanmod.Initializer;
@@ -11,6 +12,7 @@ import net.vulkanmod.vulkan.util.VkResult;
 import org.lwjgl.system.MemoryStack;
 import org.lwjgl.system.MemoryUtil;
 import org.lwjgl.vulkan.VkDevice;
+import org.lwjgl.vulkan.VkSubmitInfo;
 
 import java.nio.LongBuffer;
 
@@ -32,6 +34,7 @@ public class Synchronization {
     private final ObjectArrayList<Runnable> fenceCallbacks = new ObjectArrayList<>();
 
     private final LongArrayList semaphores = new LongArrayList();
+    private final IntArrayList waitStages = new IntArrayList();
     private final ObjectArrayList<CommandPool.CommandBuffer> semaphoreCbs = new ObjectArrayList<>();
 
     Synchronization(int allocSize) {
@@ -55,14 +58,25 @@ public class Synchronization {
             }
         }
         else {
-            this.semaphores.add(commandBuffer.getSemaphore());
+            addWaitSemaphore(commandBuffer.getSemaphore());
             this.semaphoreCbs.add(commandBuffer);
         }
     }
 
     /** Graphics uploads share queue order, staging storage and the consuming frame's retirement. */
     public synchronized void addGraphicsUpload(CommandPool.CommandBuffer commandBuffer, Runnable callback) {
-        this.addCommandBuffer(commandBuffer, true);
+        addGraphicsUpload(commandBuffer, callback, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT);
+    }
+
+    public synchronized void addSectionUpload(CommandPool.CommandBuffer commandBuffer) {
+        // Only vertex and index fetches consume terrain transfers.
+        addGraphicsUpload(commandBuffer, null, VK_PIPELINE_STAGE_VERTEX_INPUT_BIT);
+    }
+
+    private void addGraphicsUpload(CommandPool.CommandBuffer commandBuffer, Runnable callback, int waitStage) {
+        this.semaphores.add(commandBuffer.getSemaphore());
+        this.waitStages.add(waitStage);
+        this.semaphoreCbs.add(commandBuffer);
         this.addFence(commandBuffer.getFence());
         if (callback != null) {
             this.fenceCallbacks.add(callback);
@@ -117,14 +131,30 @@ public class Synchronization {
 
     public synchronized void addWaitSemaphore(long semaphore) {
         this.semaphores.add(semaphore);
+        this.waitStages.add(VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT);
     }
 
-    public LongBuffer getWaitSemaphores(MemoryStack stack) {
+    public synchronized int prepareSubmit(MemoryStack stack, VkSubmitInfo submit, long acquireSemaphore) {
+        if (acquireSemaphore != VK_NULL_HANDLE) {
+            semaphores.add(acquireSemaphore);
+            waitStages.add(VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT);
+        }
+        int count = semaphores.size();
+        if (count > 0) {
+            submit.pWaitDstStageMask(stack.mallocInt(count).put(waitStages.elements(), 0, count).flip());
+            submit.pWaitSemaphores(getWaitSemaphores(stack));
+            submit.waitSemaphoreCount(count);
+        }
+        return count;
+    }
+
+    public synchronized LongBuffer getWaitSemaphores(MemoryStack stack) {
         var buffer = stack.mallocLong(this.semaphores.size())
                           .put(this.semaphores.elements(), 0, this.semaphores.size());
         buffer.flip();
 
         this.semaphores.clear();
+        this.waitStages.clear();
         return buffer;
     }
 

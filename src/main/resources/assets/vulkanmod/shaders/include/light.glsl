@@ -30,11 +30,7 @@ vec4 sample_lightmap(sampler2D lightMap, ivec2 uv) {
 }
 
 vec4 sample_lightmap2(sampler2D lightMap, uint uv) {
-    const ivec2 lm = ivec2(bitfieldExtract(uv, 4, 4), bitfieldExtract(uv, 12, 4));
-    if (lm.x >= 15 && lm.y >= 15) {
-        return vec4(1.0);
-    }
-
-    //    const ivec2 lm = ivec2(uv >> 12, (uv >> 4) & 0xF);
+    if ((uv & 0xf0f0u) == 0xf0f0u) return vec4(1.0);
+    ivec2 lm = ivec2((uv >> 4) & 15u, (uv >> 12) & 15u);
     return texelFetch(lightMap, lm, 0);
 }

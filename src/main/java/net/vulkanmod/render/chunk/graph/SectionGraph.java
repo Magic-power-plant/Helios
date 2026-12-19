@@ -333,30 +333,23 @@ public class SectionGraph {
 
         this.sectionQueue.ensureCapacity(6);
 
-        RenderSection relativeSection;
-
-        relativeSection = renderSection.adjDown;
-        checkToAdd(renderSection, relativeSection, (byte) GraphDirections.DOWN, (byte) GraphDirections.UP, dirs);
-
-        relativeSection = renderSection.adjUp;
-        checkToAdd(renderSection, relativeSection, (byte) GraphDirections.UP, (byte) GraphDirections.DOWN, dirs);
-
-        relativeSection = renderSection.adjNorth;
-        checkToAdd(renderSection, relativeSection, (byte) GraphDirections.NORTH, (byte) GraphDirections.SOUTH, dirs);
-
-        relativeSection = renderSection.adjSouth;
-        checkToAdd(renderSection, relativeSection, (byte) GraphDirections.SOUTH, (byte) GraphDirections.NORTH, dirs);
-
-        relativeSection = renderSection.adjWest;
-        checkToAdd(renderSection, relativeSection, (byte) GraphDirections.WEST, (byte) GraphDirections.EAST, dirs);
-
-        relativeSection = renderSection.adjEast;
-        checkToAdd(renderSection, relativeSection, (byte) GraphDirections.EAST, (byte) GraphDirections.WEST, dirs);
-    }
-
-    private void checkToAdd(RenderSection renderSection, RenderSection relativeSection, byte dir, byte opposite, byte dirs) {
-        if ((dirs & (1 << dir)) != 0) {
-            addNode(renderSection, relativeSection, dir, opposite);
+        if ((dirs & (1 << GraphDirections.DOWN)) != 0) {
+            addNode(renderSection, renderSection.adjDown, (byte) GraphDirections.DOWN, (byte) GraphDirections.UP);
+        }
+        if ((dirs & (1 << GraphDirections.UP)) != 0) {
+            addNode(renderSection, renderSection.adjUp, (byte) GraphDirections.UP, (byte) GraphDirections.DOWN);
+        }
+        if ((dirs & (1 << GraphDirections.NORTH)) != 0) {
+            addNode(renderSection, renderSection.adjNorth, (byte) GraphDirections.NORTH, (byte) GraphDirections.SOUTH);
+        }
+        if ((dirs & (1 << GraphDirections.SOUTH)) != 0) {
+            addNode(renderSection, renderSection.adjSouth, (byte) GraphDirections.SOUTH, (byte) GraphDirections.NORTH);
+        }
+        if ((dirs & (1 << GraphDirections.WEST)) != 0) {
+            addNode(renderSection, renderSection.adjWest, (byte) GraphDirections.WEST, (byte) GraphDirections.EAST);
+        }
+        if ((dirs & (1 << GraphDirections.EAST)) != 0) {
+            addNode(renderSection, renderSection.adjEast, (byte) GraphDirections.EAST, (byte) GraphDirections.WEST);
         }
     }
 
@@ -381,7 +374,9 @@ public class SectionGraph {
         long nodeStart = net.vulkanmod.dev.PerformanceProbe.start(net.vulkanmod.dev.PerformanceProbe.Cpu.SECTION_GRAPH_NODE);
         net.vulkanmod.dev.PerformanceProbe.count(net.vulkanmod.dev.PerformanceProbe.Count.SECTION_EDGES);
         boolean firstVisit = relativeSection.getLastFrame() != this.lastFrame;
-        boolean newSource = firstVisit || (relativeSection.sourceDirs & 1 << direction) == 0;
+        byte propagatedDirections = (byte) (renderSection.directions & ~(1 << opposite));
+        boolean increase = (renderSection.sourceDirs & 1 << direction) == 0 && !renderSection.isCompletelyEmpty();
+        byte cost = increase ? (byte) (renderSection.directionChanges + 1) : renderSection.directionChanges;
         if (firstVisit) {
             relativeSection.setLastFrame(this.lastFrame);
 
@@ -389,28 +384,24 @@ public class SectionGraph {
             relativeSection.sourceDirs = (byte) (1 << direction);
 
             final byte steps = (byte) (renderSection.steps + 1);
-            relativeSection.directionChanges = (byte) (steps < 10 ? 0 : 127);
+            relativeSection.directionChanges = steps < 10 ? 0 : cost;
             relativeSection.steps = steps;
-
-            relativeSection.directions = 0;
-        }
-
-        byte propagatedDirections = (byte) (renderSection.directions & ~(1 << opposite));
-        boolean newPath = newSource || (relativeSection.directions & propagatedDirections) != propagatedDirections;
-        relativeSection.directions |= propagatedDirections;
-        if (newSource) {
-            relativeSection.addDir(direction);
-        }
-        boolean increase = (renderSection.sourceDirs & 1 << direction) == 0 && !renderSection.isCompletelyEmpty();
-        byte dc = increase ? (byte) (renderSection.directionChanges + 1) : renderSection.directionChanges;
-
-        boolean shorter = dc < relativeSection.directionChanges;
-        if (shorter) relativeSection.directionChanges = dc;
-        // A pending node will consume all merged paths when polled. A later source or
-        // a lower direction cost must still propagate after that visit has completed.
-        if (firstVisit || (!relativeSection.queuedForTraversal && (newPath || shorter))) {
+            relativeSection.directions = propagatedDirections;
             relativeSection.queuedForTraversal = true;
             this.sectionQueue.add(relativeSection);
+        } else {
+            // Until the node is polled we can merge incoming paths without requeuing.
+            byte sources = relativeSection.sourceDirs;
+            byte directions = relativeSection.directions;
+            relativeSection.addDir(direction);
+            relativeSection.directions |= propagatedDirections;
+            boolean shorter = cost < relativeSection.directionChanges;
+            if (shorter) relativeSection.directionChanges = cost;
+            if (!relativeSection.queuedForTraversal && (shorter || sources != relativeSection.sourceDirs
+                    || directions != relativeSection.directions)) {
+                relativeSection.queuedForTraversal = true;
+                this.sectionQueue.add(relativeSection);
+            }
         }
         net.vulkanmod.dev.PerformanceProbe.stop(net.vulkanmod.dev.PerformanceProbe.Cpu.SECTION_GRAPH_NODE, nodeStart);
     }

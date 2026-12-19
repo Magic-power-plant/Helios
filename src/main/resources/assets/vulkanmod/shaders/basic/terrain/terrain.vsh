@@ -22,7 +22,9 @@ layout (location = 1) out vec2 texCoord0;
 layout (location = 2) out float fogValue;
 #else
 layout (location = 2) out float sphericalVertexDistance;
+#ifndef SPHERICAL_FOG
 layout (location = 3) out float cylindricalVertexDistance;
+#endif
 #endif
 
 #define COMPRESSED_VERTEX
@@ -32,7 +34,11 @@ layout (location = 3) out float cylindricalVertexDistance;
 #elif defined(COMPRESSED_VERTEX)
     layout (location = 0) in ivec4 Position;
     layout (location = 1) in uvec2 UV0;
-    layout (location = 2) in uint PackedColor;
+    #ifdef NORMALIZED_TERRAIN_COLOR
+        layout (location = 2) in vec4 Color;
+    #else
+        layout (location = 2) in uint PackedColor;
+    #endif
 #else
     layout (location = 0) in vec3 Position;
     layout (location = 1) in vec4 Color;
@@ -70,10 +76,14 @@ void main() {
             FogEnvironmentalStart, FogEnvironmentalEnd, FogRenderDistanceStart, FogRenderDistanceEnd);
 #else
     sphericalVertexDistance = fog_spherical_distance(pos);
+#ifndef SPHERICAL_FOG
     cylindricalVertexDistance = fog_cylindrical_distance(pos);
 #endif
+#endif
 
+#ifndef NORMALIZED_TERRAIN_COLOR
     const vec4 Color = unpackUnorm4x8(PackedColor);
+#endif
     vertexColor = Color * sample_lightmap2(Sampler2, Position.a);
     texCoord0 = UV0 * UV_INV;
 }

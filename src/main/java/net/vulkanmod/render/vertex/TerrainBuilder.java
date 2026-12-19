@@ -118,6 +118,13 @@ public class TerrainBuilder {
         this.quadSorter.setupQuadSortingPoints(bufferPtr, vertexCount, this.geometryEncoding);
     }
 
+    public boolean hasVertices() {
+        for (TerrainBufferBuilder bucket : bufferBuilders) {
+            if (bucket.getVertices() != 0) return true;
+        }
+        return false;
+    }
+
     public DrawState endDrawing() {
         for (TerrainBufferBuilder bufferBuilder : this.bufferBuilders) {
             bufferBuilder.end();

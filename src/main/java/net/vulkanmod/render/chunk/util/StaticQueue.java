@@ -28,6 +28,10 @@ public class StaticQueue<T> implements Iterable<T> {
         return this.position < this.limit;
     }
 
+    public T get(int index) {
+        return queue[java.util.Objects.checkIndex(index, limit)];
+    }
+
     public T poll() {
         T t = this.queue[position];
         this.position++;

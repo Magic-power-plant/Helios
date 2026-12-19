@@ -10,7 +10,10 @@ import net.vulkanmod.render.shader.ShaderLoadUtil;
 import net.vulkanmod.render.vertex.CustomVertexFormat;
 import net.vulkanmod.render.vertex.TerrainGeometryEncoding;
 import net.vulkanmod.render.vertex.TerrainRenderType;
+import net.vulkanmod.vulkan.VRenderSystem;
 import net.vulkanmod.vulkan.shader.GraphicsPipeline;
+import net.vulkanmod.vulkan.shader.Uniforms;
+import net.vulkanmod.vulkan.shader.uniform.TerrainUniformSources;
 import net.vulkanmod.vulkan.shader.Pipeline;
 import net.vulkanmod.vulkan.shader.VertexInputLayout;
 import net.vulkanmod.vulkan.shader.SPIRVUtils.ShaderKind;
@@ -20,6 +23,9 @@ import java.nio.ByteOrder;
 import java.util.List;
 import java.util.function.Function;
 
+import static org.lwjgl.vulkan.VK10.VK_FORMAT_R8G8B8A8_UNORM;
+import static org.lwjgl.vulkan.VK10.VK_FORMAT_R16G16_UINT;
+import static org.lwjgl.vulkan.VK10.VK_FORMAT_R16G16B16A16_SINT;
 import static org.lwjgl.vulkan.VK10.VK_FORMAT_R32G32B32A32_UINT;
 import static org.lwjgl.vulkan.VK10.VK_VERTEX_INPUT_RATE_VERTEX;
 
@@ -51,7 +57,7 @@ public abstract class PipelineManager {
     }
 
     static GraphicsPipeline
-            terrainShader, terrainShaderEarlyZ, cutoutFogVariant,
+            terrainShader, terrainShaderEarlyZ, cutoutFogVariant, sphericalCutout,
             fastBlitPipeline, targetBlitPipeline, cloudsPipeline,
             positionPipeline, positionTexPipeline,
             positionColorPipeline, positionColorNormalPipeline, positionColorLightmapPipeline,
@@ -84,6 +90,9 @@ public abstract class PipelineManager {
         terrainShaderEarlyZ = createTerrainPipeline(terrainInput, "terrain_earlyZ", "terrain_earlyZ", "");
         terrainShader = createTerrainPipeline(terrainInput, "terrain", "terrain", "");
         cutoutFogVariant = createCutoutFogVariant(terrainInput);
+        sphericalCutout = cutoutFogVariant == null && terrainInput == CustomVertexFormat.COMPACT_TERRAIN
+                ? createTerrainPipeline(terrainInput, "terrain", "terrain_spherical", "#define SPHERICAL_FOG\n")
+                : null;
         fastBlitPipeline = createPipeline("blit", CustomVertexFormat.NONE);
         targetBlitPipeline = createPipeline("blit_target", CustomVertexFormat.NONE);
         cloudsPipeline = createPipeline("clouds", DefaultVertexFormat.POSITION_COLOR);
@@ -161,6 +170,13 @@ public abstract class PipelineManager {
                     List.of(new VertexInputLayout.Binding(0, input.getVertexSize(), VK_VERTEX_INPUT_RATE_VERTEX)),
                     List.of(new VertexInputLayout.Attribute(0, 0, VK_FORMAT_R32G32B32A32_UINT, 0)));
             vertexDefines += "#define PACKED_TERRAIN_INPUT\n";
+        } else if (input == CustomVertexFormat.COMPACT_TERRAIN && ByteOrder.nativeOrder() == ByteOrder.LITTLE_ENDIAN) {
+            layout = new VertexInputLayout(
+                    List.of(new VertexInputLayout.Binding(0, input.getVertexSize(), VK_VERTEX_INPUT_RATE_VERTEX)),
+                    List.of(new VertexInputLayout.Attribute(0, 0, VK_FORMAT_R16G16B16A16_SINT, 0),
+                            new VertexInputLayout.Attribute(1, 0, VK_FORMAT_R16G16_UINT, 8),
+                            new VertexInputLayout.Attribute(2, 0, VK_FORMAT_R8G8B8A8_UNORM, 12)));
+            vertexDefines += "#define NORMALIZED_TERRAIN_COLOR\n";
         }
         Pipeline.Builder builder = new Pipeline.Builder(input, layout, name);
         builder.parseBindings(config);
@@ -179,14 +195,28 @@ public abstract class PipelineManager {
     }
 
     public static boolean isBuiltinTerrainShader(GraphicsPipeline pipeline) {
-        return pipeline != null && (pipeline == terrainShader || pipeline == terrainShaderEarlyZ || pipeline == cutoutFogVariant);
+        return pipeline != null && (pipeline == terrainShader || pipeline == terrainShaderEarlyZ
+                || pipeline == cutoutFogVariant || pipeline == sphericalCutout);
     }
 
     public static GraphicsPipeline getTerrainShader(TerrainRenderType renderType) {
         if (shaderGetter != null) return shaderGetter.apply(renderType);
-        if (renderType == TerrainRenderType.CUTOUT_MIPPED && cutoutFogVariant != null) return cutoutFogVariant;
+        if (renderType == TerrainRenderType.CUTOUT_MIPPED) {
+            if (cutoutFogVariant != null) return cutoutFogVariant;
+            if (sphericalCutout != null && sharedFogRange()) return sphericalCutout;
+        }
         return renderType == TerrainRenderType.TRANSLUCENT || renderType == TerrainRenderType.WATER
                 ? terrainShaderEarlyZ : terrainShader;
+    }
+
+    private static boolean sharedFogRange() {
+        var fog = VRenderSystem.getFogData();
+        return fog != null && fog.environmentalStart == fog.renderDistanceStart
+                && fog.environmentalEnd == fog.renderDistanceEnd
+                && TerrainUniformSources.stable(Uniforms.vec1f_uniformMap.get("FogEnvironmentalStart"))
+                && TerrainUniformSources.stable(Uniforms.vec1f_uniformMap.get("FogEnvironmentalEnd"))
+                && TerrainUniformSources.stable(Uniforms.vec1f_uniformMap.get("FogRenderDistanceStart"))
+                && TerrainUniformSources.stable(Uniforms.vec1f_uniformMap.get("FogRenderDistanceEnd"));
     }
 
     public static synchronized void setShaderGetter(Function<TerrainRenderType, GraphicsPipeline> consumer) {
@@ -265,7 +295,7 @@ public abstract class PipelineManager {
 
     public static void destroyPipelines() {
         GraphicsPipeline[] pipelines = {
-                terrainShaderEarlyZ, terrainShader, cutoutFogVariant, fastBlitPipeline, targetBlitPipeline, cloudsPipeline,
+                terrainShaderEarlyZ, terrainShader, cutoutFogVariant, sphericalCutout, fastBlitPipeline, targetBlitPipeline, cloudsPipeline,
                 positionPipeline, positionTexPipeline, positionColorPipeline, positionColorNormalPipeline,
                 positionColorLightmapPipeline, positionTexColorPipeline, positionColorTexPipeline,
                 positionColorTexLightmapPipeline, positionTexLightmapColorPipeline, positionTexColorNormalPipeline,

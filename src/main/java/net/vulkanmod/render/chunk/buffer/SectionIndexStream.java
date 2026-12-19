@@ -13,20 +13,20 @@ abstract class SectionIndexStream {
 
     final DrawBuffers.DrawParameters draw = new DrawBuffers.DrawParameters();
     private Storage owner;
-    private int selection;
+    private long selection;
 
     SectionIndexStream(int vertexOffset, int baseInstance) {
         draw.set(0, -1, vertexOffset, baseInstance);
     }
 
-    protected abstract int indexCount(int selection);
-    protected abstract void writeIndices(ByteBuffer destination, int indexSize, int selection);
+    protected abstract int indexCount(long selection);
+    protected abstract void writeIndices(ByteBuffer destination, int indexSize, long selection);
 
-    final boolean matches(Storage storage, int selection) {
+    final boolean matches(Storage storage, long selection) {
         return owner == storage && this.selection == selection;
     }
 
-    final boolean update(Storage storage, int selection) {
+    final boolean update(Storage storage, long selection) {
         if (matches(storage, selection)) return false;
         int count = indexCount(selection);
         int first = -1;

@@ -21,6 +21,7 @@ import net.vulkanmod.render.chunk.build.thread.BuilderResources;
 import net.vulkanmod.render.chunk.build.thread.ThreadBuilderPack;
 import net.vulkanmod.render.chunk.cull.QuadFacing;
 import net.vulkanmod.render.vertex.TerrainBuilder;
+import net.vulkanmod.render.vertex.TerrainGeometryEncoding;
 import net.vulkanmod.render.vertex.TerrainRenderType;
 import net.vulkanmod.api.scene.SceneSectionKey;
 import net.vulkanmod.internal.terrain.TerrainSectionCapture;
@@ -203,8 +204,16 @@ public class BuildTask extends ChunkTask {
             TerrainBuilder builder = bufferBuilders.builder(renderType);
 
             TerrainBuilder.DrawState drawState = builder.endDrawing();
+            if (!builder.hasVertices()) {
+                builder.clear();
+                continue;
+            }
             UploadBuffer uploadBuffer = new UploadBuffer(builder, drawState);
             compileResult.renderedLayers.put(renderType, uploadBuffer);
+            if (renderType == TerrainRenderType.CUTOUT_MIPPED && uploadBuffer.autoIndices
+                    && uploadBuffer.geometryEncoding() == TerrainGeometryEncoding.COMPACT_SHORT_XYZ) {
+                uploadBuffer.sideClassification();
+            }
 
             builder.clear();
         }

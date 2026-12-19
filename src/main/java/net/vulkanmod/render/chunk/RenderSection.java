@@ -28,6 +28,15 @@ import java.util.Set;
 
 public class RenderSection {
     private static final long OPEN_VISIBILITY = -1L;
+    // Each byte is an outgoing visibility row. Incoming directions use the opposite row.
+    private static final long[] SOURCE_ROWS = new long[64];
+
+    static {
+        for (int mask = 1; mask < SOURCE_ROWS.length; mask++) {
+            int row = Integer.numberOfTrailingZeros(mask) ^ 1;
+            SOURCE_ROWS[mask] = SOURCE_ROWS[mask & (mask - 1)] | (0xffL << (row * 8));
+        }
+    }
 
     private ChunkArea chunkArea;
     public byte frustumIndex;
@@ -416,6 +425,7 @@ public class RenderSection {
     }
 
     public void resetDrawParameters(TerrainRenderType renderType) {
+        if (drawableFaces(renderType) == 0) return;
         if (this.chunkArea != null) this.chunkArea.getDrawBuffers().invalidateDraws();
         drawableFaces &= ~(0xffL << (renderType.ordinal() * 8));
         for (int i = 0; i < QuadFacing.COUNT; ++i) {
@@ -484,13 +494,10 @@ public class RenderSection {
 
         int sources = sourceDirs & 0x3f;
         if (sources != 0 && visibility == OPEN_VISIBILITY) return (byte) 0xff;
-        byte visibleDirections = 0;
-        while (sources != 0) {
-            int direction = Integer.numberOfTrailingZeros(sources);
-            visibleDirections |= (byte) (visibility >>> (Util.getOppositeDirIdx((byte) direction) << 3));
-            sources &= sources - 1;
-        }
-        return visibleDirections;
+        long rows = visibility & SOURCE_ROWS[sources];
+        rows |= rows >>> 32;
+        rows |= rows >>> 16;
+        return (byte) (rows | (rows >>> 8));
     }
 
     public long getVisibility() {

@@ -248,7 +248,9 @@ public class Renderer {
 
     private int framesNum;
     private List<VkCommandBuffer> mainCommandBuffers;
-    private ArrayList<Long> imageAvailableSemaphores;
+    private long[] imageAvailableSemaphores;
+    // This semaphore is never referenced by an in-flight submit. Rotate it only after retirement.
+    private long spareAcquireSemaphore;
     private ArrayList<Long> presentReadySemaphores;
     private ArrayList<Long> inFlightFences;
     private List<CommandPool.CommandBuffer> transferCbs;
@@ -375,7 +377,7 @@ public class Renderer {
     }
 
     private void createFrameSyncObjects() {
-        imageAvailableSemaphores = new ArrayList<>(framesNum);
+        imageAvailableSemaphores = new long[framesNum];
         inFlightFences = new ArrayList<>(framesNum);
         frameSubmissionSerials = new long[framesNum];
 
@@ -389,13 +391,16 @@ public class Renderer {
             fenceInfo.flags(VK_FENCE_CREATE_SIGNALED_BIT);
 
             LongBuffer pImageAvailableSemaphore = stack.mallocLong(1);
+            Synchronization.checkResult(vkCreateSemaphore(device, semaphoreInfo, null, pImageAvailableSemaphore),
+                    "Create spare acquisition semaphore");
+            spareAcquireSemaphore = pImageAvailableSemaphore.get(0);
             LongBuffer pFence = stack.mallocLong(1);
 
             for (int i = 0; i < framesNum; i++) {
 
                 Synchronization.checkResult(vkCreateSemaphore(device, semaphoreInfo, null, pImageAvailableSemaphore),
                         "Create image acquisition semaphore");
-                imageAvailableSemaphores.add(pImageAvailableSemaphore.get(0));
+                imageAvailableSemaphores[i] = pImageAvailableSemaphore.get(0);
                 Synchronization.checkResult(vkCreateFence(device, fenceInfo, null, pFence), "Create frame fence");
                 inFlightFences.add(pFence.get(0));
 
@@ -524,10 +529,25 @@ public class Renderer {
         p.pop();
         p.push("Frame_fence");
 
+        // WSI can find a free image while the GPU finishes the slot's previous commands.
+        int imageIndex = PerformanceProbe.OFFSCREEN ? currentFrame : acquireNextImage();
+        if (imageIndex == SwapchainSyncState.INVALID_IMAGE_INDEX) {
+            PerformanceProbe.cancelAcquire();
+            this.recursion--;
+            p.pop();
+            swapChainUpdate = true;
+            skipRendering = true;
+            return;
+        }
+
         long fenceStart = PerformanceProbe.startFrameSection(Cpu.FRAME_FENCE_WAIT);
         int frameFenceResult;
         try {
-            frameFenceResult = vkWaitForFences(device, inFlightFences.get(currentFrame), true, VUtil.UINT64_MAX);
+            long fence = inFlightFences.get(currentFrame);
+            frameFenceResult = vkGetFenceStatus(device, fence);
+            if (frameFenceResult == VK_NOT_READY) {
+                frameFenceResult = vkWaitForFences(device, fence, true, VUtil.UINT64_MAX);
+            }
         } finally {
             PerformanceProbe.stop(Cpu.FRAME_FENCE_WAIT, fenceStart);
         }
@@ -561,49 +581,38 @@ public class Renderer {
         currentCmdBuffer = mainCommandBuffers.get(currentFrame);
         Synchronization.checkResult(vkResetCommandBuffer(currentCmdBuffer, 0), "Reset frame commands");
 
+        if (PerformanceProbe.OFFSCREEN) {
+            acquiredImageState.bindOffscreen(imageIndex, swapChain.getGeneration(), swapChain.getImagesNum());
+        } else {
+            long retired = imageAvailableSemaphores[currentFrame];
+            imageAvailableSemaphores[currentFrame] = spareAcquireSemaphore;
+            spareAcquireSemaphore = retired;
+            acquiredImageState.acquire(imageIndex, swapChain.getGeneration(), swapChain.getImagesNum());
+        }
+        mainPass.onImageAcquired();
         try (MemoryStack stack = stackPush()) {
-            if (PerformanceProbe.OFFSCREEN) {
-                acquiredImageState.bindOffscreen(currentFrame, swapChain.getGeneration(), swapChain.getImagesNum());
-                mainPass.onImageAcquired();
-                this.beginMainRenderPass(stack);
-                p.pop();
-                return;
-            }
-            IntBuffer pImageIndex = stack.mallocInt(1);
-
-            long acquireStart = PerformanceProbe.startFrameSection(Cpu.FRAME_ACQUIRE);
-            int vkResult;
-            try {
-                vkResult = vkAcquireNextImageKHR(device, swapChain.getId(), VUtil.UINT64_MAX,
-                        imageAvailableSemaphores.get(currentFrame), VK_NULL_HANDLE, pImageIndex);
-            } finally {
-                PerformanceProbe.stop(Cpu.FRAME_ACQUIRE, acquireStart);
-            }
-
-            if (vkResult == VK_ERROR_OUT_OF_DATE_KHR) {
-                PerformanceProbe.cancelAcquire();
-                this.recursion--;
-                p.pop();
-                swapChainUpdate = true;
-                skipRendering = true;
-                return;
-            } else if (vkResult == VK_SUBOPTIMAL_KHR || vkResult == VK_SUCCESS) {
-                int acquiredImageIndex = pImageIndex.get(0);
-                acquiredImageState.acquire(acquiredImageIndex, swapChain.getGeneration(), swapChain.getImagesNum());
-                mainPass.onImageAcquired();
-                if (vkResult == VK_SUBOPTIMAL_KHR) {
-                    // The acquisition succeeded and must be submitted/presented;
-                    // recreate only after this acquired image is released.
-                    swapChainUpdate = true;
-                }
-            } else {
-                throw new RuntimeException("Cannot acquire next swap chain image: %s".formatted(VkResult.decode(vkResult)));
-            }
-
             this.beginMainRenderPass(stack);
         }
-
         p.pop();
+    }
+
+    private int acquireNextImage() {
+        try (MemoryStack stack = stackPush()) {
+            IntBuffer index = stack.mallocInt(1);
+            long start = PerformanceProbe.startFrameSection(Cpu.FRAME_ACQUIRE);
+            int result;
+            try {
+                result = vkAcquireNextImageKHR(device, swapChain.getId(), VUtil.UINT64_MAX,
+                        spareAcquireSemaphore, VK_NULL_HANDLE, index);
+            } finally {
+                PerformanceProbe.stop(Cpu.FRAME_ACQUIRE, start);
+            }
+            if (result == VK_ERROR_OUT_OF_DATE_KHR) return SwapchainSyncState.INVALID_IMAGE_INDEX;
+            // SUBOPTIMAL still signals the semaphore. Submit and present before rebuilding.
+            if (result == VK_SUBOPTIMAL_KHR) swapChainUpdate = true;
+            else Synchronization.checkResult(result, "Acquire swapchain image");
+            return index.get(0);
+        }
     }
 
     private void beginMainRenderPass(MemoryStack stack) {
@@ -669,23 +678,8 @@ public class Renderer {
         Synchronization.checkResult(vkResetFences(device, inFlightFences.get(currentFrame)), "Reset frame fence");
         int acquiredWaitImage = acquiredImageState.consumeAcquireWait(swapChain.getGeneration());
         boolean acquireWaitAdded = acquiredWaitImage != SwapchainSyncState.INVALID_IMAGE_INDEX;
-        if (acquireWaitAdded) {
-            Synchronization.INSTANCE.addWaitSemaphore(imageAvailableSemaphores.get(currentFrame));
-        }
-        var waitSemaphores = Synchronization.INSTANCE.getWaitSemaphores(stack);
-        int waitSemaphoreCount = waitSemaphores.limit();
-
-        submitInfo.pWaitSemaphores(waitSemaphores);
-        submitInfo.waitSemaphoreCount(waitSemaphores.limit());
-        if (waitSemaphoreCount > 0) {
-            IntBuffer waitDstStageMask = stack.mallocInt(waitSemaphoreCount);
-            for (int i = 0; i < waitSemaphoreCount; i++) {
-                waitDstStageMask.put(i, acquireWaitAdded && i == waitSemaphoreCount - 1
-                        ? VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT
-                        : VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT);
-            }
-            submitInfo.pWaitDstStageMask(waitDstStageMask);
-        }
+        int waitSemaphoreCount = Synchronization.INSTANCE.prepareSubmit(stack, submitInfo,
+                acquireWaitAdded ? imageAvailableSemaphores[currentFrame] : VK_NULL_HANDLE);
 
         int result;
         long start = PerformanceProbe.startFrameSection(Cpu.FRAME_SUBMIT);
@@ -703,12 +697,12 @@ public class Renderer {
                 waitSemaphoreCount, acquireWaitAdded, finalSubmit);
     }
 
-    private void present(MemoryStack stack) {
+    private void present(MemoryStack stack, LongBuffer ready) {
         VkPresentInfoKHR presentInfo = VkPresentInfoKHR.calloc(stack);
         presentInfo.sType(VK_STRUCTURE_TYPE_PRESENT_INFO_KHR);
 
         // LWJGL derives waitSemaphoreCount from the buffer's remaining elements.
-        presentInfo.pWaitSemaphores(stack.longs(presentReadySemaphores.get(acquiredImageState.imageIndex())));
+        presentInfo.pWaitSemaphores(ready);
         if (presentInfo.waitSemaphoreCount() != 1) {
             throw new IllegalStateException("Presentation requires one render-finished semaphore");
         }
@@ -745,16 +739,18 @@ public class Renderer {
         try (MemoryStack stack = stackPush()) {
             VkSubmitInfo submitInfo = VkSubmitInfo.calloc(stack).sType$Default()
                     .pCommandBuffers(stack.pointers(currentCmdBuffer));
+            LongBuffer ready = null;
             if (!PerformanceProbe.OFFSCREEN) {
                 // Reacquiring this image, not the slot fence, protects its presentation semaphore.
-                submitInfo.pSignalSemaphores(stack.longs(presentReadySemaphores.get(acquiredImageState.imageIndex())));
+                ready = stack.longs(presentReadySemaphores.get(acquiredImageState.imageIndex()));
+                submitInfo.pSignalSemaphores(ready);
             }
             submitCommands(stack, submitInfo, true);
             finishSafeDevCaptureAfterSubmit(stack);
             if (PerformanceProbe.OFFSCREEN) {
                 acquiredImageState.invalidate();
             } else {
-                present(stack);
+                present(stack, ready);
                 acquiredImageState.markPresented(swapChain.getGeneration());
             }
 
@@ -1279,6 +1275,10 @@ public class Renderer {
             for (long semaphore : presentReadySemaphores) {
                 vkDestroySemaphore(device, semaphore, null);
             }
+        }
+        if (spareAcquireSemaphore != VK_NULL_HANDLE) {
+            vkDestroySemaphore(device, spareAcquireSemaphore, null);
+            spareAcquireSemaphore = VK_NULL_HANDLE;
         }
         imageAvailableSemaphores = null;
         inFlightFences = null;

@@ -52,6 +52,30 @@ class OrderedSideCullingTest {
     }
 
     @Test
+    void crossedFoliageKeepsFrontFacesAndAmbiguousQuadsInOrder() {
+        ByteBuffer vertices = stream(5);
+        for (int face = 0; face < 5; face++) {
+            int start = vertices.position();
+            quad(vertices, 0, face % 2 == 0 ? 1 : -1, 0);
+            for (int i = start; i < vertices.position(); i += 16) {
+                int z = vertices.getShort(i + 4) == 0 ? 0 : 2048;
+                vertices.putShort(i + 4, (short) z);
+                vertices.putShort(i, (short) (face < 2 ? 2048 - z : z));
+            }
+        }
+        vertices.putShort(4 * QUAD, (short) 1);
+        var sides = classify(vertices.flip(), true);
+        var indices = new Indices(2);
+        sides.update(indices, sides.selection(UNDEFINED_BIT, OrderedSideCulling.diagonalMask(-20, 0, 0, 0)));
+        indices.assertQuads(sides, 4, 12, 16);
+        sides.update(indices, sides.selection(UNDEFINED_BIT, OrderedSideCulling.diagonalMask(40, 0, 0, 0)));
+        indices.assertQuads(sides, 0, 8, 16);
+        assertEquals(0, OrderedSideCulling.diagonalMask(-0.25, 0, 0, 0));
+        assertFalse(OrderedSideCulling.sameDiagonal(-0.25, Math.nextDown(-0.25)));
+        assertFalse(OrderedSideCulling.sameDiagonal(16.25, Math.nextUp(16.25)));
+    }
+
+    @Test
     void strictMarginAndBothSidesOfEachAxis() {
         assertEquals(0, mask(-32.125, 32.125, -32, 16));
         assertEquals(0, mask(-15.875, 15.875, -32, 16));
@@ -89,7 +113,7 @@ class OrderedSideCullingTest {
             for (int step = -2; step <= 130; step++) {
                 double camera = step / 8.0;
                 int mask = OrderedSideCulling.bandMask(camera, camera, camera, 0, 0, 0);
-                int selection = sides.selection(UNDEFINED_BIT, mask);
+                long selection = sides.selection(UNDEFINED_BIT, mask);
                 sides.update(indices, selection);
                 var expected = new ArrayList<Integer>();
                 for (int plane = 0; plane <= 16; plane++) {
@@ -176,7 +200,7 @@ class OrderedSideCullingTest {
 
         var indices = new Indices(2);
         int faces = UNDEFINED_BIT | (1 << QuadFacing.Y_NEG.ordinal());
-        int selection = sides.selection(faces, mask(-1, -1, 0, 0));
+        long selection = sides.selection(faces, mask(-1, -1, 0, 0));
         assertTrue(sides.update(indices, selection));
         assertEquals(12, sides.skippedIndices(selection));
         indices.assertQuads(sides, 8, 16, 20, 28, 32);
@@ -231,7 +255,7 @@ class OrderedSideCullingTest {
         quad(vertices, 1, 1, 0);
         var sides = classify(vertices.flip());
         var indices = new Indices(2);
-        int west = sides.selection(UNDEFINED_BIT, mask(-33, 15, -32, 16));
+        long west = sides.selection(UNDEFINED_BIT, mask(-33, 15, -32, 16));
         assertTrue(sides.update(indices, west));
         indices.assertQuads(sides, 4, 8);
         assertFalse(sides.update(indices, sides.selection(UNDEFINED_BIT, mask(-50, 20, -32, 16))));
@@ -257,7 +281,7 @@ class OrderedSideCullingTest {
         var counts = counts(0);
         counts[QuadFacing.X_POS.ordinal()] = 65532;
         var sides = new OrderedSideCulling(null, counts, 80, 2, false);
-        int selection = sides.selection(1 << QuadFacing.Y_NEG.ordinal(), 0);
+        long selection = sides.selection(1 << QuadFacing.Y_NEG.ordinal(), 0);
         var small = new Indices(2);
         assertTrue(sides.update(small, selection));
         small.assertQuads(sides, 65532);

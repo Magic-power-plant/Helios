@@ -1,5 +1,7 @@
 package net.vulkanmod.render.chunk.build;
 
+import net.vulkanmod.render.chunk.buffer.DrawBuffers;
+import net.vulkanmod.render.chunk.buffer.OrderedSideCulling;
 import net.vulkanmod.render.chunk.cull.QuadFacing;
 import net.vulkanmod.render.chunk.cull.TerrainBounds;
 import net.vulkanmod.render.chunk.util.BufferUtil;
@@ -18,6 +20,15 @@ public class UploadBuffer {
     private final TerrainGeometryEncoding geometryEncoding;
     private final ByteBuffer[] vertexBuffers;
     private final ByteBuffer indexBuffer;
+    private OrderedSideCulling.Classification sides;
+
+    public OrderedSideCulling.Classification sideClassification() {
+        if (sides == null) {
+            sides = new OrderedSideCulling.Classification(vertexBuffers[QuadFacing.UNDEFINED.ordinal()],
+                    DrawBuffers.BANDED_CULLING);
+        }
+        return sides;
+    }
 
     public UploadBuffer(TerrainBuilder terrainBuilder, TerrainBuilder.DrawState drawState) {
         this.indexCount = drawState.indexCount();
