@@ -31,7 +31,12 @@
     "compatibility.modernui.ModernUiFontAtlasMixin",
     "compatibility.modernui.ModernUiBitmapFontMixin",
     "compatibility.modernui.ModernUiTextRenderMixin",
-    "compatibility.modernui.ModernUiTextEffectMixin"
+    "compatibility.modernui.ModernUiTextEffectMixin",
+    "compatibility.LittleTilesLevelRendererMixin",
+    "compatibility.LittleTilesWorldRendererMixin",
+    "compatibility.BetterP2PInitMixin",
+    "compatibility.FogStateSyncMixin",
+    "compatibility.avaritia.GapingVoidRenderMixin"
   ],
   "injectors": {
     "defaultRequire": 1

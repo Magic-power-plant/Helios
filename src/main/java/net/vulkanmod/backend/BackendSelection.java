@@ -219,7 +219,7 @@ public final class BackendSelection {
             Files.createDirectories(file.getParent());
             try (Writer writer = Files.newBufferedWriter(file, StandardCharsets.UTF_8)) {
                 writer.write("# Helios rendering backend: vulkan or opengl. Takes effect after a restart.\n");
-                writer.write("# opengl disables every Helios renderer hook and runs the vanilla OpenGL renderer.\n");
+                writer.write("# opengl uses the native GL context with Helios GPU-backed vanilla draw routing.\n");
                 writer.write(KEY + "=" + backend.id() + "\n");
             }
             return true;

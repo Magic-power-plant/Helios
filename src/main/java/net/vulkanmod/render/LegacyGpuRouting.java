@@ -20,13 +20,15 @@ import java.nio.ByteBuffer;
 /**
  * Sends vanilla's immediate draws ({@code BufferUploader}) and vertex buffers ({@code VertexBuffer}) through the
  * GPU API with {@link RenderPipeline.Legacy} pipelines, instead of straight to VulkanMod's renderer. The recorded
- * commands are the same; only the route differs. Off unless {@code -Dvulkanmod.legacyGpuApi=true}, and Vulkan
- * only: the OpenGL backend keeps vanilla's own draw entry points.
+ * commands are the same; only the route differs. Always on for OpenGL; Vulkan keeps the
+ * {@code -Dvulkanmod.legacyGpuApi=true} opt-in.
  */
 public final class LegacyGpuRouting {
-    public static final boolean ENABLED = Boolean.getBoolean("vulkanmod.legacyGpuApi") && BackendSelection.isVulkan();
+    public static final boolean ENABLED = BackendSelection.isOpenGl()
+            || (Boolean.getBoolean("vulkanmod.legacyGpuApi") && BackendSelection.isVulkan());
 
     private static CommandEncoder encoder;
+    @Nullable private static GpuDevice encoderDevice;
 
     static {
         if (ENABLED) {
@@ -37,9 +39,22 @@ public final class LegacyGpuRouting {
     private LegacyGpuRouting() {
     }
 
+    /** Drops the cached encoder at GPU-device lifecycle boundaries. */
+    public static void reset() {
+        CommandEncoder previous = encoder;
+        encoder = null;
+        encoderDevice = null;
+        if (previous != null) {
+            previous.close();
+        }
+    }
+
     private static CommandEncoder encoder() {
-        if (encoder == null) {
-            encoder = GpuDevice.get().createCommandEncoder();
+        GpuDevice device = GpuDevice.get();
+        if (encoder == null || encoderDevice != device) {
+            reset();
+            encoder = device.createCommandEncoder();
+            encoderDevice = device;
         }
         return encoder;
     }
@@ -126,8 +141,10 @@ public final class LegacyGpuRouting {
             if (this.vertexCount == 0) {
                 return;
             }
-            RenderSystem.setShader(() -> shader);
-            this.draw(LegacyPipelines.of(shader, this.format, this.mode), modelView, projection);
+            DynamicTransforms current = DynamicTransforms.fromRenderSystem();
+            DynamicTransforms transforms = new DynamicTransforms(modelView, current.colorModulator(), current.modelOffset(),
+                    current.textureMatrix(), current.lineWidth());
+            this.draw(LegacyPipelines.of(shader, this.format, this.mode), projection, transforms);
         }
 
         /** {@code VertexBuffer.draw}: draws with the program legacy code bound. */
@@ -138,14 +155,14 @@ public final class LegacyGpuRouting {
             this.draw(LegacyPipelines.bound(this.format, this.mode), null, null);
         }
 
-        private void draw(RenderPipeline pipeline, @Nullable Matrix4f modelView, @Nullable Matrix4f projection) {
+        private void draw(RenderPipeline pipeline, @Nullable Matrix4f projection, @Nullable DynamicTransforms transforms) {
             try (RenderPass pass = encoder().createRenderPass()) {
                 pass.setPipeline(pipeline);
                 if (projection != null) {
                     pass.setProjection(projection);
                 }
-                if (modelView != null) {
-                    pass.setTransforms(DynamicTransforms.of(modelView));
+                if (transforms != null) {
+                    pass.setTransforms(transforms);
                 }
                 pass.setVertexBuffer(this.vertices);
                 if (this.indices != null) {

@@ -69,6 +69,12 @@ isolatedJUnitSuite('renderTargetAllocation', ['**/RenderTargetAllocationScopeTes
         test('render-target-allocation/RenderTargetAllocationScopeTest.java')
 ], files(), files())
 
+isolatedJUnitSuite('renderManager', ['**/RenderManagerTest.class'], [
+        production('src/main/java/net/vulkanmod/render/RenderManager.java'),
+        production('src/main/java/net/vulkanmod/backend/RenderBackend.java'),
+        test('render-manager/net/vulkanmod/render/RenderManagerTest.java')
+], mainSource.compileClasspath, mainSource.runtimeClasspath)
+
 def jfrAnalysisTest = isolatedJUnitSuite('jfrAnalysis', ['**/JfrAnalyzerTest.class'], [
         test('jfr/JfrAnalyzer.java'),
         test('jfr-analysis/JfrAnalyzerTest.java')
@@ -460,6 +466,9 @@ isolatedJUnitSuite('glRedirectStateQuery', ['**/StateQueryRegressionTest.class']
                 production('src/main/java/net/vulkanmod/integration/opengl/GlCompatErrors.java'),
                 production('src/main/java/net/vulkanmod/integration/opengl/GlDrawStateVersion.java'),
                 production('src/main/java/net/vulkanmod/integration/opengl/GlSamplerParameters.java'),
+                production('src/main/java/net/vulkanmod/integration/opengl/GlSamplerBindings.java'),
+                production('src/main/java/net/vulkanmod/integration/opengl/shader/GlSamplerType.java'),
+                production('src/main/java/net/vulkanmod/integration/opengl/shader/GlSamplerReflection.java'),
                 production('src/main/java/net/vulkanmod/gl/GlSamplerObjects.java'),
                 production('src/main/java/net/vulkanmod/gl/VkGlBuffer.java'),
                 production('src/main/java/net/vulkanmod/gl/GlBufferLimits.java'),
@@ -488,14 +497,32 @@ renderPlanSuite.configure {
     dependsOn rootProject.tasks.named('glRedirectServiceJar'), rootProject.tasks.named('fwsClasses')
 }
 
+def gpuContractMain = rootProject.files(rootProject.layout.buildDirectory.dir('classes/java/main'))
+isolatedJUnitSuite('gpuContract', ['**/GpuContractTest.class'], javaTree('tests/gpu-contract') + [
+        production('src/main/java/net/vulkanmod/gpu/GpuDevice.java'),
+        production('src/main/java/net/vulkanmod/gpu/CommandEncoder.java'),
+        production('src/main/java/net/vulkanmod/gpu/RenderPass.java'),
+        production('src/main/java/net/vulkanmod/gpu/backend/ShaderPipelineCache.java'),
+        production('src/main/java/net/vulkanmod/vulkan/shader/parser/GlslComments.java')
+], gpuContractMain + mainSource.compileClasspath, gpuContractMain + mainSource.runtimeClasspath)
+rootProject.tasks.named('compileGpuContractSuite') {
+    dependsOn rootProject.tasks.named('compileJava')
+}
+
+isolatedJUnitSuite('shaderPack', ['**/*Test.class'], javaTree('tests/shader-pack'),
+        mainSource.output + mainSource.compileClasspath, mainSource.output + mainSource.runtimeClasspath)
+rootProject.tasks.named('compileShaderPackSuite') {
+    dependsOn rootProject.tasks.named('compileJava')
+}
+
 def suiteTasks = [
         'chunkCullingTest', 'terrainVertexTest',
-        'cpuInfoTest', 'biomeColorTest', 'flywheelCompatTest', 'renderTargetAllocationTest', 'jfrAnalysisTest', 'indexedScopeTest',
+        'cpuInfoTest', 'biomeColorTest', 'flywheelCompatTest', 'renderTargetAllocationTest', 'renderManagerTest', 'jfrAnalysisTest', 'indexedScopeTest',
         'glSyncTest', 'glDepthTest', 'glslConverterTest', 'guiRenderTest', 'shaderApplyTest',
         'immediatelyFastTest', 'glProgramTest', 'glNativeDrawTest', 'glProgramProviderTest',
         'glRedirectCoreTest', 'glRedirectBufferTest', 'glRedirectSamplerTest',
         'glRedirectTextureTest', 'glRedirectFboTest', 'glRedirectFrameSyncTest',
-        'glRedirectSmallPipelineTest', 'glRedirectStateQueryTest', 'renderPlanTest'
+        'glRedirectSmallPipelineTest', 'glRedirectStateQueryTest', 'renderPlanTest', 'gpuContractTest', 'shaderPackTest'
 ].collect { rootProject.tasks.named(it) }
 
 rootProject.tasks.named('test') {

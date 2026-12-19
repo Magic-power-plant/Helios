@@ -12,6 +12,13 @@ import java.util.List;
 import java.util.Set;
 
 public class MixinPlugin implements IMixinConfigPlugin {
+    private static final String SHADER_PACK_RESOURCE_MIXIN = "net.vulkanmod.mixin.render.ShaderInstanceResourceMixin";
+    private static final Set<String> OPENGL_MIXINS = Set.of(
+            "net.vulkanmod.mixin.render.opengl.RenderSystemMixin",
+            "net.vulkanmod.mixin.render.opengl.BufferUploaderMixin",
+            "net.vulkanmod.mixin.render.opengl.VertexBufferMixin",
+            "net.vulkanmod.mixin.render.opengl.MinecraftMixin"
+    );
     private boolean openGlBackend;
 
     @Override
@@ -30,6 +37,12 @@ public class MixinPlugin implements IMixinConfigPlugin {
 
     @Override
     public boolean shouldApplyMixin(String targetClassName, String mixinClassName) {
+        if (SHADER_PACK_RESOURCE_MIXIN.equals(mixinClassName)) {
+            return true;
+        }
+        if (OPENGL_MIXINS.contains(mixinClassName)) {
+            return this.openGlBackend;
+        }
         if (this.openGlBackend) {
             return false;
         }

@@ -58,11 +58,15 @@ public final class GpuDevice {
      * them and should be closed by them before this.
      */
     public static void shutdown() {
-        if (instance != null) {
-            instance.backend.close();
-            instance = null;
+        GpuDevice previous = instance;
+        instance = null;
+        try {
+            if (previous != null) {
+                previous.backend.close();
+            }
+        } finally {
+            LegacyPipelines.clearAll();
         }
-        LegacyPipelines.clearAll();
         // Keep immutable metadata for compatibility queries during the remaining shutdown callbacks.
     }
 
@@ -76,9 +80,10 @@ public final class GpuDevice {
         });
     }
 
-    /** Compiles a custom pipeline before a caller starts work that needs it. */
+    /** Compiles a custom pipeline before a caller starts work that needs it; legacy pipelines need no preparation. */
     public boolean preparePipeline(RenderPipeline pipeline) {
         RenderSystem.assertOnRenderThread();
+        Objects.requireNonNull(pipeline, "pipeline");
         return !pipeline.isCustom() || this.backend.preparePipeline(pipeline);
     }
 
@@ -177,7 +182,7 @@ public final class GpuDevice {
         if (!data.hasRemaining()) {
             throw new IllegalArgumentException("Buffer data must not be empty");
         }
-        return this.backend.createBuffer(label, usage, data);
+        return this.backend.createBuffer(label, usage, directBuffer(data));
     }
 
     /** A zero-filled buffer, typically filled later with {@link CommandEncoder#writeToBuffer}. */
@@ -191,5 +196,17 @@ public final class GpuDevice {
         } finally {
             MemoryUtil.memFree(zeroes);
         }
+    }
+
+    /** Keeps direct inputs unchanged and adapts heap inputs without advancing the caller's buffer. */
+    static ByteBuffer directBuffer(ByteBuffer source) {
+        Objects.requireNonNull(source, "data");
+        if (source.isDirect()) {
+            return source;
+        }
+        ByteBuffer direct = ByteBuffer.allocateDirect(source.remaining()).order(source.order());
+        direct.put(source.duplicate());
+        direct.flip();
+        return direct;
     }
 }

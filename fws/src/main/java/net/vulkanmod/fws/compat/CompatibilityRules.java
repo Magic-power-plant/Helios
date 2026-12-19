@@ -29,7 +29,11 @@ public final class CompatibilityRules {
         FLYWHEEL("flywheel.registration"),
         LAYOUT("flywheel.layout", "FlywheelLevelUniformsMixin"),
         CREATION("flywheel.creation", "FlywheelBufferMixin"),
-        MODERN("modernui.context", "modernui.ModernUiManagerMixin", "modernui.ModernUiViewRootAccessor");
+        MODERN("modernui.context", "modernui.ModernUiManagerMixin", "modernui.ModernUiViewRootAccessor"),
+        LITTLE_TILES("littletiles.animation", "LittleTilesLevelRendererMixin", "LittleTilesWorldRendererMixin"),
+        BETTER_P2P("betterp2p.init", "BetterP2PInitMixin"),
+        YUNGS_FOG("yungscavebiomes.fog", "FogStateSyncMixin"),
+        AVARITIA("avaritia.model_cache", "avaritia.GapingVoidRenderMixin");
 
         public final String id;
         final Set<String> mixins;
@@ -59,10 +63,25 @@ public final class CompatibilityRules {
     public static Plan resolve(ModSnapshot mods, RenderPlan core, FlywheelRules.Match layout, FlywheelRules.Match creation) {
         var decisions = new EnumMap<Rule, Decision>(Rule.class);
         var allowed = new HashSet<String>();
-        Map.of(Rule.EMBEDDIUM, "embeddium", Rule.IMMEDIATE, "immediatelyfast", Rule.OCULUS, "oculus",
-                Rule.IRIS_FLW, "irisflw", Rule.CHLORIDE, "chloride", Rule.ACCELERATED, "acceleratedrendering",
-                Rule.PARTICLES, "asyncparticles", Rule.SDM, "sdmcore", Rule.FLYWHEEL, "flywheel")
+        Map.ofEntries(
+                Map.entry(Rule.EMBEDDIUM, "embeddium"),
+                Map.entry(Rule.IMMEDIATE, "immediatelyfast"),
+                Map.entry(Rule.OCULUS, "oculus"),
+                Map.entry(Rule.IRIS_FLW, "irisflw"),
+                Map.entry(Rule.CHLORIDE, "chloride"),
+                Map.entry(Rule.ACCELERATED, "acceleratedrendering"),
+                Map.entry(Rule.PARTICLES, "asyncparticles"),
+                Map.entry(Rule.SDM, "sdmcore"),
+                Map.entry(Rule.FLYWHEEL, "flywheel"),
+                Map.entry(Rule.LITTLE_TILES, "littletiles"),
+                Map.entry(Rule.BETTER_P2P, "betterp2p"),
+                Map.entry(Rule.YUNGS_FOG, "yungscavebiomes"),
+                Map.entry(Rule.AVARITIA, "avaritia"))
                 .forEach((rule, id) -> decisions.put(rule, new Decision(mods.has(id), id)));
+        decisions.put(Rule.LITTLE_TILES, versionDecision(mods, "littletiles", "1.6.0-pre161"));
+        decisions.put(Rule.BETTER_P2P, versionDecision(mods, "betterp2p", "1.5.0"));
+        decisions.put(Rule.YUNGS_FOG, versionDecision(mods, "yungscavebiomes", "1.20.1-Forge-2.0.5"));
+        decisions.put(Rule.AVARITIA, versionDecision(mods, "avaritia", "1.3.9.8"));
         if (mods.has("flywheel")) {
             decisions.put(Rule.LAYOUT, new Decision(layout.enabled(), layout.reason()));
             decisions.put(Rule.CREATION, new Decision(creation.enabled(), creation.reason()));
@@ -77,7 +96,19 @@ public final class CompatibilityRules {
             if (core.nativeBridge()) NATIVE.forEach(name -> allowed.add("compatibility." + name));
             else allowed.add("compatibility." + ARC);
         }
-        return new Plan(allowed, new MixinCancellations(core.enabled(RenderPlan.Rule.RENDERER)), decisions);
+        var exactCancellations = new HashMap<String, String>();
+        if (decisions.get(Rule.LITTLE_TILES).enabled() && mods.has("radium")) {
+            exactCancellations.put("me.jellysquid.mods.lithium.mixin.entity.collisions.intersection.WorldMixin",
+                    "radium.littletiles.collision");
+        }
+        return new Plan(allowed, new MixinCancellations(core.enabled(RenderPlan.Rule.RENDERER), exactCancellations), decisions);
+    }
+
+    private static Decision versionDecision(ModSnapshot mods, String id, String testedVersion) {
+        if (!mods.has(id)) return new Decision(false, "absent");
+        String version = mods.version(id);
+        boolean tested = testedVersion.equals(version);
+        return new Decision(tested, tested ? "tested" : "unverified:" + version);
     }
 
     public static FlywheelRules.Match[] flywheelMatches(ModSnapshot mods, LoadingModList list) {

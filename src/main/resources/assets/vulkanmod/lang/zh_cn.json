@@ -4,7 +4,7 @@
   "vulkanmod.backend.vulkan": "Vulkan",
   "vulkanmod.backend.opengl": "OpenGL",
   "vulkanmod.options.backend": "渲染后端",
-  "vulkanmod.options.backend.tooltip": "重启游戏后生效。选择 OpenGL 会完全停用 Helios 的渲染器，改用原版渲染。\n\n§c注意：Vulkan 后端为实验性选项，不保证稳定性，可能出现画面错误、模组不兼容或崩溃。遇到问题请切回 OpenGL。",
+  "vulkanmod.options.backend.tooltip": "重启游戏后生效。OpenGL 使用 Minecraft 原生 GL 上下文，并通过 Helios GPU 后端路由绘制。\n\n§c注意：Vulkan 后端为实验性选项，不保证稳定性，可能出现画面错误、模组不兼容或崩溃。遇到问题请切回 OpenGL。",
   "vulkanmod.backend.fallback.dialog.title": "Helios：Vulkan 启动失败",
   "vulkanmod.backend.fallback.dialog": "Vulkan 渲染器启动失败：\n%s\n\n下次启动将自动改用 OpenGL。之后可在 Helios 视频设置中把渲染后端改回 Vulkan。",
   "vulkanmod.backend.fallback.toast.title": "已切换到 OpenGL",

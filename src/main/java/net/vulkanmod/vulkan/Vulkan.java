@@ -16,6 +16,7 @@ import net.vulkanmod.internal.gpu.ManagedGpuResourceManager;
 import net.vulkanmod.internal.gpu.RayTracingManager;
 import net.vulkanmod.internal.gpu.WorldCompositorManager;
 import net.vulkanmod.render.chunk.buffer.UploadManager;
+import net.vulkanmod.render.RenderManager;
 import net.vulkanmod.vulkan.queue.Queue;
 import net.vulkanmod.vulkan.shader.Pipeline;
 import net.vulkanmod.vulkan.texture.SamplerManager;
@@ -241,6 +242,11 @@ public class Vulkan {
         if (UploadManager.INSTANCE != null) {
             UploadManager.INSTANCE.submitUploads();
         }
+        try {
+            RenderManager.getInstance().shutdown();
+        } catch (RuntimeException | Error failure) {
+            Initializer.LOGGER.warn("Render manager shutdown failed; continuing GPU cleanup", failure);
+        }
         Synchronization.checkResult(Queue.waitDeviceIdle(DeviceManager.vkDevice), "Shutdown device idle wait");
         Synchronization.INSTANCE.waitFences();
         net.vulkanmod.gpu.GpuDevice.shutdown();
@@ -287,6 +293,7 @@ public class Vulkan {
         KHRSurface.vkDestroySurfaceKHR(instance, surface, null);
         vkDestroyInstance(instance, null);
         shutdownState = ShutdownState.DESTROYED;
+        Renderer.clearInstance();
     }
 
     public static boolean isShuttingDown() {

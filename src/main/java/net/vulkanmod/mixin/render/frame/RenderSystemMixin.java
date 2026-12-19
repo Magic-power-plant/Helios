@@ -1,7 +1,7 @@
 package net.vulkanmod.mixin.render.frame;
 
 import com.mojang.blaze3d.systems.RenderSystem;
-import net.vulkanmod.vulkan.Renderer;
+import net.vulkanmod.render.RenderManager;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Redirect;
@@ -11,6 +11,6 @@ public class RenderSystemMixin {
 
     @Redirect(method = "flipFrame", at = @At(value = "INVOKE", target = "Lorg/lwjgl/glfw/GLFW;glfwSwapBuffers(J)V"), remap = false)
     private static void endFrame(long window) {
-        Renderer.getInstance().endFrame();
+        RenderManager.getInstance().endFrame();
     }
 }

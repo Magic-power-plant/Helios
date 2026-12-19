@@ -1,9 +1,12 @@
 package net.vulkanmod.mixin.render;
 
 import net.vulkanmod.backend.BackendSelection;
+import net.vulkanmod.backend.RenderBackend;
 import net.vulkanmod.backend.VulkanStartFailure;
 import net.vulkanmod.gpu.GpuDevice;
 import net.vulkanmod.integration.runtime.RenderIntegrations;
+import net.vulkanmod.render.RenderManager;
+import net.vulkanmod.render.texture.ImageUploadHelper;
 import com.mojang.blaze3d.pipeline.RenderCall;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.PoseStack;
@@ -14,6 +17,7 @@ import net.minecraft.resources.ResourceLocation;
 import net.vulkanmod.gl.VkGlTexture;
 import net.vulkanmod.render.engine.VkGpuDevice;
 import net.vulkanmod.vulkan.Renderer;
+import net.vulkanmod.vulkan.Vulkan;
 import net.vulkanmod.vulkan.VRenderSystem;
 import net.vulkanmod.vulkan.texture.VTextureSelector;
 import org.jetbrains.annotations.Nullable;
@@ -67,13 +71,22 @@ public abstract class RenderSystemMixin {
                 throw new IllegalStateException("Simulated Vulkan start failure (-Dvulkanmod.devFailVulkanStart)");
             }
             net.vulkanmod.Initializer.ensureRenderConfig(net.minecraftforge.fml.loading.FMLPaths.CONFIGDIR.get());
-            VRenderSystem.initRenderer();
-            new VkGpuDevice(debugVerbosity, debugSync);
-            apiDescription = GpuDevice.getDeviceInfo().implementationInformation();
-
-            Renderer.initRenderer();
-            RenderIntegrations.initialize();
+            RenderManager.getInstance().initialize(RenderBackend.VULKAN, () -> {
+                VRenderSystem.initRenderer();
+                new VkGpuDevice(debugVerbosity, debugSync);
+                apiDescription = GpuDevice.getDeviceInfo().implementationInformation();
+                Renderer.initRenderer();
+                RenderIntegrations.initialize();
+            }, new RenderManager.FrameHooks(() -> {
+                Renderer.getInstance().beginFrame();
+                ImageUploadHelper.INSTANCE.submitCommands();
+            }, () -> Renderer.getInstance().endFrame()));
         } catch (RuntimeException | Error e) {
+            try {
+                Vulkan.cleanUp();
+            } catch (RuntimeException | Error cleanupFailure) {
+                e.addSuppressed(cleanupFailure);
+            }
             VulkanStartFailure.report(e);
             throw e;
         }

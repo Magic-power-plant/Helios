@@ -8,6 +8,7 @@ import net.minecraftforge.common.MinecraftForge;
 import net.minecraftforge.client.event.RegisterClientReloadListenersEvent;
 import net.minecraftforge.eventbus.api.IEventBus;
 import net.minecraft.util.profiling.ProfilerFiller;
+import net.vulkanmod.render.RenderManager;
 
 import java.nio.file.Path;
 import java.util.concurrent.atomic.AtomicLong;
@@ -32,6 +33,7 @@ public final class ExtensionBootstrap {
             return;
         }
         modBusListenersInstalled = true;
+        RenderManager.getInstance().addShutdownCallback(ExtensionBootstrap::shutdown);
         modEventBus.addListener(ExtensionBootstrap::onRegisterClientReloadListeners);
     }
 

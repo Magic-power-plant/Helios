@@ -52,6 +52,41 @@ public final class RenderPlanTest {
                 "semantic Modern UI mixin");
         check(compat(modern, bridge, SKIP, SKIP).mixins().contains("compatibility.modernui.ModernUiCoreMixin"),
                 "native Modern UI mixin");
+        var pack = new ModSnapshot(Map.of(
+                "littletiles", new ModSnapshot.Entry("1.6.0-pre161", "jij:/littletiles.jar"),
+                "radium", new ModSnapshot.Entry("0.12.4", "jij:/radium.jar"),
+                "betterp2p", new ModSnapshot.Entry("1.5.0", "jij:/betterp2p.jar"),
+                "yungscavebiomes", new ModSnapshot.Entry("1.20.1-Forge-2.0.5", "jij:/yungs.jar"),
+                "avaritia", new ModSnapshot.Entry("1.3.9.8", "jij:/avaritia.jar")), false);
+        var packPlan = compat(pack, plan(pack, null), SKIP, SKIP);
+        check(packPlan.mixins().contains("compatibility.LittleTilesWorldRendererMixin"), "LittleTiles callbacks");
+        check(packPlan.mixins().contains("compatibility.BetterP2PInitMixin"), "BetterP2P initialization");
+        check(packPlan.mixins().contains("compatibility.FogStateSyncMixin"), "Yung's fog synchronization");
+        check(packPlan.mixins().contains("compatibility.avaritia.GapingVoidRenderMixin"), "Avaritia model cache");
+        check("radium.littletiles.collision".equals(packPlan.cancellations().source(
+                "me.jellysquid.mods.lithium.mixin.entity.collisions.intersection.WorldMixin")),
+                "LittleTiles collision precedence");
+        check(compat(mod("radium", "1"), plan(mod("radium", "1"), null), SKIP, SKIP)
+                .cancellations().source("me.jellysquid.mods.lithium.mixin.entity.collisions.intersection.WorldMixin") == null,
+                "Radium collision mixin remains without LittleTiles");
+        var unverified = new ModSnapshot(Map.of(
+                "avaritia", new ModSnapshot.Entry("9.9", "jij:/avaritia.jar")), false);
+        check(!compat(unverified, plan(unverified, null), SKIP, SKIP).mixins()
+                .contains("compatibility.avaritia.GapingVoidRenderMixin"), "unverified Avaritia version");
+        for (var entry : Map.of(
+                "littletiles", "LittleTilesLevelRendererMixin",
+                "betterp2p", "BetterP2PInitMixin",
+                "yungscavebiomes", "FogStateSyncMixin").entrySet()) {
+            var wrong = new ModSnapshot(Map.of(entry.getKey(), new ModSnapshot.Entry("0", "jij:/wrong.jar")), false);
+            check(!compat(wrong, plan(wrong, null), SKIP, SKIP).mixins()
+                    .contains("compatibility." + entry.getValue()), "unverified " + entry.getKey());
+        }
+        var unverifiedTiles = new ModSnapshot(Map.of(
+                "littletiles", new ModSnapshot.Entry("0", "jij:/tiles.jar"),
+                "radium", new ModSnapshot.Entry("1", "jij:/radium.jar")), false);
+        check(compat(unverifiedTiles, plan(unverifiedTiles, null), SKIP, SKIP).cancellations()
+                .source("me.jellysquid.mods.lithium.mixin.entity.collisions.intersection.WorldMixin") == null,
+                "unverified LittleTiles does not cancel Radium collisions");
         var disabled = new RenderPlan(Map.of());
         check(disabled.decisions.isEmpty() && disabled.owners.isEmpty(), "OpenGL/server");
         roundTrip(new GlRedirectLaunchState(false, false, false, false, false, false, EMPTY, disabled));

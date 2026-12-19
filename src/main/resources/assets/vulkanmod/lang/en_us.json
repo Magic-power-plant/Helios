@@ -59,7 +59,7 @@
   "vulkanmod.backend.vulkan": "Vulkan",
   "vulkanmod.backend.opengl": "OpenGL",
   "vulkanmod.options.backend": "Rendering Backend",
-  "vulkanmod.options.backend.tooltip": "Takes effect after restarting the game. OpenGL fully disables Helios's renderer and uses vanilla rendering.\n\n§cNote: the Vulkan backend is experimental and its stability is not guaranteed. Rendering glitches, mod incompatibilities or crashes may occur; switch back to OpenGL if you run into problems.",
+  "vulkanmod.options.backend.tooltip": "Takes effect after restarting the game. OpenGL uses Minecraft's native GL context with Helios GPU-backed draw routing.\n\n§cNote: the Vulkan backend is experimental and its stability is not guaranteed. Rendering glitches, mod incompatibilities or crashes may occur; switch back to OpenGL if you run into problems.",
   "vulkanmod.backend.fallback.dialog.title": "Helios: Vulkan failed to start",
   "vulkanmod.backend.fallback.dialog": "The Vulkan renderer failed to start:\n%s\n\nThe next launch will use OpenGL automatically. You can switch the rendering backend back to Vulkan in Helios's video settings.",
   "vulkanmod.backend.fallback.toast.title": "Switched to OpenGL",

@@ -8,6 +8,7 @@
     "fix.ForgeConfigEarlyReadM"
   ],
   "client": [
+    "render.ShaderInstanceResourceMixin",
     "screen.OptionsScreenM",
     "debug.GuiBatchProbeM"
   ],

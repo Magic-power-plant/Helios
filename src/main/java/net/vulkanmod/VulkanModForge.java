@@ -11,6 +11,7 @@ import net.minecraft.world.entity.player.Inventory;
 import net.vulkanmod.client.gui.ExampleContainerScreen;
 import net.vulkanmod.internal.extension.ExtensionBootstrap;
 import net.vulkanmod.registry.VulkanModMenus;
+import net.vulkanmod.shaderpack.ShaderPackManager;
 import net.minecraftforge.api.distmarker.Dist;
 import net.minecraftforge.eventbus.api.IEventBus;
 import net.minecraftforge.fml.DistExecutor;
@@ -29,10 +30,13 @@ public class VulkanModForge {
         IEventBus modEventBus = FMLJavaModLoadingContext.get().getModEventBus();
         // Registered in both backends so registry contents stay identical regardless of the selection.
         VulkanModMenus.REGISTRY.register(modEventBus);
-        DistExecutor.unsafeRunWhenOn(Dist.CLIENT, () -> () ->
-                modEventBus.addListener(GpuDevice::registerShaderReloadListener));
+        DistExecutor.unsafeRunWhenOn(Dist.CLIENT, () -> () -> {
+            ShaderPackManager.initialize(FMLPaths.GAMEDIR.get(), FMLPaths.CONFIGDIR.get());
+            modEventBus.addListener(ShaderPackManager::registerReloadListener);
+            modEventBus.addListener(GpuDevice::registerShaderReloadListener);
+        });
         if (BackendSelection.isOpenGl()) {
-            LogManager.getLogger("Helios").info("OpenGL backend selected: Helios renderer is disabled for this session");
+            LogManager.getLogger("Helios").info("OpenGL backend selected: using the native GL context with Helios GPU routing");
             // The VulkanMod settings screen stays available (common mixin config) so the backend can be switched
             // back; it reads and writes the shared settings file.
             DistExecutor.unsafeRunWhenOn(Dist.CLIENT, () -> () -> {

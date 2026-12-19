@@ -3,8 +3,7 @@ package net.vulkanmod.mixin.render.frame;
 import com.mojang.blaze3d.pipeline.RenderTarget;
 import com.mojang.blaze3d.systems.RenderSystem;
 import net.minecraft.client.Minecraft;
-import net.vulkanmod.render.texture.ImageUploadHelper;
-import net.vulkanmod.vulkan.Renderer;
+import net.vulkanmod.render.RenderManager;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Redirect;
@@ -16,8 +15,7 @@ public class MinecraftMixin {
     @Redirect(method = "runTick", at = @At(value = "INVOKE", target = "Lcom/mojang/blaze3d/systems/RenderSystem;clear(IZ)V"))
     private void vulkanmod$beginFrameAtVanillaClear(int mask, boolean getError) {
         RenderSystem.clear(mask, getError);
-        Renderer.getInstance().beginFrame();
-        ImageUploadHelper.INSTANCE.submitCommands();
+        RenderManager.getInstance().beginFrame();
     }
 
     @Redirect(method = "runTick", at = @At(value = "INVOKE", target = "Lcom/mojang/blaze3d/pipeline/RenderTarget;blitToScreen(II)V"))

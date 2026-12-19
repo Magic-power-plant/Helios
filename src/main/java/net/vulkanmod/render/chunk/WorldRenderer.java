@@ -37,6 +37,7 @@ import net.vulkanmod.dev.TerrainSurfaceSmokeHarness;
 import net.vulkanmod.gl.VkGlTexture;
 import net.vulkanmod.mixin.texture.update.LightTextureAccessor;
 import net.vulkanmod.render.PipelineManager;
+import net.vulkanmod.render.RenderManager;
 import net.vulkanmod.render.chunk.buffer.DrawBuffers;
 import net.vulkanmod.render.chunk.buffer.UploadManager;
 import net.vulkanmod.interfaces.FrustumMixed;
@@ -165,7 +166,7 @@ public class WorldRenderer {
         allocateIndirectBuffers();
         TerrainRenderType.updateMapping();
 
-        Renderer.getInstance().addOnResizeCallback(() -> {
+        RenderManager.getInstance().addResizeCallback(() -> {
             if (this.indirectBuffers.length != Renderer.getFramesNum())
                 allocateIndirectBuffers();
         });

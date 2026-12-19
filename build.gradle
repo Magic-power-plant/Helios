@@ -226,7 +226,7 @@ tasks.register('validateFwsMixinConfig') {
 
 mixin {
     add sourceSets.main, 'vulkanmod.refmap.json'
-    // Renderer mixins: applied only with the Vulkan backend (gated by MixinPlugin).
+    // Renderer mixins: MixinPlugin selects the Vulkan set or the native OpenGL routing set.
     config 'vulkanmod.mixins.json'
     // Backend-neutral mixins (Helios settings screen entry): applied with either backend.
     config 'vulkanmod.common.mixins.json'
@@ -471,6 +471,7 @@ def fwsJarTask = tasks.register('fwsJar', Jar) {
     destinationDirectory = layout.buildDirectory.dir('fws/raw')
     duplicatesStrategy = DuplicatesStrategy.EXCLUDE
     from(sourceSets.fws.output)
+    exclude 'vulkanmod.refmap.json'
     from({ configurations.fwsBundled.collect { zipTree(it) } }) {
         include 'com/bawnorton/mixinsquared/**'
         include 'mixinsquared.forge.init.mixins.json'
@@ -522,10 +523,19 @@ tasks.register('verifyFwsJar') {
                              'net/vulkanmod/fws/compat/CompatibilityRules.class',
                              'net/vulkanmod/integration/launch/FlywheelRules.class',
                              'net/vulkanmod/integration/launch/MixinCancellations.class',
+                              'net/vulkanmod/integration/littletiles/LittleTilesCompat.class',
+                              'net/vulkanmod/integration/betterp2p/BetterP2PCompat.class',
+                              'net/vulkanmod/integration/avaritia/AvaritiaModelCache.class',
+                               'net/vulkanmod/integration/avaritia/AvaritiaModelCache$Key.class',
+                              'net/vulkanmod/mixin/compatibility/LittleTilesLevelRendererMixin.class',
+                              'net/vulkanmod/mixin/compatibility/LittleTilesWorldRendererMixin.class',
+                              'net/vulkanmod/mixin/compatibility/BetterP2PInitMixin.class',
+                              'net/vulkanmod/mixin/compatibility/FogStateSyncMixin.class',
+                              'net/vulkanmod/mixin/compatibility/avaritia/GapingVoidRenderMixin.class',
                              'com/bawnorton/mixinsquared/canceller/MixinCancellerRegistrar.class']) {
                 if (!zip.getEntry(name)) throw new GradleException("${jar.name}: missing ${name}")
             }
-            for (def name : ['net/vulkanmod/VulkanModForge.class', 'vulkanmod.mixins.json',
+            for (def name : ['net/vulkanmod/VulkanModForge.class', 'vulkanmod.mixins.json', 'vulkanmod.refmap.json',
                              'net/vulkanmod/integration/opengl/GlCompatRuntime.class']) {
                 if (zip.getEntry(name)) throw new GradleException("${jar.name}: core class leaked into fws: ${name}")
             }
@@ -631,6 +641,19 @@ tasks.register('verifyReleaseJar') {
             try {
                 zip.getInputStream(embedded).withCloseable { input -> inner.withOutputStream { it << input } }
                 new java.util.zip.ZipFile(inner).withCloseable { mod ->
+                    for (def name : ['net/vulkanmod/shaderpack/ShaderPackManager.class',
+                                     'net/vulkanmod/shaderpack/ShaderPack.class',
+                                     'net/vulkanmod/mixin/render/ShaderInstanceResourceMixin.class']) {
+                        if (!mod.getEntry(name)) throw new GradleException("embedded jar missing shaderpack class: ${name}")
+                    }
+                    def refmapEntry = mod.getEntry('vulkanmod.refmap.json')
+                    if (refmapEntry == null) throw new GradleException('embedded jar has no Mixin refmap')
+                    def refmap = new groovy.json.JsonSlurper().parse(mod.getInputStream(refmapEntry))
+                    def shaderMixin = refmap.mappings['net/vulkanmod/mixin/render/ShaderInstanceResourceMixin']
+                    def readerMapping = shaderMixin?.get('Lnet/minecraft/server/packs/resources/ResourceProvider;openAsReader(Lnet/minecraft/resources/ResourceLocation;)Ljava/io/BufferedReader;')
+                    if (readerMapping == null || !readerMapping.contains('m_215597_')) {
+                        throw new GradleException('embedded jar shaderpack Mixin is missing the production openAsReader mapping')
+                    }
                     for (def name : ['GlEntryContracts', 'GlCoreRequirements']) {
                         if (!mod.getEntry("net/vulkanmod/integration/opengl/${name}.class"))
                             throw new GradleException("Generated GL class missing: $name")
@@ -643,6 +666,15 @@ tasks.register('verifyReleaseJar') {
                                      'net/vulkanmod/fws/compat/CompatibilityRules.class',
                                      'net/vulkanmod/integration/launch/FlywheelRules.class',
                                      'net/vulkanmod/integration/launch/MixinCancellations.class',
+                                      'net/vulkanmod/integration/littletiles/LittleTilesCompat.class',
+                                      'net/vulkanmod/integration/betterp2p/BetterP2PCompat.class',
+                                      'net/vulkanmod/integration/avaritia/AvaritiaModelCache.class',
+                                       'net/vulkanmod/integration/avaritia/AvaritiaModelCache$Key.class',
+                                      'net/vulkanmod/mixin/compatibility/LittleTilesLevelRendererMixin.class',
+                                      'net/vulkanmod/mixin/compatibility/LittleTilesWorldRendererMixin.class',
+                                      'net/vulkanmod/mixin/compatibility/BetterP2PInitMixin.class',
+                                      'net/vulkanmod/mixin/compatibility/FogStateSyncMixin.class',
+                                      'net/vulkanmod/mixin/compatibility/avaritia/GapingVoidRenderMixin.class',
                                      'net/vulkanmod/integration/flywheel/FlywheelCompatAdapter.class']) {
                         if (mod.getEntry(name)) throw new GradleException("embedded main jar contains fws content: ${name}")
                     }
@@ -664,7 +696,8 @@ tasks.named('assemble').configure {
 tasks.register('releaseAll') {
     group = 'build'
     description = 'Builds the main Helios release jar and the optional fws compatibility jar.'
-    dependsOn(releaseJar, tasks.named('verifyReleaseJar'), tasks.named('verifyFwsJar'))
+    dependsOn(releaseJar, tasks.named('verifyReleaseJar'), tasks.named('verifyFwsJar'),
+            tasks.named('verifyExternalArtifactPackaging'))
 }
 
 tasks.register('verifyExternalArtifactPackaging') {
@@ -707,7 +740,15 @@ tasks.register('verifyExternalArtifactPackaging') {
                     || it == 'net/vulkanmod/integration/launch/MixinCancellations.class'
                     || it.startsWith('net/vulkanmod/integration/flywheel/')
                     || it.startsWith('net/vulkanmod/integration/modernui/')
-                    || it.startsWith('net/vulkanmod/integration/sdmcore/') }
+                    || it.startsWith('net/vulkanmod/integration/sdmcore/')
+                    || it.startsWith('net/vulkanmod/integration/littletiles/')
+                    || it.startsWith('net/vulkanmod/integration/betterp2p/')
+                    || it.startsWith('net/vulkanmod/integration/avaritia/')
+                    || it == 'net/vulkanmod/mixin/compatibility/LittleTilesLevelRendererMixin.class'
+                    || it == 'net/vulkanmod/mixin/compatibility/LittleTilesWorldRendererMixin.class'
+                    || it == 'net/vulkanmod/mixin/compatibility/BetterP2PInitMixin.class'
+                    || it == 'net/vulkanmod/mixin/compatibility/FogStateSyncMixin.class'
+                    || it == 'net/vulkanmod/mixin/compatibility/avaritia/GapingVoidRenderMixin.class' }
             if (!fwsLeftovers.isEmpty()) {
                 throw new GradleException("External Forge artifact must not contain fws compatibility content: ${fwsLeftovers.join(', ')}")
             }

@@ -4,7 +4,6 @@ import com.mojang.blaze3d.platform.GlStateManager;
 import net.vulkanmod.integration.opengl.GlClearMask;
 import net.vulkanmod.integration.opengl.GlStencilClear;
 import com.mojang.blaze3d.systems.RenderSystem;
-import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import it.unimi.dsi.fastutil.objects.ObjectOpenHashSet;
 import net.minecraft.client.Minecraft;
 import com.mojang.blaze3d.platform.NativeImage;
@@ -14,6 +13,7 @@ import net.vulkanmod.dev.PerformanceProbe.Cpu;
 import net.vulkanmod.gl.VkGlFramebuffer;
 import net.vulkanmod.mixin.window.WindowAccessor;
 import net.vulkanmod.render.PipelineManager;
+import net.vulkanmod.render.RenderManager;
 import net.vulkanmod.render.chunk.WorldRenderer;
 import net.vulkanmod.render.chunk.buffer.UploadManager;
 import net.vulkanmod.render.profiling.Profiler;
@@ -81,6 +81,10 @@ public class Renderer {
 
     public static Renderer getInstance() {
         return INSTANCE;
+    }
+
+    public static void clearInstance() {
+        INSTANCE = null;
     }
 
     public static Drawer getDrawer() {
@@ -295,7 +299,7 @@ public class Renderer {
 
     MainPass mainPass;
 
-    private final List<Runnable> onResizeCallbacks = new ObjectArrayList<>();
+    private boolean resourcesCleaned;
 
     public Renderer() {
         device = Vulkan.getVkDevice();
@@ -1215,7 +1219,7 @@ public class Renderer {
 
             suppressSwapChainUpdateRequests = true;
             try {
-                this.onResizeCallbacks.forEach(Runnable::run);
+                RenderManager.getInstance().notifyResize();
                 net.vulkanmod.integration.render.RenderTargetAllocationScope.requestResize(this::notifyWindowResize);
             } finally {
                 suppressSwapChainUpdateRequests = false;
@@ -1245,6 +1249,10 @@ public class Renderer {
     }
 
     public void cleanUpResources() {
+        if (resourcesCleaned) {
+            return;
+        }
+        resourcesCleaned = true;
         WorldRenderer worldRenderer = WorldRenderer.getInstance();
         if (worldRenderer != null) {
             worldRenderer.cleanUp();
@@ -1286,7 +1294,7 @@ public class Renderer {
     }
 
     public void addOnResizeCallback(Runnable runnable) {
-        this.onResizeCallbacks.add(runnable);
+        RenderManager.getInstance().addResizeCallback(runnable);
     }
 
     public void bindGraphicsPipeline(GraphicsPipeline pipeline) {

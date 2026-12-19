@@ -45,6 +45,7 @@ public class FogRendererMixin {
         fogData.environmentalStart = fogData.renderDistanceStart;
         fogData.environmentalEnd = fogData.renderDistanceEnd;
         fogData.skyEnd = fogMode == FogRenderer.FogMode.FOG_SKY ? fogData.renderDistanceEnd : 0.0f;
+        fogData.skyTracksRenderDistance = fogMode == FogRenderer.FogMode.FOG_SKY;
         fogData.cloudEnd = fogData.renderDistanceEnd;
 
         VRenderSystem.fogData = fogData;

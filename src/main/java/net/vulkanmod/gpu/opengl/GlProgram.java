@@ -13,6 +13,7 @@ import net.vulkanmod.gpu.UniformType;
 import net.vulkanmod.gpu.UniformValue;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL13;
+import org.lwjgl.opengl.GL15;
 import org.lwjgl.opengl.GL20;
 import org.lwjgl.opengl.GL30;
 import org.lwjgl.system.MemoryStack;
@@ -23,20 +24,29 @@ import java.util.Map;
 
 final class GlProgram {
     private final int id;
+    private final long context;
     private final List<Uniform> uniforms = new ArrayList<>();
     private final List<Sampler> samplers = new ArrayList<>();
     /** Storage binding point per declared block, or -1 if the linker dropped the block. */
     private final int[] storageBindings;
+    private boolean closed;
 
     GlProgram(RenderPipeline pipeline, ShaderSources sources) {
-        int vertex = compile(pipeline, GL20.GL_VERTEX_SHADER, withStorageVersion(pipeline, sources.vertex()));
+        this.context = GlDeviceBackend.requireContext();
+        if (!pipeline.storageBuffers().isEmpty() && !org.lwjgl.opengl.GL.getCapabilities().OpenGL43) {
+            throw invalid(pipeline, "Storage buffers require OpenGL 4.3");
+        }
         this.storageBindings = new int[pipeline.storageBuffers().size()];
+        int vertex = compile(pipeline, GL20.GL_VERTEX_SHADER, withStorageVersion(pipeline, sources.vertex()));
         int fragment = 0;
         int program = 0;
         boolean success = false;
         try {
             fragment = compile(pipeline, GL20.GL_FRAGMENT_SHADER, withStorageVersion(pipeline, sources.fragment()));
             program = GL20.glCreateProgram();
+            if (program == 0) {
+                throw invalid(pipeline, "Could not create shader program");
+            }
             GL20.glAttachShader(program, vertex);
             GL20.glAttachShader(program, fragment);
             var attributes = pipeline.vertexFormat().getElementAttributeNames();
@@ -107,15 +117,23 @@ final class GlProgram {
     }
 
     private static int compile(RenderPipeline pipeline, int stage, String source) {
+        GlDeviceBackend.requireContext();
         int shader = GL20.glCreateShader(stage);
-        GL20.glShaderSource(shader, source);
-        GL20.glCompileShader(shader);
-        if (GL20.glGetShaderi(shader, GL20.GL_COMPILE_STATUS) == GL11.GL_FALSE) {
-            String reason = GL20.glGetShaderInfoLog(shader);
-            GL20.glDeleteShader(shader);
-            throw invalid(pipeline, (stage == GL20.GL_VERTEX_SHADER ? "Vertex" : "Fragment") + " stage: " + reason);
+        if (shader == 0) {
+            throw invalid(pipeline, "Could not create shader object");
         }
-        return shader;
+        try {
+            GL20.glShaderSource(shader, source);
+            GL20.glCompileShader(shader);
+            if (GL20.glGetShaderi(shader, GL20.GL_COMPILE_STATUS) == GL11.GL_FALSE) {
+                String reason = GL20.glGetShaderInfoLog(shader);
+                throw invalid(pipeline, (stage == GL20.GL_VERTEX_SHADER ? "Vertex" : "Fragment") + " stage: " + reason);
+            }
+            return shader;
+        } catch (RuntimeException | Error failure) {
+            GL20.glDeleteShader(shader);
+            throw failure;
+        }
     }
 
     private void readUniforms(int program, RenderPipeline pipeline) {
@@ -156,13 +174,42 @@ final class GlProgram {
         };
     }
 
-    void draw(Map<String, UniformValue> values, int[] textures, int[] samplers, List<GpuBufferSlice> storageBuffers, Runnable commands) {
+    void draw(Map<String, UniformValue> values, int[] textures, int[] samplers, int fallbackTexture,
+              List<GpuBufferSlice> storageBuffers, Runnable commands) {
+        this.checkOpen();
+        boolean independentSamplers = org.lwjgl.opengl.GL.getCapabilities().OpenGL33;
+        int previousActive = GL11.glGetInteger(GL13.GL_ACTIVE_TEXTURE);
         int previousProgram = GL11.glGetInteger(GL20.GL_CURRENT_PROGRAM);
         int[] previousTextures = new int[this.samplers.size()];
-        int[] previousSamplers = new int[this.samplers.size()];
-        int boundTextures = 0;
-        GL20.glUseProgram(this.id);
+        int[] previousSamplers = independentSamplers ? new int[this.samplers.size()] : null;
+        int[] previousStorage = this.storageBindings.length == 0 ? null : new int[this.storageBindings.length];
+        int[] previousStorageOffsets = this.storageBindings.length == 0 ? null : new int[this.storageBindings.length];
+        int[] previousStorageSizes = this.storageBindings.length == 0 ? null : new int[this.storageBindings.length];
+        int previousStorageGeneric = 0;
+        int savedTextures = 0;
+        int savedSamplers = 0;
+        boolean storageCaptured = false;
         try {
+            for (int index = 0; index < this.samplers.size(); index++) {
+                int unit = this.samplers.get(index).unit();
+                GlStateManager._activeTexture(GL13.GL_TEXTURE0 + unit);
+                previousTextures[index] = GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D);
+                savedTextures++;
+                if (independentSamplers) {
+                    previousSamplers[index] = GL30.glGetIntegeri(org.lwjgl.opengl.GL33.GL_SAMPLER_BINDING, unit);
+                    savedSamplers++;
+                }
+            }
+            if (previousStorage != null) {
+                previousStorageGeneric = GL11.glGetInteger(GL43.GL_SHADER_STORAGE_BUFFER_BINDING);
+                for (int index = 0; index < previousStorage.length; index++) {
+                    previousStorage[index] = GL30.glGetIntegeri(GL43.GL_SHADER_STORAGE_BUFFER_BINDING, index);
+                    previousStorageOffsets[index] = GL30.glGetIntegeri(GL43.GL_SHADER_STORAGE_BUFFER_START, index);
+                    previousStorageSizes[index] = GL30.glGetIntegeri(GL43.GL_SHADER_STORAGE_BUFFER_SIZE, index);
+                }
+                storageCaptured = true;
+            }
+            GL20.glUseProgram(this.id);
             for (Uniform uniform : this.uniforms) {
                 upload(uniform.location(), values.get(uniform.name()));
             }
@@ -170,11 +217,14 @@ final class GlProgram {
                 int unit = sampler.unit();
                 GL20.glUniform1i(sampler.location(), unit);
                 GlStateManager._activeTexture(GL13.GL_TEXTURE0 + unit);
-                previousTextures[boundTextures++] = GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D);
-                previousSamplers[boundTextures - 1] = GL11.glGetInteger(org.lwjgl.opengl.GL33.GL_SAMPLER_BINDING);
                 int texture = textures[unit];
-                GlStateManager._bindTexture(texture != 0 || !sampler.numbered() ? texture : RenderSystem.getShaderTexture(unit));
-                org.lwjgl.opengl.GL33.glBindSampler(unit, samplers[unit]);
+                if (texture == 0) {
+                    texture = sampler.numbered() ? RenderSystem.getShaderTexture(unit) : fallbackTexture;
+                }
+                GlStateManager._bindTexture(texture);
+                if (independentSamplers) {
+                    org.lwjgl.opengl.GL33.glBindSampler(unit, samplers[unit]);
+                }
             }
             for (int index = 0; index < this.storageBindings.length; index++) {
                 if (this.storageBindings[index] >= 0) {
@@ -185,19 +235,41 @@ final class GlProgram {
             }
             commands.run();
         } finally {
-            // Vanilla never uses storage bindings; clear ours so no buffer stays referenced.
-            for (int binding : this.storageBindings) {
-                if (binding >= 0) {
-                    GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, binding, 0);
+            if (storageCaptured) {
+                for (int index = 0; index < previousStorage.length; index++) {
+                    if (this.storageBindings[index] < 0) {
+                        continue;
+                    }
+                    if (previousStorage[index] == 0) {
+                        GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, index, 0);
+                    } else if (previousStorageSizes[index] == 0) {
+                        GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, index, previousStorage[index]);
+                    } else {
+                        GL30.glBindBufferRange(GL43.GL_SHADER_STORAGE_BUFFER, index, previousStorage[index],
+                                previousStorageOffsets[index], previousStorageSizes[index]);
+                    }
+                }
+                GL15.glBindBuffer(GL43.GL_SHADER_STORAGE_BUFFER, previousStorageGeneric);
+            }
+            for (int index = 0; index < savedTextures; index++) {
+                int unit = this.samplers.get(index).unit();
+                GlStateManager._activeTexture(GL13.GL_TEXTURE0 + unit);
+                GlStateManager._bindTexture(previousTextures[index]);
+                if (index < savedSamplers) {
+                    org.lwjgl.opengl.GL33.glBindSampler(unit, previousSamplers[index]);
                 }
             }
-            for (int index = 0; index < boundTextures; index++) {
-                GlStateManager._activeTexture(GL13.GL_TEXTURE0 + this.samplers.get(index).unit());
-                GlStateManager._bindTexture(previousTextures[index]);
-                org.lwjgl.opengl.GL33.glBindSampler(this.samplers.get(index).unit(), previousSamplers[index]);
-            }
-            GlStateManager._activeTexture(GL13.GL_TEXTURE0);
+            GlStateManager._activeTexture(previousActive);
             GL20.glUseProgram(previousProgram);
+        }
+    }
+
+    private void checkOpen() {
+        if (this.closed) {
+            throw new IllegalStateException("OpenGL shader program is closed");
+        }
+        if (org.lwjgl.glfw.GLFW.glfwGetCurrentContext() != this.context) {
+            throw new IllegalStateException("OpenGL shader program requires its creating context to be current");
         }
     }
 
@@ -219,7 +291,12 @@ final class GlProgram {
     }
 
     void close() {
-        GL20.glDeleteProgram(this.id);
+        if (!this.closed) {
+            this.closed = true;
+            if (org.lwjgl.glfw.GLFW.glfwGetCurrentContext() == this.context) {
+                GL20.glDeleteProgram(this.id);
+            }
+        }
     }
 
     private static IllegalArgumentException invalid(RenderPipeline pipeline, String reason) {

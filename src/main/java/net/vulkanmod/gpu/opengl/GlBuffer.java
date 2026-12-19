@@ -11,22 +11,25 @@ import java.nio.ByteBuffer;
 
 final class GlBuffer extends GpuBuffer {
     final int id;
+    private final long context;
     private boolean closed;
 
     GlBuffer(int usage, long size, int id) {
         super(usage, size);
         this.id = id;
+        this.context = GlDeviceBackend.requireContext();
     }
 
     @Override
     protected void readBytes(long offset, ByteBuffer out) {
+        this.checkOpen();
         int previous = GL11.glGetInteger(GL21.GL_PIXEL_PACK_BUFFER_BINDING);
         ByteBuffer target = out.isDirect() ? out : MemoryUtil.memAlloc(out.remaining());
         try {
             GlStateManager._glBindBuffer(GL21.GL_PIXEL_PACK_BUFFER, this.id);
             GL15.glGetBufferSubData(GL21.GL_PIXEL_PACK_BUFFER, offset, target);
             if (target != out) {
-                out.put(target);
+                out.put(target.flip());
             }
         } finally {
             GlStateManager._glBindBuffer(GL21.GL_PIXEL_PACK_BUFFER, previous);
@@ -45,7 +48,18 @@ final class GlBuffer extends GpuBuffer {
     public void close() {
         if (!this.closed) {
             this.closed = true;
-            GlStateManager._glDeleteBuffers(this.id);
+            if (org.lwjgl.glfw.GLFW.glfwGetCurrentContext() == this.context) {
+                GlStateManager._glDeleteBuffers(this.id);
+            }
+        }
+    }
+
+    private void checkOpen() {
+        if (this.closed) {
+            throw new IllegalStateException("Buffer is closed");
+        }
+        if (org.lwjgl.glfw.GLFW.glfwGetCurrentContext() != this.context) {
+            throw new IllegalStateException("OpenGL buffer requires its creating context to be current");
         }
     }
 }

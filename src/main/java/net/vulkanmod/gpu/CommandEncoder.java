@@ -64,6 +64,7 @@ public final class CommandEncoder implements AutoCloseable {
         }
         ByteBuffer data = pixels.slice();
         data.limit((int) (pixelCount * bytesPerPixel));
+        data = GpuDevice.directBuffer(data);
         try (var ignored = this.debugGroups.open(this.device)) {
             this.device.writeToTexture(texture, data, mipLevel, x, y, width, height, rowLength);
         }
@@ -173,15 +174,24 @@ public final class CommandEncoder implements AutoCloseable {
     public void readTexture(GpuTexture source, int mipLevel, int x, int y, int width, int height, ByteBuffer destination) {
         RenderSystem.assertOnRenderThread();
         this.checkNoRenderPass();
+        Objects.requireNonNull(destination, "destination");
+        if (destination.isReadOnly()) {
+            throw new IllegalArgumentException("Readback destination must be writable");
+        }
         checkTexture(source, GpuTexture.USAGE_COPY_SRC, "USAGE_COPY_SRC");
         checkRegion(source, mipLevel, x, y, width, height);
-        if (!destination.isDirect()
-                || (long) width * height > destination.remaining() / source.format().bytesPerPixel()) {
-            throw new IllegalArgumentException("Readback needs a direct buffer of " + (long) width * height
-                    * source.format().bytesPerPixel() + " bytes");
+        long byteCount = (long) width * height * source.format().bytesPerPixel();
+        if (byteCount > destination.remaining()) {
+            throw new IllegalArgumentException("Readback needs a writable buffer of " + byteCount + " bytes");
         }
+        ByteBuffer target = GpuDevice.directBuffer(destination);
         try (var ignored = this.debugGroups.open(this.device)) {
-            this.device.readTexture(source, mipLevel, x, y, width, height, destination);
+            this.device.readTexture(source, mipLevel, x, y, width, height, target);
+            if (target != destination) {
+                target.position(0);
+                target.limit(Math.toIntExact(byteCount));
+                destination.put(target);
+            }
         }
     }
 
@@ -250,8 +260,9 @@ public final class CommandEncoder implements AutoCloseable {
                     + " is outside the buffer (" + buffer.size() + " bytes)");
         }
         if (data.hasRemaining()) {
+            ByteBuffer directData = GpuDevice.directBuffer(data);
             try (var ignored = this.debugGroups.open(this.device)) {
-                this.device.writeToBuffer(buffer, offset, data);
+                this.device.writeToBuffer(buffer, offset, directData);
             }
         }
     }
@@ -361,7 +372,7 @@ public final class CommandEncoder implements AutoCloseable {
                 } finally {
                     this.inRenderPass = false;
                 }
-            });
+            }, colors, depth);
         } catch (RuntimeException | Error failure) {
             scope.close();
             throw failure;

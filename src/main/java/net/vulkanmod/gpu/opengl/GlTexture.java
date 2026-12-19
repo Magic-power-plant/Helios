@@ -8,6 +8,7 @@ import net.vulkanmod.gpu.GpuTextureView;
 import net.vulkanmod.gpu.TextureFormat;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL12;
+import org.lwjgl.opengl.GL13;
 import org.lwjgl.opengl.GL21;
 
 import java.nio.IntBuffer;
@@ -24,10 +25,16 @@ final class GlTexture extends GpuTexture {
     GlTexture(GlDeviceBackend device, String label, int usage, TextureFormat format, int width, int height, int mipLevels) {
         super(label, usage, format, width, height, mipLevels);
         this.device = device;
-        this.id = GlStateManager._genTexture();
+        device.checkOpen();
+        int previousActive = GL11.glGetInteger(GL13.GL_ACTIVE_TEXTURE);
         int previous = GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D);
         int unpackBuffer = GL11.glGetInteger(GL21.GL_PIXEL_UNPACK_BUFFER_BINDING);
+        this.id = GlStateManager._genTexture();
+        boolean success = false;
         try {
+            if (this.id == 0) {
+                throw new IllegalStateException("Could not create an OpenGL texture");
+            }
             GlStateManager._glBindBuffer(GL21.GL_PIXEL_UNPACK_BUFFER, 0);
             GlStateManager._bindTexture(this.id);
             GlStateManager._texParameter(GL11.GL_TEXTURE_2D, GL12.GL_TEXTURE_BASE_LEVEL, 0);
@@ -38,20 +45,28 @@ final class GlTexture extends GpuTexture {
                 GlStateManager._texImage2D(GL11.GL_TEXTURE_2D, level, glFormat.internalFormat(),
                         this.width(level), this.height(level), 0, glFormat.pixelFormat(), glFormat.pixelType(), (IntBuffer) null);
             }
+            success = true;
         } finally {
             GlStateManager._bindTexture(previous);
+            GlStateManager._activeTexture(previousActive);
             GlStateManager._glBindBuffer(GL21.GL_PIXEL_UNPACK_BUFFER, unpackBuffer);
+            if (!success && this.id != 0) {
+                GlStateManager._deleteTexture(this.id);
+            }
         }
     }
 
     @Override
     protected void applySampler() {
+        this.checkOpen();
+        int previousActive = GL11.glGetInteger(GL13.GL_ACTIVE_TEXTURE);
         int previous = GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D);
         try {
             GlStateManager._bindTexture(this.id);
             this.setSamplerParameters();
         } finally {
             GlStateManager._bindTexture(previous);
+            GlStateManager._activeTexture(previousActive);
         }
         for (MipCopy copy : this.mipCopies.values()) {
             this.configureCopy(copy.texture);
@@ -63,6 +78,7 @@ final class GlTexture extends GpuTexture {
     }
 
     int samplingId(GpuTextureView view) {
+        this.checkOpen();
         if (view.baseMipLevel() == 0 && view.mipLevelCount() == this.mipLevels()) {
             return this.id;
         }
@@ -71,8 +87,13 @@ final class GlTexture extends GpuTexture {
         MipCopy copy = this.mipCopies.computeIfAbsent(range, key -> {
             GlTexture texture = new GlTexture(this.device, this.label() + " mip view", this.usage(), this.format(),
                     view.width(), view.height(), key.count());
-            this.configureCopy(texture);
-            return new MipCopy(texture);
+            try {
+                this.configureCopy(texture);
+                return new MipCopy(texture);
+            } catch (RuntimeException | Error failure) {
+                texture.close();
+                throw failure;
+            }
         });
         if (copy.revision != this.revision) {
             for (int level = 0; level < range.count(); level++) {
@@ -88,6 +109,14 @@ final class GlTexture extends GpuTexture {
     private void configureCopy(GlTexture copy) {
         copy.setTextureFilter(this.minFilter(), this.magFilter(), this.useMipmaps());
         copy.setAddressMode(this.addressModeU(), this.addressModeV());
+    }
+
+    @Override
+    protected void validateFilter(FilterMode minFilter, FilterMode magFilter) {
+        if (!GlTextureFormat.of(this.format()).linearFiltering()
+                && (minFilter == FilterMode.LINEAR || magFilter == FilterMode.LINEAR)) {
+            throw new IllegalArgumentException("OpenGL backend does not guarantee linear sampling for " + this.format());
+        }
     }
 
     private void setSamplerParameters() {
@@ -121,8 +150,17 @@ final class GlTexture extends GpuTexture {
             this.mipCopies.values().forEach(copy -> copy.texture.close());
             this.mipCopies.clear();
             this.device.onTextureClosed(this);
-            GlStateManager._deleteTexture(this.id);
+            if (!this.device.isClosed() && this.device.isContextCurrent()) {
+                GlStateManager._deleteTexture(this.id);
+            }
         }
+    }
+
+    private void checkOpen() {
+        if (this.closed) {
+            throw new IllegalStateException("Texture is closed: " + this.label());
+        }
+        this.device.checkOpen();
     }
 
     private record MipRange(int base, int count) {}

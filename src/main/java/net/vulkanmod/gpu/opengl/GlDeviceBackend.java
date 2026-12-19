@@ -23,6 +23,7 @@ import org.jetbrains.annotations.Nullable;
 import org.lwjgl.opengl.GL;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL12;
+import org.lwjgl.opengl.GL13;
 import org.lwjgl.opengl.GL15;
 import org.lwjgl.opengl.GL21;
 import org.lwjgl.opengl.GL30;
@@ -45,6 +46,7 @@ public final class GlDeviceBackend implements GpuDeviceBackend {
     private final Map<VertexFormat, Integer> vertexArrays = new IdentityHashMap<>();
     private final Map<Attachments, Integer> framebuffers = new HashMap<>();
     private final Map<SamplerDescription, Integer> samplers = new HashMap<>();
+    private GlTexture fallbackTexture;
 
     private static final int[] PACK_PARAMETERS = {GL11.GL_PACK_ALIGNMENT, GL11.GL_PACK_ROW_LENGTH,
             GL11.GL_PACK_SKIP_ROWS, GL11.GL_PACK_SKIP_PIXELS, GL11.GL_PACK_SWAP_BYTES};
@@ -52,9 +54,39 @@ public final class GlDeviceBackend implements GpuDeviceBackend {
             GL11.GL_UNPACK_SKIP_ROWS, GL11.GL_UNPACK_SKIP_PIXELS, GL11.GL_UNPACK_SWAP_BYTES};
     private final ArrayDeque<Readback> readbacks = new ArrayDeque<>();
     private final Consumer<TickEvent.RenderTickEvent> frameListener = this::onRenderTick;
+    private final long context;
+    private boolean listenerRegistered;
+    private boolean closed;
 
     public GlDeviceBackend() {
+        this.context = requireContext();
         MinecraftForge.EVENT_BUS.addListener(this.frameListener);
+        this.listenerRegistered = true;
+    }
+
+    static long requireContext() {
+        long current = org.lwjgl.glfw.GLFW.glfwGetCurrentContext();
+        if (current == 0L) {
+            throw new IllegalStateException("OpenGL backend requires a current context");
+        }
+        return current;
+    }
+
+    void checkOpen() {
+        if (this.closed) {
+            throw new IllegalStateException("OpenGL backend is closed");
+        }
+        if (!this.isContextCurrent()) {
+            throw new IllegalStateException("OpenGL backend requires its creating context to be current");
+        }
+    }
+
+    boolean isContextCurrent() {
+        return org.lwjgl.glfw.GLFW.glfwGetCurrentContext() == this.context;
+    }
+
+    boolean isClosed() {
+        return this.closed;
     }
 
     @Override
@@ -90,13 +122,29 @@ public final class GlDeviceBackend implements GpuDeviceBackend {
 
     @Override
     public CommandEncoderBackend createCommandEncoder() {
-        return (colors, clearColors, depth, clearDepth) -> new GlRenderPass(this, colors, clearColors, depth, clearDepth);
+        this.checkOpen();
+        return (colors, clearColors, depth, clearDepth) -> {
+            this.checkOpen();
+            return new GlRenderPass(this, colors, clearColors, depth, clearDepth);
+        };
     }
 
     @Override
     public boolean supportsTexture(TextureFormat format, int usage, int width, int height, int mipLevels) {
+        this.checkOpen();
+        int knownUsage = GpuTexture.USAGE_COPY_DST | GpuTexture.USAGE_TEXTURE_BINDING
+                | GpuTexture.USAGE_RENDER_ATTACHMENT | GpuTexture.USAGE_COPY_SRC;
+        if ((usage & ~knownUsage) != 0 || (usage & knownUsage) == 0 || width <= 0 || height <= 0 || mipLevels <= 0) {
+            return false;
+        }
+        var capabilities = GL.getCapabilities();
+        GlTextureFormat glFormat = GlTextureFormat.of(format);
+        if ((glFormat.requiresGl30() || (usage & GpuTexture.USAGE_RENDER_ATTACHMENT) != 0) && !capabilities.OpenGL30) {
+            return false;
+        }
         int limit = GL11.glGetInteger(GL11.GL_MAX_TEXTURE_SIZE);
-        return width <= limit && height <= limit;
+        int maxMipLevels = Integer.SIZE - Integer.numberOfLeadingZeros(Math.max(width, height));
+        return width <= limit && height <= limit && mipLevels <= maxMipLevels;
     }
 
     @Override
@@ -106,20 +154,19 @@ public final class GlDeviceBackend implements GpuDeviceBackend {
 
     @Override
     public boolean supportsStorageBuffers() {
+        this.checkOpen();
         return GL.getCapabilities().OpenGL43;
     }
 
     @Override
     public boolean supportsIndependentSamplers() {
+        this.checkOpen();
         return GL.getCapabilities().OpenGL33;
     }
 
     @Override
     public int maxColorAttachments() {
-        return GL.getCapabilities().OpenGL30
-                ? Math.min(GL11.glGetInteger(GL30.GL_MAX_COLOR_ATTACHMENTS),
-                        GL11.glGetInteger(GL30.GL_MAX_DRAW_BUFFERS))
-                : 1;
+        return 1; // Custom shaders have a single fragment output at location zero.
     }
 
     @Override
@@ -131,6 +178,7 @@ public final class GlDeviceBackend implements GpuDeviceBackend {
 
     @Override
     public boolean supportsDebugGroups() {
+        this.checkOpen();
         return GL.getCapabilities().GL_KHR_debug;
     }
 
@@ -149,24 +197,65 @@ public final class GlDeviceBackend implements GpuDeviceBackend {
             }
             KHRDebug.glPushDebugGroup(KHRDebug.GL_DEBUG_SOURCE_APPLICATION, 0, utf8);
         }
-        return KHRDebug::glPopDebugGroup;
+        return () -> {
+            if (this.isContextCurrent()) {
+                KHRDebug.glPopDebugGroup();
+            }
+        };
     }
 
     @Override
     public GpuBuffer createBuffer(@Nullable Supplier<String> label, int usage, ByteBuffer data) {
-        int id = GlStateManager._glGenBuffers();
-        GlStateManager._glBindBuffer(GL15.GL_ARRAY_BUFFER, id);
-        GlStateManager._glBufferData(GL15.GL_ARRAY_BUFFER, data,
-                (usage & GpuBuffer.USAGE_MAP_READ) != 0 ? GL15.GL_STREAM_READ
-                        : (usage & GpuBuffer.USAGE_STREAM) != 0 ? GL15.GL_STREAM_DRAW
-                        : (usage & GpuBuffer.USAGE_COPY_DST) != 0 ? GL15.GL_DYNAMIC_DRAW : GL15.GL_STATIC_DRAW);
-        GlStateManager._glBindBuffer(GL15.GL_ARRAY_BUFFER, 0);
-        return new GlBuffer(usage, data.remaining(), id);
+        this.checkOpen();
+        ByteBuffer nativeData = directCopy(data);
+        int previous = GL11.glGetInteger(GL15.GL_ARRAY_BUFFER_BINDING);
+        int id = 0;
+        boolean success = false;
+        try {
+            id = GlStateManager._glGenBuffers();
+            if (id == 0) {
+                throw new IllegalStateException("Could not create an OpenGL buffer");
+            }
+            GlStateManager._glBindBuffer(GL15.GL_ARRAY_BUFFER, id);
+            GL15.glBufferData(GL15.GL_ARRAY_BUFFER, nativeData,
+                    (usage & GpuBuffer.USAGE_MAP_READ) != 0 ? GL15.GL_STREAM_READ
+                            : (usage & GpuBuffer.USAGE_STREAM) != 0 ? GL15.GL_STREAM_DRAW
+                            : (usage & GpuBuffer.USAGE_COPY_DST) != 0 ? GL15.GL_DYNAMIC_DRAW : GL15.GL_STATIC_DRAW);
+            GlBuffer buffer = new GlBuffer(usage, nativeData.remaining(), id);
+            success = true;
+            return buffer;
+        } finally {
+            GlStateManager._glBindBuffer(GL15.GL_ARRAY_BUFFER, previous);
+            if (!success && id != 0) {
+                GlStateManager._glDeleteBuffers(id);
+            }
+            if (nativeData != data) {
+                MemoryUtil.memFree(nativeData);
+            }
+        }
+    }
+
+    private static ByteBuffer directCopy(ByteBuffer data) {
+        if (data.isDirect()) {
+            return data;
+        }
+        ByteBuffer copy = MemoryUtil.memAlloc(data.remaining());
+        boolean success = false;
+        try {
+            copy.put(data.duplicate()).flip();
+            success = true;
+            return copy;
+        } finally {
+            if (!success) {
+                MemoryUtil.memFree(copy);
+            }
+        }
     }
 
     @Override
     public void writeToTexture(GpuTexture texture, ByteBuffer pixels, int mipLevel, int x, int y, int width, int height,
                                int rowLength) {
+        this.checkOpen();
         GlTexture glTexture = (GlTexture) texture;
         if (mipLevel == 0 || (x == 0 && y == 0 && width == texture.width(mipLevel) && height == texture.height(mipLevel))) {
             uploadLevel(glTexture, pixels, mipLevel, x, y, width, height, rowLength);
@@ -182,11 +271,16 @@ public final class GlDeviceBackend implements GpuDeviceBackend {
 
     private static void uploadLevel(GlTexture texture, ByteBuffer pixels, int level, int x, int y, int width, int height,
                                     int rowLength) {
+        requireContext();
+        if (texture.isClosed()) {
+            throw new IllegalStateException("Texture is closed: " + texture.label());
+        }
         GlTextureFormat format = GlTextureFormat.of(texture.format());
+        int previousActive = GL11.glGetInteger(GL13.GL_ACTIVE_TEXTURE);
         int previousTexture = GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D);
         int previousUnpackBuffer = GL11.glGetInteger(GL21.GL_PIXEL_UNPACK_BUFFER_BINDING);
         int[] previousUnpack = savePixelStore(UNPACK_PARAMETERS);
-        ByteBuffer nativePixels = pixels.isDirect() ? pixels : MemoryUtil.memAlloc(pixels.remaining()).put(pixels).flip();
+        ByteBuffer nativePixels = directCopy(pixels);
         try {
             GlStateManager._glBindBuffer(GL21.GL_PIXEL_UNPACK_BUFFER, 0);
             GlStateManager._bindTexture(texture.id);
@@ -205,6 +299,7 @@ public final class GlDeviceBackend implements GpuDeviceBackend {
         } finally {
             restorePixelStore(UNPACK_PARAMETERS, previousUnpack);
             GlStateManager._bindTexture(previousTexture);
+            GlStateManager._activeTexture(previousActive);
             GlStateManager._glBindBuffer(GL21.GL_PIXEL_UNPACK_BUFFER, previousUnpackBuffer);
             if (nativePixels != pixels) {
                 MemoryUtil.memFree(nativePixels);
@@ -236,12 +331,13 @@ public final class GlDeviceBackend implements GpuDeviceBackend {
     @Override
     public void copyTextureToTexture(GpuTexture source, GpuTexture destination, int sourceMipLevel, int destinationMipLevel,
                                      int srcX, int srcY, int dstX, int dstY, int width, int height) {
+        this.checkOpen();
         int previousRead = GlStateManager._getInteger(GL30.GL_READ_FRAMEBUFFER_BINDING);
         int previousDraw = GlStateManager._getInteger(GL30.GL_DRAW_FRAMEBUFFER_BINDING);
         boolean scissor = GL11.glIsEnabled(GL11.GL_SCISSOR_TEST);
-        int read = this.textureFramebuffer((GlTexture) source, sourceMipLevel);
-        int draw = this.textureFramebuffer((GlTexture) destination, destinationMipLevel);
         try {
+            int read = this.textureFramebuffer((GlTexture) source, sourceMipLevel);
+            int draw = this.textureFramebuffer((GlTexture) destination, destinationMipLevel);
             GlStateManager._glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, read);
             GlStateManager._glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, draw);
             if (scissor) {
@@ -263,11 +359,12 @@ public final class GlDeviceBackend implements GpuDeviceBackend {
     @Override
     public void copyTextureToBuffer(GpuTexture source, GpuBuffer destination, long offset, Runnable onDone,
                                     Runnable onCancel, int mipLevel, int x, int y, int width, int height) {
-        int framebuffer = this.textureFramebuffer((GlTexture) source, mipLevel);
+        this.checkOpen();
         int previousRead = GL11.glGetInteger(GL30.GL_READ_FRAMEBUFFER_BINDING);
         int previousPackBuffer = GL11.glGetInteger(GL21.GL_PIXEL_PACK_BUFFER_BINDING);
         int[] previousPack = savePixelStore(PACK_PARAMETERS);
         try {
+            int framebuffer = this.textureFramebuffer((GlTexture) source, mipLevel);
             GlStateManager._glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, framebuffer);
             GlStateManager._glBindBuffer(GL21.GL_PIXEL_PACK_BUFFER, ((GlBuffer) destination).id);
             setTightPixelStore(PACK_PARAMETERS);
@@ -277,7 +374,12 @@ public final class GlDeviceBackend implements GpuDeviceBackend {
             if (sync == 0L) {
                 throw new IllegalStateException("Could not create a texture readback fence");
             }
-            this.readbacks.addLast(new Readback(sync, onDone, onCancel));
+            try {
+                this.readbacks.addLast(new Readback(sync, onDone, onCancel));
+            } catch (RuntimeException | Error failure) {
+                GL32.glDeleteSync(sync);
+                throw failure;
+            }
         } finally {
             restorePixelStore(PACK_PARAMETERS, previousPack);
             GlStateManager._glBindBuffer(GL21.GL_PIXEL_PACK_BUFFER, previousPackBuffer);
@@ -287,11 +389,12 @@ public final class GlDeviceBackend implements GpuDeviceBackend {
 
     @Override
     public void readTexture(GpuTexture source, int mipLevel, int x, int y, int width, int height, ByteBuffer destination) {
-        int framebuffer = this.textureFramebuffer((GlTexture) source, mipLevel);
+        this.checkOpen();
         int previousRead = GL11.glGetInteger(GL30.GL_READ_FRAMEBUFFER_BINDING);
         int previousPackBuffer = GL11.glGetInteger(GL21.GL_PIXEL_PACK_BUFFER_BINDING);
         int[] previousPack = savePixelStore(PACK_PARAMETERS);
         try {
+            int framebuffer = this.textureFramebuffer((GlTexture) source, mipLevel);
             GlStateManager._glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, framebuffer);
             GlStateManager._glBindBuffer(GL21.GL_PIXEL_PACK_BUFFER, 0);
             setTightPixelStore(PACK_PARAMETERS);
@@ -305,7 +408,7 @@ public final class GlDeviceBackend implements GpuDeviceBackend {
     }
 
     private void onRenderTick(TickEvent.RenderTickEvent event) {
-        if (event.phase != TickEvent.Phase.START) {
+        if (event.phase != TickEvent.Phase.START || this.closed || !this.isContextCurrent()) {
             return;
         }
         int count = this.readbacks.size();
@@ -337,54 +440,104 @@ public final class GlDeviceBackend implements GpuDeviceBackend {
 
     @Override
     public void writeToBuffer(GpuBuffer buffer, long offset, ByteBuffer data) {
-        GlStateManager._glBindBuffer(GL15.GL_ARRAY_BUFFER, ((GlBuffer) buffer).id);
-        if ((buffer.usage() & GpuBuffer.USAGE_STREAM) != 0 && offset == 0 && data.remaining() == buffer.size()) {
-            // Whole rewrite: orphan the old storage so the driver need not wait for draws still reading it.
-            GL15.glBufferData(GL15.GL_ARRAY_BUFFER, buffer.size(), GL15.GL_STREAM_DRAW);
+        this.checkOpen();
+        GlBuffer glBuffer = (GlBuffer) buffer;
+        if (glBuffer.isClosed()) {
+            throw new IllegalStateException("Buffer is closed");
         }
-        GL15.glBufferSubData(GL15.GL_ARRAY_BUFFER, offset, data);
-        GlStateManager._glBindBuffer(GL15.GL_ARRAY_BUFFER, 0);
+        if (offset < 0 || offset > glBuffer.size() - data.remaining()) {
+            throw new IllegalArgumentException("Write is outside the buffer");
+        }
+        ByteBuffer nativeData = directCopy(data);
+        int previous = GL11.glGetInteger(GL15.GL_ARRAY_BUFFER_BINDING);
+        try {
+            GlStateManager._glBindBuffer(GL15.GL_ARRAY_BUFFER, glBuffer.id);
+            if ((buffer.usage() & GpuBuffer.USAGE_STREAM) != 0 && offset == 0 && data.remaining() == buffer.size()) {
+                // Whole rewrite: orphan the old storage so the driver need not wait for draws still reading it.
+                GL15.glBufferData(GL15.GL_ARRAY_BUFFER, buffer.size(), GL15.GL_STREAM_DRAW);
+            }
+            GL15.glBufferSubData(GL15.GL_ARRAY_BUFFER, offset, nativeData);
+        } finally {
+            GlStateManager._glBindBuffer(GL15.GL_ARRAY_BUFFER, previous);
+            if (nativeData != data) {
+                MemoryUtil.memFree(nativeData);
+            }
+        }
     }
 
     @Nullable
     GlProgram program(RenderPipeline pipeline) {
+        this.checkOpen();
         return this.programs.get(pipeline);
     }
 
     @Override
     public boolean preparePipeline(RenderPipeline pipeline) {
+        this.checkOpen();
         return this.programs.get(pipeline) != null;
     }
 
     @Override
     public void discardPipeline(RenderPipeline pipeline) {
+        this.checkOpen();
         this.programs.discard(pipeline);
     }
 
     @Override
     public void reloadShaders(ResourceProvider resources) {
+        this.checkOpen();
         this.programs.reload(resources);
     }
 
     @Override
     public void close() {
+        if (this.closed) {
+            return;
+        }
+        if (this.fallbackTexture != null) {
+            this.fallbackTexture.close();
+            this.fallbackTexture = null;
+        }
+        this.closed = true;
+        if (this.listenerRegistered) {
+            MinecraftForge.EVENT_BUS.unregister(this.frameListener);
+            this.listenerRegistered = false;
+        }
         this.programs.close();
-        MinecraftForge.EVENT_BUS.unregister(this.frameListener);
+        RuntimeException callbackFailure = null;
         for (Readback readback : this.readbacks) {
-            GL32.glDeleteSync(readback.sync());
-            readback.onCancel().run();
+            if (this.isContextCurrent()) {
+                GL32.glDeleteSync(readback.sync());
+            }
+            try {
+                readback.onCancel().run();
+            } catch (RuntimeException failure) {
+                if (callbackFailure == null) {
+                    callbackFailure = failure;
+                } else {
+                    callbackFailure.addSuppressed(failure);
+                }
+            }
         }
         this.readbacks.clear();
-        this.framebuffers.values().forEach(GlStateManager::_glDeleteFramebuffers);
+        if (this.isContextCurrent()) {
+            this.framebuffers.values().forEach(GlStateManager::_glDeleteFramebuffers);
+            if (GL.getCapabilities().OpenGL33) {
+                this.samplers.values().forEach(org.lwjgl.opengl.GL33::glDeleteSamplers);
+            }
+            this.vertexArrays.values().forEach(GlStateManager::_glDeleteVertexArrays);
+        }
         this.framebuffers.clear();
-        this.samplers.values().forEach(org.lwjgl.opengl.GL33::glDeleteSamplers);
         this.samplers.clear();
-        this.vertexArrays.values().forEach(GlStateManager::_glDeleteVertexArrays);
         this.vertexArrays.clear();
+        if (callbackFailure != null) {
+            throw callbackFailure;
+        }
     }
 
     /** One vertex array object per vertex format; the attribute layout is set up when a buffer is bound to it. */
     int vertexArray(VertexFormat format) {
+        this.checkOpen();
         return this.vertexArrays.computeIfAbsent(format, f -> GlStateManager._glGenVertexArrays());
     }
 
@@ -397,46 +550,59 @@ public final class GlDeviceBackend implements GpuDeviceBackend {
     }
 
     private int framebuffer(Attachments attachments) {
+        this.checkOpen();
         return this.framebuffers.computeIfAbsent(attachments, key -> {
             java.util.List<GlTexture> colors = key.colors();
             GlTexture depth = key.depth();
             int level = key.level();
             int previousRead = GlStateManager._getInteger(GL30.GL_READ_FRAMEBUFFER_BINDING);
             int previousDraw = GlStateManager._getInteger(GL30.GL_DRAW_FRAMEBUFFER_BINDING);
-            int id = GlStateManager.glGenFramebuffers();
-            GlStateManager._glBindFramebuffer(GL30.GL_FRAMEBUFFER, id);
-            if (colors.isEmpty()) {
-                GL11.glDrawBuffer(GL11.GL_NONE);
-                GL11.glReadBuffer(GL11.GL_NONE);
-            } else {
-                for (int index = 0; index < colors.size(); index++) {
-                    GlTexture color = colors.get(index);
-                    GlStateManager._glFramebufferTexture2D(GL30.GL_FRAMEBUFFER, GL30.GL_COLOR_ATTACHMENT0 + index,
-                            GL11.GL_TEXTURE_2D, color.id, level);
+            int id = 0;
+            boolean success = false;
+            try {
+                id = GlStateManager.glGenFramebuffers();
+                if (id == 0) {
+                    throw new IllegalStateException("Could not create an OpenGL framebuffer");
                 }
-                if (colors.size() > 1) {
-                    try (var stack = org.lwjgl.system.MemoryStack.stackPush()) {
-                        var drawBuffers = stack.mallocInt(colors.size());
-                        for (int index = 0; index < colors.size(); index++) {
-                            drawBuffers.put(index, GL30.GL_COLOR_ATTACHMENT0 + index);
+                GlStateManager._glBindFramebuffer(GL30.GL_FRAMEBUFFER, id);
+                if (colors.isEmpty()) {
+                    GL11.glDrawBuffer(GL11.GL_NONE);
+                    GL11.glReadBuffer(GL11.GL_NONE);
+                } else {
+                    for (int index = 0; index < colors.size(); index++) {
+                        GlTexture color = colors.get(index);
+                        GlStateManager._glFramebufferTexture2D(GL30.GL_FRAMEBUFFER,
+                                GlTextureFormat.of(color.format()).attachmentPoint(), GL11.GL_TEXTURE_2D, color.id, level);
+                    }
+                    if (colors.size() > 1) {
+                        try (var stack = org.lwjgl.system.MemoryStack.stackPush()) {
+                            var drawBuffers = stack.mallocInt(colors.size());
+                            for (int index = 0; index < colors.size(); index++) {
+                                drawBuffers.put(index, GL30.GL_COLOR_ATTACHMENT0 + index);
+                            }
+                            org.lwjgl.opengl.GL20.glDrawBuffers(drawBuffers);
                         }
-                        org.lwjgl.opengl.GL20.glDrawBuffers(drawBuffers);
                     }
                 }
+                if (depth != null) {
+                    GlStateManager._glFramebufferTexture2D(GL30.GL_FRAMEBUFFER,
+                            GlTextureFormat.of(depth.format()).attachmentPoint(), GL11.GL_TEXTURE_2D, depth.id, level);
+                }
+                int status = GlStateManager.glCheckFramebufferStatus(GL30.GL_FRAMEBUFFER);
+                if (status != GL30.GL_FRAMEBUFFER_COMPLETE) {
+                    GlTexture attachment = !colors.isEmpty() ? colors.get(0) : depth;
+                    throw new IllegalStateException("Incomplete framebuffer for " + attachment.label() + ": 0x"
+                            + Integer.toHexString(status));
+                }
+                success = true;
+                return id;
+            } finally {
+                GlStateManager._glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, previousRead);
+                GlStateManager._glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, previousDraw);
+                if (!success && id != 0) {
+                    GlStateManager._glDeleteFramebuffers(id);
+                }
             }
-            if (depth != null) {
-                GlStateManager._glFramebufferTexture2D(GL30.GL_FRAMEBUFFER, GL30.GL_DEPTH_ATTACHMENT, GL11.GL_TEXTURE_2D, depth.id, level);
-            }
-            int status = GlStateManager.glCheckFramebufferStatus(GL30.GL_FRAMEBUFFER);
-            GlStateManager._glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, previousRead);
-            GlStateManager._glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, previousDraw);
-            if (status != GL30.GL_FRAMEBUFFER_COMPLETE) {
-                GlStateManager._glDeleteFramebuffers(id);
-                GlTexture attachment = !colors.isEmpty() ? colors.get(0) : depth;
-                throw new IllegalStateException("Incomplete framebuffer for " + attachment.label() + ": 0x"
-                        + Integer.toHexString(status));
-            }
-            return id;
         });
     }
 
@@ -445,29 +611,64 @@ public final class GlDeviceBackend implements GpuDeviceBackend {
             Attachments key = entry.getKey();
             boolean uses = key.colors().contains(texture) || key.depth() == texture;
             if (uses) {
-                GlStateManager._glDeleteFramebuffers(entry.getValue());
+                if (!this.closed && this.isContextCurrent()) {
+                    GlStateManager._glDeleteFramebuffers(entry.getValue());
+                }
             }
             return uses;
         });
     }
 
     int samplerId(GpuSampler sampler) {
+        this.checkOpen();
+        if (!this.supportsIndependentSamplers()) {
+            return 0;
+        }
         SamplerDescription description = sampler.description();
         return this.samplers.computeIfAbsent(description, state -> {
             int id = org.lwjgl.opengl.GL33.glGenSamplers();
-            int min = state.minFilter() == FilterMode.LINEAR ? GL11.GL_LINEAR : GL11.GL_NEAREST;
-            int mag = state.magFilter() == FilterMode.LINEAR ? GL11.GL_LINEAR : GL11.GL_NEAREST;
-            if (state.mipmapped()) {
-                min = state.minFilter() == FilterMode.LINEAR ? GL11.GL_LINEAR_MIPMAP_LINEAR : GL11.GL_NEAREST_MIPMAP_NEAREST;
+            if (id == 0) {
+                throw new IllegalStateException("Could not create an OpenGL sampler");
             }
-            org.lwjgl.opengl.GL33.glSamplerParameteri(id, GL11.GL_TEXTURE_MIN_FILTER, min);
-            org.lwjgl.opengl.GL33.glSamplerParameteri(id, GL11.GL_TEXTURE_MAG_FILTER, mag);
-            org.lwjgl.opengl.GL33.glSamplerParameteri(id, GL11.GL_TEXTURE_WRAP_S,
-                    state.addressU() == AddressMode.REPEAT ? GL11.GL_REPEAT : GL12.GL_CLAMP_TO_EDGE);
-            org.lwjgl.opengl.GL33.glSamplerParameteri(id, GL11.GL_TEXTURE_WRAP_T,
-                    state.addressV() == AddressMode.REPEAT ? GL11.GL_REPEAT : GL12.GL_CLAMP_TO_EDGE);
-            return id;
+            try {
+                int min = state.minFilter() == FilterMode.LINEAR ? GL11.GL_LINEAR : GL11.GL_NEAREST;
+                int mag = state.magFilter() == FilterMode.LINEAR ? GL11.GL_LINEAR : GL11.GL_NEAREST;
+                if (state.mipmapped()) {
+                    min = state.minFilter() == FilterMode.LINEAR ? GL11.GL_LINEAR_MIPMAP_LINEAR : GL11.GL_NEAREST_MIPMAP_NEAREST;
+                }
+                org.lwjgl.opengl.GL33.glSamplerParameteri(id, GL11.GL_TEXTURE_MIN_FILTER, min);
+                org.lwjgl.opengl.GL33.glSamplerParameteri(id, GL11.GL_TEXTURE_MAG_FILTER, mag);
+                org.lwjgl.opengl.GL33.glSamplerParameteri(id, GL11.GL_TEXTURE_WRAP_S,
+                        state.addressU() == AddressMode.REPEAT ? GL11.GL_REPEAT : GL12.GL_CLAMP_TO_EDGE);
+                org.lwjgl.opengl.GL33.glSamplerParameteri(id, GL11.GL_TEXTURE_WRAP_T,
+                        state.addressV() == AddressMode.REPEAT ? GL11.GL_REPEAT : GL12.GL_CLAMP_TO_EDGE);
+                return id;
+            } catch (RuntimeException | Error failure) {
+                org.lwjgl.opengl.GL33.glDeleteSamplers(id);
+                throw failure;
+            }
         });
+    }
+
+    int fallbackTextureId() {
+        this.checkOpen();
+        if (this.fallbackTexture == null) {
+            GlTexture texture = new GlTexture(this, "OpenGL white fallback",
+                    GpuTexture.USAGE_COPY_DST | GpuTexture.USAGE_TEXTURE_BINDING,
+                    TextureFormat.RGBA8, 1, 1, 1);
+            ByteBuffer white = MemoryUtil.memCalloc(4);
+            try {
+                white.putInt(0xFFFFFFFF).flip();
+                this.writeToTexture(texture, white, 0, 0, 0, 1, 1, 1);
+                this.fallbackTexture = texture;
+            } catch (RuntimeException | Error failure) {
+                texture.close();
+                throw failure;
+            } finally {
+                MemoryUtil.memFree(white);
+            }
+        }
+        return this.fallbackTexture.id;
     }
 
     private record Attachments(java.util.List<GlTexture> colors, @Nullable GlTexture depth, int level) {}

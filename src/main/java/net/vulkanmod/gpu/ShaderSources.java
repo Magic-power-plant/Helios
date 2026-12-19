@@ -4,7 +4,6 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.packs.resources.ResourceProvider;
 
-import java.io.BufferedReader;
 import java.io.IOException;
 import java.util.HashSet;
 import java.util.List;
@@ -87,9 +86,9 @@ public record ShaderSources(String vertex, String fragment) {
             return "";
         }
         String source;
-        try (BufferedReader reader = resources.openAsReader(file)) {
-            source = String.join("\n", reader.lines().toList());
-        } catch (IOException | java.io.UncheckedIOException exception) {
+        try {
+            source = net.vulkanmod.shaderpack.ShaderPackManager.loadSource(resources, file);
+        } catch (IOException exception) {
             throw new IOException("Cannot read " + file, exception);
         }
         source = net.vulkanmod.vulkan.shader.parser.GlslComments.strip(source);

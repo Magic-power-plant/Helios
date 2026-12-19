@@ -17,6 +17,7 @@ public final class VanillaShaders {
             "Sampler0", "Sampler1", "Sampler2", "Sampler3", "Sampler4", "Sampler5",
             "Sampler6", "Sampler7", "Sampler8", "Sampler9", "Sampler10", "Sampler11"
     };
+    private static final boolean VULKAN_BACKEND = vulkanBackend();
 
     private VanillaShaders() {
     }
@@ -69,7 +70,7 @@ public final class VanillaShaders {
         if (shader.COLOR_MODULATOR != null) shader.COLOR_MODULATOR.set(RenderSystem.getShaderColor());
         if (shader.LIGHT0_DIRECTION != null || shader.LIGHT1_DIRECTION != null) RenderSystem.setupShaderLights(shader);
         if (shader.GLINT_ALPHA != null) shader.GLINT_ALPHA.set(RenderSystem.getShaderGlintAlpha());
-        boolean gui = net.vulkanmod.vulkan.VRenderSystem.isGuiRenderPass();
+        boolean gui = VULKAN_BACKEND && net.vulkanmod.vulkan.VRenderSystem.isGuiRenderPass();
         if (shader.FOG_START != null) shader.FOG_START.set(gui ? 1_000_000.0F : RenderSystem.getShaderFogStart());
         if (shader.FOG_END != null) shader.FOG_END.set(gui ? 1_000_001.0F : RenderSystem.getShaderFogEnd());
         if (shader.FOG_COLOR != null) shader.FOG_COLOR.set(RenderSystem.getShaderFogColor());
@@ -113,6 +114,18 @@ public final class VanillaShaders {
     public static void resetChunkOffset(ShaderInstance shader) {
         if (shader.CHUNK_OFFSET != null) {
             shader.CHUNK_OFFSET.set(0.0F, 0.0F, 0.0F);
+        }
+    }
+
+    private static boolean vulkanBackend() {
+        try {
+            Class<?> selection = Class.forName("net.vulkanmod.backend.BackendSelection");
+            return (boolean) selection.getMethod("isVulkan").invoke(null);
+        } catch (ClassNotFoundException missing) {
+            // Lightweight shader fixtures compile this class without the backend selector.
+            return true;
+        } catch (ReflectiveOperationException failure) {
+            throw new IllegalStateException("Could not query the rendering backend", failure);
         }
     }
 }

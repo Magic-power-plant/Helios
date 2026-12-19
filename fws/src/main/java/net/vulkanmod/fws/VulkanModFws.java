@@ -1,14 +1,17 @@
 package net.vulkanmod.fws;
 
 import net.minecraftforge.api.distmarker.Dist;
+import net.minecraftforge.client.event.RegisterClientReloadListenersEvent;
 import net.minecraftforge.fml.DistExecutor;
 import net.minecraftforge.fml.common.Mod;
 import net.minecraftforge.eventbus.api.EventPriority;
 import net.minecraftforge.fml.event.lifecycle.FMLClientSetupEvent;
 import net.minecraftforge.fml.javafmlmod.FMLJavaModLoadingContext;
+import net.minecraft.server.packs.resources.ResourceManagerReloadListener;
 import net.vulkanmod.config.SharedRenderSettings;
 import net.vulkanmod.integration.CompatModDetection;
 import net.vulkanmod.integration.embeddium.EmbeddiumCompat;
+import net.vulkanmod.integration.avaritia.AvaritiaModelCache;
 import net.vulkanmod.integration.flywheel.FlywheelIntegration;
 import net.vulkanmod.integration.modernui.ModernUiIntegration;
 import net.vulkanmod.integration.oculus.OculusDisabledScreen;
@@ -40,6 +43,11 @@ public final class VulkanModFws {
             }
             if (CompatModDetection.isModLoaded("flywheel")) {
                 OptionalIntegrations.register(new FlywheelIntegration.Factory());
+            }
+            if (CompatModDetection.isModLoaded("avaritia")) {
+                modEventBus.addListener(EventPriority.NORMAL, false, RegisterClientReloadListenersEvent.class,
+                        event -> event.registerReloadListener((ResourceManagerReloadListener) resourceManager ->
+                                AvaritiaModelCache.clear()));
             }
         });
     }

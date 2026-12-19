@@ -16,9 +16,9 @@ import java.util.function.BiFunction;
 import java.util.function.Consumer;
 
 /**
- * The render thread owns the cache and its compiled objects. A shader that fails to compile is remembered as
- * failed (reported once, in the log and in chat) and its draws are skipped until a resource reload fixes it; after
- * a reload a failing replacement keeps the previous working version.
+ * The render thread owns the cache and its compiled objects. A shader that fails to compile is reported and its
+ * draws are skipped; every resource reload retries failed compilations. A failing replacement keeps the previous
+ * working version.
  */
 public final class ShaderPipelineCache<T> {
     private final Map<ResourceLocation, Entry<T>> entries = new HashMap<>();
@@ -73,16 +73,12 @@ public final class ShaderPipelineCache<T> {
             T replacement;
             try {
                 sources = ShaderSources.load(previous.pipeline(), resources);
-                if (sources.equals(previous.sources())) {
+                if (previous.compiled() != null && sources.equals(previous.sources())) {
                     continue;
                 }
                 replacement = this.compile.apply(previous.pipeline(), sources);
             } catch (RuntimeException failure) {
                 reportFailure(cached.getKey(), failure);
-                if (previous.compiled() == null) {
-                    // Remember the failing sources so an unchanged pack is not recompiled on every reload.
-                    cached.setValue(new Entry<>(previous.pipeline(), null, null));
-                }
                 continue;
             }
             cached.setValue(new Entry<>(previous.pipeline(), sources, replacement));

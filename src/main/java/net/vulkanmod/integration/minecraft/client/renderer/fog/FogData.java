@@ -7,4 +7,5 @@ public class FogData {
     public float environmentalEnd;
     public float skyEnd;
     public float cloudEnd;
+    public boolean skyTracksRenderDistance;
 }

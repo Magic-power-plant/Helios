@@ -5,8 +5,7 @@ import net.minecraft.client.renderer.LevelRenderer;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.phys.AABB;
-import net.minecraft.world.phys.Vec3;
-import net.vulkanmod.Initializer;
+import net.minecraft.util.Mth;
 import net.vulkanmod.render.chunk.RenderSection;
 import net.vulkanmod.render.chunk.SectionGrid;
 import net.vulkanmod.render.chunk.WorldRenderer;
@@ -43,6 +42,10 @@ public abstract class LevelRendererM {
     }
 
     private boolean vulkanmod$isEntityVisible(Entity entity) {
+        if (entity.noCulling || entity.isMultipartEntity()) {
+            return true;
+        }
+
         WorldRenderer worldRenderer = WorldRenderer.getInstance();
         if (worldRenderer == null) {
             return true;
@@ -54,8 +57,24 @@ public abstract class LevelRendererM {
         }
 
         AABB cullingBox = entity.getBoundingBoxForCulling();
-        Vec3 pos = cullingBox.hasNaN() || cullingBox.getSize() == 0.0D ? entity.position() : cullingBox.getCenter();
-        RenderSection section = sectionGrid.getSectionAtBlockPos((int) pos.x(), (int) pos.y(), (int) pos.z());
+        double x = entity.getX();
+        double y = entity.getY();
+        double z = entity.getZ();
+        if (!cullingBox.hasNaN() && cullingBox.getSize() != 0.0D) {
+            int minX = Mth.floor(cullingBox.minX);
+            int minY = Mth.floor(cullingBox.minY);
+            int minZ = Mth.floor(cullingBox.minZ);
+            int maxX = Mth.floor(Math.nextDown(cullingBox.maxX));
+            int maxY = Mth.floor(Math.nextDown(cullingBox.maxY));
+            int maxZ = Mth.floor(Math.nextDown(cullingBox.maxZ));
+            if ((minX >> 4) != (maxX >> 4) || (minY >> 4) != (maxY >> 4) || (minZ >> 4) != (maxZ >> 4)) {
+                return true;
+            }
+            x = Mth.lerp(0.5D, cullingBox.minX, cullingBox.maxX);
+            y = Mth.lerp(0.5D, cullingBox.minY, cullingBox.maxY);
+            z = Mth.lerp(0.5D, cullingBox.minZ, cullingBox.maxZ);
+        }
+        RenderSection section = sectionGrid.getSectionAtBlockPos(Mth.floor(x), Mth.floor(y), Mth.floor(z));
 
         return section == null || worldRenderer.getLastFrame() == section.getLastFrame();
     }

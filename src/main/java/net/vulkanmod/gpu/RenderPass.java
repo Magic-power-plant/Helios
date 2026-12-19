@@ -12,11 +12,14 @@ import org.joml.Matrix4fc;
 
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.function.Supplier;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 
 /**
  * A sequence of draws into one framebuffer. Each draw uses the full state of the current {@link RenderPipeline};
@@ -27,6 +30,8 @@ import java.util.Objects;
  * are not shared with legacy rendering. Unset, a draw takes them from RenderSystem as it is at that draw.
  */
 public final class RenderPass implements AutoCloseable {
+    private static final java.util.regex.Pattern STORAGE_BUFFER_NAME =
+            java.util.regex.Pattern.compile("[A-Za-z_][A-Za-z0-9_]*");
     private final RenderPassBackend backend;
     private final Runnable onClose;
     private final GpuDeviceBackend device;
@@ -42,12 +47,22 @@ public final class RenderPass implements AutoCloseable {
     private final String[] samplerNames = new String[12];
     private final Map<String, UniformValue> uniformOverrides = new HashMap<>();
     private final Map<String, GpuBufferSlice> storageBuffers = new HashMap<>();
+    private final Set<GpuTexture> attachmentTextures;
     private boolean closed;
 
-    RenderPass(RenderPassBackend backend, GpuDeviceBackend device, Runnable onClose) {
+    RenderPass(RenderPassBackend backend, GpuDeviceBackend device, Runnable onClose,
+               List<GpuTextureView> colorTextures, @Nullable GpuTextureView depthTexture) {
         this.backend = backend;
         this.device = device;
         this.onClose = onClose;
+        Set<GpuTexture> attachments = Collections.newSetFromMap(new IdentityHashMap<>());
+        for (GpuTextureView color : colorTextures) {
+            attachments.add(color.texture());
+        }
+        if (depthTexture != null) {
+            attachments.add(depthTexture.texture());
+        }
+        this.attachmentTextures = Collections.unmodifiableSet(attachments);
     }
 
     /**
@@ -80,7 +95,17 @@ public final class RenderPass implements AutoCloseable {
 
     public void setPipeline(RenderPipeline pipeline) {
         this.checkOpen();
-        this.pipeline = Objects.requireNonNull(pipeline, "pipeline");
+        Objects.requireNonNull(pipeline, "pipeline");
+        for (String name : this.textureBindings.keySet()) {
+            checkSamplerDeclaration(pipeline, name);
+        }
+        for (String name : this.samplerBindings.keySet()) {
+            checkSamplerDeclaration(pipeline, name);
+        }
+        for (String name : this.storageBuffers.keySet()) {
+            checkStorageBufferDeclaration(pipeline, name);
+        }
+        this.pipeline = pipeline;
         this.backend.setPipeline(pipeline);
         for (int slot = 0; slot < this.samplerNames.length; slot++) {
             this.samplerNames[slot] = VanillaShaders.samplerName(slot);
@@ -108,6 +133,9 @@ public final class RenderPass implements AutoCloseable {
     public void bindTexture(String samplerName, @Nullable GpuTextureView view, @Nullable GpuSampler sampler) {
         this.checkOpen();
         RenderPipeline.validateSamplerName(samplerName);
+        if (this.pipeline != null) {
+            checkSamplerDeclaration(this.pipeline, samplerName);
+        }
         if (view != null) {
             if (view.isClosed()) {
                 throw new IllegalArgumentException("Texture is closed: " + view.texture().label());
@@ -115,6 +143,7 @@ public final class RenderPass implements AutoCloseable {
             if ((view.texture().usage() & GpuTexture.USAGE_TEXTURE_BINDING) == 0) {
                 throw new IllegalArgumentException("Texture was not created with USAGE_TEXTURE_BINDING: " + view.texture().label());
             }
+            checkSamplerView(view);
         }
         if (sampler != null) {
             sampler.checkOpen();
@@ -154,6 +183,12 @@ public final class RenderPass implements AutoCloseable {
     public void bindStorageBuffer(String name, @Nullable GpuBufferSlice slice) {
         this.checkOpen();
         Objects.requireNonNull(name, "name");
+        if (!STORAGE_BUFFER_NAME.matcher(name).matches()) {
+            throw new IllegalArgumentException("Invalid storage buffer name: " + name);
+        }
+        if (this.pipeline != null) {
+            checkStorageBufferDeclaration(this.pipeline, name);
+        }
         if (slice == null) {
             this.storageBuffers.remove(name);
             return;
@@ -236,6 +271,7 @@ public final class RenderPass implements AutoCloseable {
      */
     public void drawIndexed(int baseVertex, int firstIndex, int indexCount, int instanceCount) {
         this.checkDrawable();
+        this.checkDrawBindings();
         checkInstanceCount(instanceCount);
         if (this.indexBuffer == null || this.indexBuffer.isClosed()) {
             throw new IllegalStateException("No usable index buffer set");
@@ -261,6 +297,7 @@ public final class RenderPass implements AutoCloseable {
         if (entries.isEmpty()) {
             return;
         }
+        this.checkDrawBindings();
         List<DrawUniforms> uniformValues = new ArrayList<>(entries.size());
         for (IndexedDraw draw : entries) {
             checkDrawBuffer(draw.vertexBuffer(), GpuBuffer.USAGE_VERTEX, "VERTEX");
@@ -316,6 +353,7 @@ public final class RenderPass implements AutoCloseable {
     /** Draws the vertex range {@code instanceCount} times; see {@link #drawIndexed(int, int, int, int)}. */
     public void draw(int firstVertex, int vertexCount, int instanceCount) {
         this.checkDrawable();
+        this.checkDrawBindings();
         checkInstanceCount(instanceCount);
         long end = ((long) firstVertex + vertexCount) * this.pipeline.vertexFormat().getVertexSize();
         if (firstVertex < 0 || vertexCount <= 0 || end > this.vertexBuffer.size()) {
@@ -338,14 +376,56 @@ public final class RenderPass implements AutoCloseable {
         if (indices != null && (indexCount <= 0 || (long) indexCount * indexType.bytes > indices.remaining())) {
             throw new IllegalArgumentException("Streamed draw of " + indexCount + " indices exceeds its data");
         }
+        this.checkDrawBindings();
+        vertices = GpuDevice.directBuffer(vertices);
+        if (indices != null) {
+            indices = GpuDevice.directBuffer(indices);
+        }
         this.backend.drawStreamed(vertices, vertexCount, indices, indexType, indexCount,
                 this.drawUniforms(this.transforms, Map.of()));
+    }
+
+    private void checkDrawBindings() {
+        for (String name : this.textureBindings.keySet()) {
+            checkSamplerDeclaration(this.pipeline, name);
+        }
+        for (String name : this.samplerBindings.keySet()) {
+            checkSamplerDeclaration(this.pipeline, name);
+        }
+        for (String name : this.storageBuffers.keySet()) {
+            checkStorageBufferDeclaration(this.pipeline, name);
+        }
+        for (GpuTextureView view : this.textureBindings.values()) {
+            checkSamplerView(view);
+        }
+    }
+
+    private static void checkSamplerDeclaration(RenderPipeline pipeline, String name) {
+        if (pipeline.isCustom() ? !pipeline.samplers().contains(name) : RenderPipeline.numberedSamplerSlot(name) < 0) {
+            throw new IllegalArgumentException("Undeclared sampler '" + name + "' for pipeline " + pipeline.location());
+        }
+    }
+
+    private static void checkStorageBufferDeclaration(RenderPipeline pipeline, String name) {
+        if (!pipeline.storageBuffers().contains(name)) {
+            throw new IllegalArgumentException("Undeclared storage buffer '" + name + "' for pipeline " + pipeline.location());
+        }
+    }
+
+    private void checkSamplerView(GpuTextureView view) {
+        if (view.isClosed()) {
+            throw new IllegalArgumentException("Texture is closed: " + view.texture().label());
+        }
+        if (this.attachmentTextures.contains(view.texture())) {
+            throw new IllegalArgumentException("Texture is an attachment of the current render pass and cannot be sampled: "
+                    + view.texture().label());
+        }
     }
 
     private DrawUniforms drawUniforms(DynamicTransforms transforms, Map<String, UniformValue> overrides) {
         if (this.pipeline.isLegacy()) {
             // Legacy uniforms stay as legacy code set them; only explicit pass values override (null otherwise).
-            return new DrawUniforms(this.projection, this.transforms, Map.of(), List.of());
+            return new DrawUniforms(this.projection, transforms, Map.of(), List.of());
         }
         DynamicTransforms resolvedTransforms = transforms != null ? transforms : DynamicTransforms.fromRenderSystem();
         Matrix4fc projection = this.projection();
