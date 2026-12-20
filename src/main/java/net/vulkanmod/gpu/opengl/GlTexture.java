@@ -10,6 +10,7 @@ import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL12;
 import org.lwjgl.opengl.GL13;
 import org.lwjgl.opengl.GL21;
+import org.lwjgl.opengl.GL32;
 
 import java.nio.IntBuffer;
 import java.util.HashMap;
@@ -23,11 +24,18 @@ final class GlTexture extends GpuTexture {
     private boolean closed;
 
     GlTexture(GlDeviceBackend device, String label, int usage, TextureFormat format, int width, int height, int mipLevels) {
-        super(label, usage, format, width, height, mipLevels);
+        this(device, label, usage, format, width, height, mipLevels, 1);
+    }
+
+    GlTexture(GlDeviceBackend device, String label, int usage, TextureFormat format, int width, int height,
+              int mipLevels, int sampleCount) {
+        super(label, usage, format, width, height, mipLevels, sampleCount);
         this.device = device;
         device.checkOpen();
         int previousActive = GL11.glGetInteger(GL13.GL_ACTIVE_TEXTURE);
         int previous = GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D);
+        int previousMultisample = sampleCount > 1
+                ? GL11.glGetInteger(GL32.GL_TEXTURE_BINDING_2D_MULTISAMPLE) : 0;
         int unpackBuffer = GL11.glGetInteger(GL21.GL_PIXEL_UNPACK_BUFFER_BINDING);
         this.id = GlStateManager._genTexture();
         boolean success = false;
@@ -36,18 +44,25 @@ final class GlTexture extends GpuTexture {
                 throw new IllegalStateException("Could not create an OpenGL texture");
             }
             GlStateManager._glBindBuffer(GL21.GL_PIXEL_UNPACK_BUFFER, 0);
-            GlStateManager._bindTexture(this.id);
-            GlStateManager._texParameter(GL11.GL_TEXTURE_2D, GL12.GL_TEXTURE_BASE_LEVEL, 0);
-            GlStateManager._texParameter(GL11.GL_TEXTURE_2D, GL12.GL_TEXTURE_MAX_LEVEL, mipLevels - 1);
-            this.setSamplerParameters();
             GlTextureFormat glFormat = GlTextureFormat.of(format);
-            for (int level = 0; level < mipLevels; level++) {
-                GlStateManager._texImage2D(GL11.GL_TEXTURE_2D, level, glFormat.internalFormat(),
-                        this.width(level), this.height(level), 0, glFormat.pixelFormat(), glFormat.pixelType(), (IntBuffer) null);
+            if (sampleCount > 1) {
+                GL11.glBindTexture(GL32.GL_TEXTURE_2D_MULTISAMPLE, this.id);
+                GL32.glTexImage2DMultisample(GL32.GL_TEXTURE_2D_MULTISAMPLE, sampleCount,
+                        glFormat.internalFormat(), width, height, false);
+            } else {
+                GlStateManager._bindTexture(this.id);
+                GlStateManager._texParameter(GL11.GL_TEXTURE_2D, GL12.GL_TEXTURE_BASE_LEVEL, 0);
+                GlStateManager._texParameter(GL11.GL_TEXTURE_2D, GL12.GL_TEXTURE_MAX_LEVEL, mipLevels - 1);
+                this.setSamplerParameters();
+                for (int level = 0; level < mipLevels; level++) {
+                    GlStateManager._texImage2D(GL11.GL_TEXTURE_2D, level, glFormat.internalFormat(),
+                            this.width(level), this.height(level), 0, glFormat.pixelFormat(), glFormat.pixelType(), (IntBuffer) null);
+                }
             }
             success = true;
         } finally {
             GlStateManager._bindTexture(previous);
+            if (sampleCount > 1) GL11.glBindTexture(GL32.GL_TEXTURE_2D_MULTISAMPLE, previousMultisample);
             GlStateManager._activeTexture(previousActive);
             GlStateManager._glBindBuffer(GL21.GL_PIXEL_UNPACK_BUFFER, unpackBuffer);
             if (!success && this.id != 0) {
@@ -59,6 +74,7 @@ final class GlTexture extends GpuTexture {
     @Override
     protected void applySampler() {
         this.checkOpen();
+        if (this.sampleCount() > 1) return;
         int previousActive = GL11.glGetInteger(GL13.GL_ACTIVE_TEXTURE);
         int previous = GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D);
         try {
@@ -79,6 +95,9 @@ final class GlTexture extends GpuTexture {
 
     int samplingId(GpuTextureView view) {
         this.checkOpen();
+        if (this.sampleCount() > 1) {
+            throw new IllegalStateException("Multisample texture must be resolved before sampling: " + this.label());
+        }
         if (view.baseMipLevel() == 0 && view.mipLevelCount() == this.mipLevels()) {
             return this.id;
         }
@@ -120,6 +139,7 @@ final class GlTexture extends GpuTexture {
     }
 
     private void setSamplerParameters() {
+        if (this.sampleCount() > 1) return;
         int min = filter(this.minFilter());
         if (this.useMipmaps() && this.mipLevels() > 1) {
             min = this.minFilter() == FilterMode.LINEAR ? GL11.GL_LINEAR_MIPMAP_LINEAR : GL11.GL_NEAREST_MIPMAP_NEAREST;

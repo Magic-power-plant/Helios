@@ -12,6 +12,7 @@ public abstract class GpuTexture implements AutoCloseable {
     public static final int USAGE_TEXTURE_BINDING = 1 << 1;
     public static final int USAGE_RENDER_ATTACHMENT = 1 << 2;
     public static final int USAGE_COPY_SRC = 1 << 3;
+    public static final int USAGE_STORAGE_IMAGE = 1 << 4;
 
     private final String label;
     private final int usage;
@@ -19,6 +20,7 @@ public abstract class GpuTexture implements AutoCloseable {
     private final int width;
     private final int height;
     private final int mipLevels;
+    private final int sampleCount;
     private boolean useMipmaps;
     private FilterMode minFilter = FilterMode.NEAREST;
     private FilterMode magFilter = FilterMode.NEAREST;
@@ -26,12 +28,24 @@ public abstract class GpuTexture implements AutoCloseable {
     private AddressMode addressModeV = AddressMode.CLAMP_TO_EDGE;
 
     protected GpuTexture(String label, int usage, TextureFormat format, int width, int height, int mipLevels) {
+        this(label, usage, format, width, height, mipLevels, 1);
+    }
+
+    protected GpuTexture(String label, int usage, TextureFormat format, int width, int height, int mipLevels,
+                         int sampleCount) {
         this.label = label;
         this.usage = usage;
         this.format = format;
         this.width = width;
         this.height = height;
         this.mipLevels = mipLevels;
+        if (sampleCount <= 0 || Integer.bitCount(sampleCount) != 1) {
+            throw new IllegalArgumentException("Sample count must be a positive power of two: " + sampleCount);
+        }
+        if (sampleCount > 1 && mipLevels != 1) {
+            throw new IllegalArgumentException("Multisample textures require exactly one mip level");
+        }
+        this.sampleCount = sampleCount;
     }
 
     public String label() {
@@ -56,6 +70,10 @@ public abstract class GpuTexture implements AutoCloseable {
 
     public int mipLevels() {
         return this.mipLevels;
+    }
+
+    public int sampleCount() {
+        return this.sampleCount;
     }
 
     public int width(int mipLevel) {

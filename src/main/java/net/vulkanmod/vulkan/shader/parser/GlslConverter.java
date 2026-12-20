@@ -3,10 +3,12 @@ package net.vulkanmod.vulkan.shader.parser;
 import net.vulkanmod.vulkan.shader.descriptor.ImageDescriptor;
 import net.vulkanmod.vulkan.shader.descriptor.UBO;
 
-import java.util.Arrays;
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.StringTokenizer;
 import java.util.function.ToIntFunction;
 import java.util.regex.Matcher;
@@ -23,6 +25,10 @@ public class GlslConverter {
 
     private String vshConverted;
     private String fshConverted;
+    private String gshConverted;
+    private String tscConverted;
+    private String tesConverted;
+    private String cshConverted;
     private String fragCoordTransformName;
     private static final Pattern FRAGMENT_COORDINATE = Pattern.compile(
             "(?m)^[\\t ]*#\\s*(?:if|ifdef|ifndef|elif)\\b(?:\\\\\\r?\\n|[^\\r\\n])*|\"(?:\\\\.|[^\"\\\\])*\"|\\bgl_FragCoord\\b");
@@ -37,7 +43,7 @@ public class GlslConverter {
 
     /** Preserves the lower-left fragment-coordinate contract of legacy OpenGL ShaderInstance sources. */
     public void processLegacy(String vertShader, String fragShader) {
-        this.process(vertShader, fragShader, null, true);
+        this.process(vertShader, fragShader, null, null, null, null, true);
     }
 
     public String getFragCoordTransformName() {
@@ -45,17 +51,41 @@ public class GlslConverter {
     }
 
     public void process(String vertShader, String fragShader) {
-        this.process(vertShader, fragShader, null);
+        this.process(vertShader, fragShader, null, null, null, null);
     }
 
     /** A custom pipeline supplies its own sampler slots and may omit the uniform block. */
     public void process(String vertShader, String fragShader, ToIntFunction<String> samplerSlots) {
-        this.process(vertShader, fragShader, samplerSlots, false);
+        this.process(vertShader, fragShader, null, null, null, samplerSlots);
     }
 
-    private void process(String vertShader, String fragShader, ToIntFunction<String> samplerSlots, boolean legacyCoordinates) {
+    public void process(String vertShader, String fragShader, String geometryShader,
+                        String tessControlShader, String tessEvaluationShader) {
+        this.process(vertShader, fragShader, geometryShader, tessControlShader, tessEvaluationShader, null);
+    }
+
+    public void process(String vertShader, String fragShader, String geometryShader,
+                        String tessControlShader, String tessEvaluationShader,
+                        ToIntFunction<String> samplerSlots) {
+        this.process(vertShader, fragShader, geometryShader, tessControlShader, tessEvaluationShader,
+                samplerSlots, false);
+    }
+
+    private void process(String vertShader, String fragShader, String geometryShader,
+                         String tessControlShader, String tessEvaluationShader,
+                         ToIntFunction<String> samplerSlots, boolean legacyCoordinates) {
+        this.cshConverted = null;
+        this.gshConverted = null;
+        this.tscConverted = null;
+        this.tesConverted = null;
         vertShader = GlslComments.strip(vertShader);
         fragShader = GlslComments.strip(fragShader);
+        geometryShader = geometryShader == null ? null : GlslComments.strip(geometryShader);
+        tessControlShader = tessControlShader == null ? null : GlslComments.strip(tessControlShader);
+        tessEvaluationShader = tessEvaluationShader == null ? null : GlslComments.strip(tessEvaluationShader);
+        if ((tessControlShader == null) != (tessEvaluationShader == null)) {
+            throw new IllegalArgumentException("Tessellation control and evaluation sources must be provided together");
+        }
         this.fragCoordTransformName = null;
         // Explicit builtin redeclarations own their origin/pixel-center convention.
         if (legacyCoordinates && !FRAGMENT_COORDINATE_DECLARATION.matcher(fragShader).find()) {
@@ -81,47 +111,294 @@ public class GlslConverter {
         Map<String, Integer> constants = new HashMap<>();
         collectIntegerConstants(vertShader, constants);
         collectIntegerConstants(fragShader, constants);
+        if (geometryShader != null) collectIntegerConstants(geometryShader, constants);
+        if (tessControlShader != null) collectIntegerConstants(tessControlShader, constants);
+        if (tessEvaluationShader != null) collectIntegerConstants(tessEvaluationShader, constants);
+        vertShader = lowerSamplerArrays(vertShader, constants);
+        fragShader = lowerSamplerArrays(fragShader, constants);
+        if (geometryShader != null) geometryShader = lowerSamplerArrays(geometryShader, constants);
+        if (tessControlShader != null) tessControlShader = lowerSamplerArrays(tessControlShader, constants);
+        if (tessEvaluationShader != null) tessEvaluationShader = lowerSamplerArrays(tessEvaluationShader, constants);
         this.uniformParser = new UniformParser(samplerSlots, constants);
-        this.inOutParser = new InputOutputParser(this, this.vertexAttributeNames);
+        this.inOutParser = new InputOutputParser(this, this.vertexAttributeNames, constants);
 
-        StringBuilder vshOut = new StringBuilder();
-        StringBuilder fshOut = new StringBuilder();
-
-        this.setShaderStage(ShaderStage.Vertex);
-        var iterator = Arrays.stream(vertShader.split("\n")).iterator();
-        while (iterator.hasNext()) {
-            String parsedLine = this.parseLine(iterator.next());
-            if (parsedLine != null) {
-                vshOut.append(parsedLine).append("\n");
-            }
-        }
-
-        vshOut.insert(0, this.inOutParser.createInOutCode());
-
-        this.setShaderStage(ShaderStage.Fragment);
-        iterator = Arrays.stream(fragShader.split("\n")).iterator();
-        while (iterator.hasNext()) {
-            String parsedLine = this.parseLine(iterator.next());
-            if (parsedLine != null) {
-                fshOut.append(parsedLine).append("\n");
-            }
-        }
+        StringBuilder vshOut = this.parseStage(vertShader, ShaderStage.Vertex);
+        StringBuilder tscOut = tessControlShader == null ? null : this.parseStage(tessControlShader, ShaderStage.TessControl);
+        StringBuilder tesOut = tessEvaluationShader == null ? null : this.parseStage(tessEvaluationShader, ShaderStage.TessEvaluation);
+        StringBuilder gshOut = geometryShader == null ? null : this.parseStage(geometryShader, ShaderStage.Geometry);
+        StringBuilder fshOut = this.parseStage(fragShader, ShaderStage.Fragment);
 
         this.inOutParser.resolveFragmentInputs(fshOut, this.uniformParser, legacyCoordinates);
-        fshOut.insert(0, this.inOutParser.createInOutCode());
 
         String uniformBlock = this.uniformParser.createUniformsCode();
-        vshOut.insert(0, uniformBlock);
-        fshOut.insert(0, uniformBlock);
-
-        vshOut.insert(0, this.uniformParser.createSamplersCode());
-        fshOut.insert(0, this.uniformParser.createSamplersCode());
-
-        vshOut.insert(0, "#version 450\n\n");
-        fshOut.insert(0, "#version 450\n\n");
+        String samplers = this.uniformParser.createSamplersCode();
+        finishStage(vshOut, uniformBlock, samplers);
+        finishStage(fshOut, uniformBlock, samplers);
+        if (tscOut != null) finishStage(tscOut, uniformBlock, samplers);
+        if (tesOut != null) finishStage(tesOut, uniformBlock, samplers);
+        if (gshOut != null) finishStage(gshOut, uniformBlock, samplers);
 
         this.vshConverted = vshOut.toString();
         this.fshConverted = fshOut.toString();
+        this.tscConverted = tscOut == null ? null : tscOut.toString();
+        this.tesConverted = tesOut == null ? null : tesOut.toString();
+        this.gshConverted = gshOut == null ? null : gshOut.toString();
+    }
+
+    private StringBuilder parseStage(String source, ShaderStage stage) {
+        this.setShaderStage(stage);
+        StringBuilder output = new StringBuilder();
+        for (String line : source.split("\n")) {
+            String parsedLine = this.parseLine(line);
+            if (parsedLine != null) output.append(parsedLine).append('\n');
+        }
+        output.insert(0, this.inOutParser.createInOutCode());
+        return output;
+    }
+
+    private static void finishStage(StringBuilder output, String uniformBlock, String samplers) {
+        output.insert(0, uniformBlock);
+        output.insert(0, samplers);
+        output.insert(0, "#version 450\n\n");
+    }
+
+    private static final Pattern SAMPLER_ARRAY_DECLARATION = Pattern.compile(
+            "^\\s*uniform\\s+(sampler2D(?:Array)?(?:Shadow)?)\\s+(\\w+)\\s*\\[\\s*(\\w+)\\s*\\]\\s*;\\s*$");
+    private static final Set<String> SAMPLE_INTRINSICS = Set.of("texture", "textureLod", "textureGrad");
+
+    private record SamplerArray(String type, String name, int length) {}
+    private record SampleCall(String intrinsic, SamplerArray array, int argumentCount) {}
+
+    private static String lowerSamplerArrays(String source, Map<String, Integer> constants) {
+        List<SamplerArray> arrays = new ArrayList<>();
+        StringBuilder replaced = new StringBuilder();
+        for (String line : source.split("\n", -1)) {
+            Matcher matcher = SAMPLER_ARRAY_DECLARATION.matcher(line);
+            if (!matcher.matches()) {
+                replaced.append(line).append('\n');
+                continue;
+            }
+            String size = matcher.group(3);
+            int length = size.matches("\\d+[uU]?") ? Integer.parseInt(size.replaceAll("[uU]$", ""))
+                    : constants.getOrDefault(size, 0);
+            if (length <= 0) throw new IllegalArgumentException("Unresolved sampler array size '" + size + "'");
+            SamplerArray array = new SamplerArray(matcher.group(1), matcher.group(2), length);
+            arrays.add(array);
+            for (int index = 0; index < length; index++) {
+                replaced.append("uniform ").append(array.type()).append(' ')
+                        .append(array.name()).append("_vulkanmod_element_").append(index).append(";\n");
+            }
+        }
+        if (arrays.isEmpty()) return source;
+
+        Set<SampleCall> calls = new LinkedHashSet<>();
+        String rewritten = rewriteSampleCalls(replaced.toString(), arrays, calls);
+        for (SamplerArray array : arrays) {
+            Pattern literal = Pattern.compile("\\b" + Pattern.quote(array.name()) + "\\s*\\[\\s*(\\d+)\\s*\\]");
+            Matcher matcher = literal.matcher(rewritten);
+            StringBuffer buffer = new StringBuffer();
+            while (matcher.find()) {
+                int index = Integer.parseInt(matcher.group(1));
+                if (index >= array.length()) throw new IllegalArgumentException("Sampler array index out of range: " + array.name());
+                matcher.appendReplacement(buffer, Matcher.quoteReplacement(
+                        array.name() + "_vulkanmod_element_" + index));
+            }
+            matcher.appendTail(buffer);
+            rewritten = buffer.toString();
+            Pattern dynamic = Pattern.compile("\\b" + Pattern.quote(array.name()) + "\\s*\\[");
+            if (dynamic.matcher(rewritten).find()) {
+                throw new UnsupportedOperationException("Dynamic Vulkan sampler array " + array.name()
+                        + " is only supported as the sampler argument of texture/textureLod/textureGrad");
+            }
+        }
+        StringBuilder helpers = new StringBuilder();
+        for (SampleCall call : calls) appendSamplerHelper(helpers, call);
+        StringBuilder prototypes = new StringBuilder();
+        for (SampleCall call : calls) {
+            String coordinate = switch (call.array().type()) {
+                case "sampler2D" -> "vec2";
+                case "sampler2DShadow", "sampler2DArray" -> "vec3";
+                case "sampler2DArrayShadow" -> "vec4";
+                default -> throw new IllegalArgumentException("Unsupported sampler array type " + call.array().type());
+            };
+            String result = call.array().type().endsWith("Shadow") ? "float" : "vec4";
+            String extra = switch (call.intrinsic()) {
+                case "texture" -> call.argumentCount() == 3 ? ", float bias" : "";
+                case "textureLod" -> ", float lod";
+                case "textureGrad" -> ", vec2 ddx, vec2 ddy";
+                default -> "";
+            };
+            prototypes.append(result).append(" vulkanmod_").append(call.intrinsic()).append('_')
+                    .append(call.array().name()).append("(int index, ").append(coordinate).append(" uv")
+                    .append(extra).append(");\n");
+        }
+        int versionEnd = rewritten.indexOf('\n');
+        if (versionEnd < 0) return prototypes + rewritten + "\n" + helpers;
+        return rewritten.substring(0, versionEnd + 1) + prototypes + rewritten.substring(versionEnd + 1)
+                + "\n" + helpers;
+    }
+
+    private static String rewriteSampleCalls(String source, List<SamplerArray> arrays, Set<SampleCall> calls) {
+        StringBuilder output = new StringBuilder();
+        int index = 0;
+        while (index < source.length()) {
+            if (!Character.isJavaIdentifierStart(source.charAt(index))) {
+                output.append(source.charAt(index++));
+                continue;
+            }
+            int end = index + 1;
+            while (end < source.length() && Character.isJavaIdentifierPart(source.charAt(end))) end++;
+            String word = source.substring(index, end);
+            int open = skipWhitespace(source, end);
+            if (!SAMPLE_INTRINSICS.contains(word) || open >= source.length() || source.charAt(open) != '(') {
+                output.append(word);
+                index = end;
+                continue;
+            }
+            int close = findClosing(source, open);
+            if (close < 0) {
+                output.append(word);
+                index = end;
+                continue;
+            }
+            String arguments = source.substring(open + 1, close);
+            int comma = findTopLevelComma(arguments);
+            String first = comma < 0 ? arguments : arguments.substring(0, comma);
+            SamplerArray matched = null;
+            String samplerIndex = null;
+            for (SamplerArray array : arrays) {
+                Matcher matcher = Pattern.compile("^\\s*" + Pattern.quote(array.name())
+                        + "\\s*\\[\\s*([^]]+?)\\s*]\\s*$").matcher(first);
+                if (matcher.matches()) {
+                    matched = array;
+                    samplerIndex = matcher.group(1);
+                    break;
+                }
+            }
+            if (matched == null) {
+                output.append(source, index, close + 1);
+            } else {
+                int argumentCount = comma < 0 ? 1 : 2 + countTopLevelCommas(arguments.substring(comma + 1));
+                calls.add(new SampleCall(word, matched, argumentCount));
+                output.append("vulkanmod_").append(word).append('_').append(matched.name())
+                        .append('(').append(samplerIndex)
+                        .append(comma < 0 ? "" : arguments.substring(comma)).append(')');
+            }
+            index = close + 1;
+        }
+        return output.toString();
+    }
+
+    private static void appendSamplerHelper(StringBuilder output, SampleCall call) {
+        SamplerArray array = call.array();
+        String coordinate = switch (array.type()) {
+            case "sampler2D" -> "vec2";
+            case "sampler2DShadow", "sampler2DArray" -> "vec3";
+            case "sampler2DArrayShadow" -> "vec4";
+            default -> throw new IllegalArgumentException("Unsupported sampler array type " + array.type());
+        };
+        String result = array.type().endsWith("Shadow") ? "float" : "vec4";
+        String extra = switch (call.intrinsic()) {
+            case "texture" -> call.argumentCount() == 3 ? ", float bias" : "";
+            case "textureLod" -> ", float lod";
+            case "textureGrad" -> ", vec2 ddx, vec2 ddy";
+            default -> "";
+        };
+        String args = switch (call.intrinsic()) {
+            case "texture" -> call.argumentCount() == 3 ? ", bias" : "";
+            case "textureLod" -> ", lod";
+            case "textureGrad" -> ", ddx, ddy";
+            default -> "";
+        };
+        output.append(result).append(" vulkanmod_").append(call.intrinsic()).append('_').append(array.name())
+                .append("(int index, ").append(coordinate).append(" uv").append(extra).append(") {\n");
+        for (int element = 0; element < array.length(); element++) {
+            output.append("  ").append(element == 0 ? "if" : "else if").append(" (index == ")
+                    .append(element).append(") return ").append(call.intrinsic()).append('(')
+                    .append(array.name()).append("_vulkanmod_element_").append(element)
+                    .append(", uv").append(args).append(");\n");
+        }
+        output.append("  return ").append(call.intrinsic()).append('(').append(array.name())
+                .append("_vulkanmod_element_0, uv").append(args).append(");\n}\n");
+    }
+
+    private static int skipWhitespace(String source, int index) {
+        while (index < source.length() && Character.isWhitespace(source.charAt(index))) index++;
+        return index;
+    }
+
+    private static int findClosing(String source, int open) {
+        int depth = 0;
+        char quote = 0;
+        for (int index = open; index < source.length(); index++) {
+            char current = source.charAt(index);
+            if (quote != 0) {
+                if (current == '\\') index++;
+                else if (current == quote) quote = 0;
+                continue;
+            }
+            if (current == '"' || current == '\'') quote = current;
+            else if (current == '(') depth++;
+            else if (current == ')' && --depth == 0) return index;
+        }
+        return -1;
+    }
+
+    private static int findTopLevelComma(String text) {
+        int depth = 0;
+        for (int index = 0; index < text.length(); index++) {
+            char current = text.charAt(index);
+            if (current == '(' || current == '[' || current == '{') depth++;
+            else if (current == ')' || current == ']' || current == '}') depth--;
+            else if (current == ',' && depth == 0) return index;
+        }
+        return -1;
+    }
+
+    private static int countTopLevelCommas(String text) {
+        int count = 0;
+        int depth = 0;
+        for (int index = 0; index < text.length(); index++) {
+            char current = text.charAt(index);
+            if (current == '(' || current == '[' || current == '{') depth++;
+            else if (current == ')' || current == ']' || current == '}') depth--;
+            else if (current == ',' && depth == 0) count++;
+        }
+        return count;
+    }
+
+    public void processCompute(String computeSource) {
+        this.processCompute(computeSource, null);
+    }
+
+    public void processCompute(String computeSource, ToIntFunction<String> samplerSlots) {
+        this.vshConverted = null;
+        this.fshConverted = null;
+        this.gshConverted = null;
+        this.tscConverted = null;
+        this.tesConverted = null;
+        this.fragCoordTransformName = null;
+        computeSource = GlslComments.strip(computeSource);
+        computeSource = computeSource.replaceAll("(?m)^\\s*#version\\s+\\d+.*$", "");
+        Map<String, Integer> computeConstants = collectIntegerConstants(computeSource);
+        computeSource = lowerSamplerArrays(computeSource, computeConstants);
+
+        this.uniformParser = new UniformParser(samplerSlots, computeConstants);
+        this.inOutParser = new InputOutputParser(this, this.vertexAttributeNames, computeConstants);
+        this.setShaderStage(ShaderStage.Compute);
+
+        StringBuilder cshOut = new StringBuilder();
+        for (String line : computeSource.split("\n")) {
+            String parsedLine = this.parseLine(line);
+            if (parsedLine != null) {
+                cshOut.append(parsedLine).append("\n");
+            }
+        }
+
+        cshOut.insert(0, this.uniformParser.createUniformsCode());
+        cshOut.insert(0, this.uniformParser.createSamplersCode());
+        cshOut.insert(0, "#version 450\n\n");
+        this.cshConverted = cshOut.toString();
     }
 
     private String parseLine(String line) {
@@ -185,7 +462,11 @@ public class GlslConverter {
     private static final Pattern DEFINE_INT = Pattern.compile("^\\s*#\\s*define\\s+(\\w+)\\s+(\\d+)[uU]?\\s*(?://.*)?$");
 
     /** Global integer literals usable as uniform array sizes. Non-literal initialisers are left unresolved. */
-    private static void collectIntegerConstants(String source, Map<String, Integer> constants) {
+    private static Map<String, Integer> collectIntegerConstants(String source) {
+        return collectIntegerConstants(source, new HashMap<>());
+    }
+
+    private static Map<String, Integer> collectIntegerConstants(String source, Map<String, Integer> constants) {
         for (String line : source.split("\n")) {
             Matcher matcher = CONST_INT.matcher(line);
             if (!matcher.find()) {
@@ -198,6 +479,7 @@ public class GlslConverter {
                 // Out of int range: not a usable array size.
             }
         }
+        return constants;
     }
 
     private void feedToken(String token) {
@@ -229,9 +511,29 @@ public class GlslConverter {
         return this.fshConverted;
     }
 
+    public String getGshConverted() {
+        return this.gshConverted;
+    }
+
+    public String getTscConverted() {
+        return this.tscConverted;
+    }
+
+    public String getTesConverted() {
+        return this.tesConverted;
+    }
+
+    public String getCshConverted() {
+        return this.cshConverted;
+    }
+
     enum ShaderStage {
         Vertex,
-        Fragment
+        TessControl,
+        TessEvaluation,
+        Geometry,
+        Fragment,
+        Compute
     }
 
     enum State {

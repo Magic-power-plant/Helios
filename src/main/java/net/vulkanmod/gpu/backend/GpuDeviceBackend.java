@@ -1,6 +1,7 @@
 package net.vulkanmod.gpu.backend;
 
 import net.minecraft.server.packs.resources.ResourceProvider;
+import net.vulkanmod.gpu.ComputePipeline;
 import net.vulkanmod.gpu.GpuBuffer;
 import net.vulkanmod.gpu.RenderPipeline;
 import net.vulkanmod.gpu.GpuTexture;
@@ -24,9 +25,30 @@ public interface GpuDeviceBackend {
 
     void discardPipeline(RenderPipeline pipeline);
 
+    default boolean prepareComputePipeline(ComputePipeline pipeline) {
+        throw new UnsupportedOperationException(getBackendName() + " does not support compute pipelines");
+    }
+
+    default void discardComputePipeline(ComputePipeline pipeline) {
+        throw new UnsupportedOperationException(getBackendName() + " does not support compute pipelines");
+    }
+
     boolean supportsTexture(TextureFormat format, int usage, int width, int height, int mipLevels);
 
+    default boolean supportsTexture(TextureFormat format, int usage, int width, int height, int mipLevels,
+                                    int sampleCount) {
+        return sampleCount == 1 && supportsTexture(format, usage, width, height, mipLevels);
+    }
+
     GpuTexture createTexture(String label, int usage, TextureFormat format, int width, int height, int mipLevels);
+
+    default GpuTexture createTexture(String label, int usage, TextureFormat format, int width, int height,
+                                     int mipLevels, int sampleCount) {
+        if (sampleCount != 1) {
+            throw new UnsupportedOperationException(getBackendName() + " does not support multisample textures");
+        }
+        return createTexture(label, usage, format, width, height, mipLevels);
+    }
 
     boolean supportsDebugGroups();
 

@@ -70,7 +70,7 @@ class ShaderPackManagerTest {
             throw new AssertionError("Fallback resource provider called for " + location);
         };
         String source = ShaderPackManager.loadSource(mustNotBeCalled,
-                new ResourceLocation("minecraft:shaders/gbuffers_terrain.vsh"));
+                ResourceLocation.parse("minecraft:shaders/gbuffers_terrain.vsh"));
         assertTrue(source.contains("HIGH"), source);
         assertFalse(source.contains("LOW"), source);
         assertTrue(source.contains("FROM_PACK"), source);
@@ -80,7 +80,7 @@ class ShaderPackManagerTest {
     @Test
     void preprocessesFallbackResourcesWithActivePackIncludesAndOptions() throws IOException {
         ShaderPackManager.initialize(gameDirectory, configDirectory);
-        ResourceLocation location = new ResourceLocation("minecraft:shaders/core/fallback.vsh");
+        ResourceLocation location = ResourceLocation.parse("minecraft:shaders/core/fallback.vsh");
         String fallbackSource = """
                 #include "lib/common.glsl"
                 #if QUALITY == 2
@@ -102,7 +102,7 @@ class ShaderPackManagerTest {
     @Test
     void disabledProgramFallsBackToTheNormalResourceStack() throws IOException {
         ShaderPackManager.initialize(gameDirectory, configDirectory);
-        ResourceLocation location = new ResourceLocation("minecraft:shaders/shadow.vsh");
+        ResourceLocation location = ResourceLocation.parse("minecraft:shaders/shadow.vsh");
         Resource resource = new Resource(null, () -> new ByteArrayInputStream(
                 "const char* shadowSource = \"FALLBACK\";\n".getBytes(StandardCharsets.UTF_8)));
         ResourceProvider provider = ResourceProvider.fromMap(Map.of(location, resource));
@@ -126,6 +126,23 @@ class ShaderPackManagerTest {
                 .save(configDirectory.resolve(ShaderPackConfig.FILE_NAME));
         ShaderPackManager.reload();
         assertNull(ShaderPackManager.getActivePack());
+    }
+
+    @Test
+    void selectedProfileSuppliesOptionsWithoutRequiringDuplicatedOverrides() throws IOException {
+        write(gameDirectory.resolve("shaderpacks/TestPack/shaders/shaders.properties"),
+                "program.shadow.enabled=false\nprofile.HIGH=QUALITY=2\n");
+        new ShaderPackConfig(true, "TestPack", Map.of(), "HIGH", "")
+                .save(configDirectory.resolve(ShaderPackConfig.FILE_NAME));
+
+        ShaderPackManager.initialize(gameDirectory, configDirectory);
+        ResourceProvider mustNotBeCalled = location -> {
+            throw new AssertionError("Fallback resource provider called for " + location);
+        };
+        String source = ShaderPackManager.loadSource(mustNotBeCalled,
+                ResourceLocation.parse("minecraft:shaders/gbuffers_terrain.vsh"));
+        assertTrue(source.contains("HIGH"), source);
+        assertFalse(source.contains("LOW"), source);
     }
 
     private static void write(Path path, String content) throws IOException {

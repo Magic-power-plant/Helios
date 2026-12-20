@@ -38,7 +38,7 @@ import java.util.function.Consumer;
  */
 @Mixin(value = ForgeLoadingOverlay.class, remap = false)
 public abstract class ForgeLoadingOverlayM {
-    @Unique private static final ResourceLocation VULKANMOD$SNAPSHOT = new ResourceLocation("vulkanmod", "early_display_snapshot");
+    @Unique private static final ResourceLocation VULKANMOD$SNAPSHOT = ResourceLocation.fromNamespaceAndPath("vulkanmod", "early_display_snapshot");
     /** Frames the Vulkan window draws (hidden, then shown) before the early window goes away, so no blank frame shows. */
     @Unique private static final int VULKANMOD$SHOW_AFTER_FRAMES = 2;
     @Unique private static final int VULKANMOD$RETIRE_AFTER_FRAMES = 4;

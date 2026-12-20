@@ -29,10 +29,26 @@ public class ImageDescriptor implements Descriptor {
     private int mipLevel = -1;
     private ImageDescriptor[] storagePeers;
     private net.vulkanmod.integration.opengl.GlSamplerParameters compatibilityTextureParameters;
+    private VulkanImage boundImage;
+    private long boundImageView;
+    private long boundSampler;
 
     /** Prepared only by the GL program owner; MC's legacy zero-sampler path stays unchanged. */
     public void setCompatibilityTextureParameters(net.vulkanmod.integration.opengl.GlSamplerParameters parameters) {
         this.compatibilityTextureParameters = parameters;
+    }
+
+    /** Pins a descriptor to an explicit image for backend-owned compute dispatches. */
+    public void setImageBinding(VulkanImage image, long imageView, long sampler) {
+        this.boundImage = java.util.Objects.requireNonNull(image, "image");
+        this.boundImageView = imageView;
+        this.boundSampler = sampler;
+    }
+
+    public void clearImageBinding() {
+        this.boundImage = null;
+        this.boundImageView = VK_NULL_HANDLE;
+        this.boundSampler = VK_NULL_HANDLE;
     }
 
     public ImageDescriptor(int binding, String type, String name, int imageIdx) {
@@ -122,8 +138,7 @@ public class ImageDescriptor implements Descriptor {
     public VulkanImage getImage() {
         long perfStart = PerformanceProbe.start(PerformanceProbe.Cpu.TEXTURES);
         try {
-
-        return VTextureSelector.getImage(this.imageIdx);
+        return this.boundImage != null ? this.boundImage : VTextureSelector.getImage(this.imageIdx);
     
         } finally {
             PerformanceProbe.stop(PerformanceProbe.Cpu.TEXTURES, perfStart);
@@ -133,7 +148,7 @@ public class ImageDescriptor implements Descriptor {
     public long getImageView(VulkanImage image) {
         long perfStart = PerformanceProbe.start(PerformanceProbe.Cpu.TARGETS);
         try {
-
+        if (this.boundImage != null) return this.boundImageView;
         long view;
 
         VTextureSelector.SampledView sampledView = this.getSampledView();
@@ -154,6 +169,7 @@ public class ImageDescriptor implements Descriptor {
 
     public long getSampler(VulkanImage image) {
         if (!useSampler) return 0L;
+        if (this.boundImage != null) return this.boundSampler;
         return net.vulkanmod.integration.opengl.GlSamplerBindings.require(tryResolveSampler(image));
     }
 
@@ -215,7 +231,8 @@ public class ImageDescriptor implements Descriptor {
 
     @org.jetbrains.annotations.Nullable
     public VTextureSelector.SampledView getSampledView() {
-        return this.mipLevel == -1 && this.useSampler ? VTextureSelector.getSampledView(this.imageIdx) : null;
+        return this.boundImage == null && this.mipLevel == -1 && this.useSampler
+                ? VTextureSelector.getSampledView(this.imageIdx) : null;
     }
 
     public boolean isStorageImage() {

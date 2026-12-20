@@ -19,6 +19,8 @@ import net.vulkanmod.config.gui.widget.VAbstractWidget;
 import net.vulkanmod.config.gui.widget.VButtonWidget;
 import net.vulkanmod.config.option.OptionPage;
 import net.vulkanmod.config.option.Options;
+import net.vulkanmod.shaderpack.ShaderPackManager;
+import net.vulkanmod.shaderpack.gui.ShaderPackScreen;
 import com.mojang.blaze3d.systems.RenderSystem;
 import net.vulkanmod.vulkan.util.ColorUtil;
 
@@ -198,6 +200,14 @@ public class VOptionScreen extends Screen {
         this.addWidget(this.applyButton);
         this.addWidget(this.doneButton);
         this.addWidget(this.supportButton);
+
+        VButtonWidget shaderPacksButton = new VButtonWidget(
+                MARGIN, 32, 80, buttonHeight,
+                Component.translatable("vulkanmod.shaderpacks.title"),
+                button -> this.minecraft.setScreen(new ShaderPackScreen(this, ShaderPackManager.getInstance()))
+        );
+        this.buttons.add(shaderPacksButton);
+        this.addWidget(shaderPacksButton);
 
         if (BackendSelection.isVulkan() && CompatibilityScreens.isAvailable("oculus")) {
             var oculusButton = new VButtonWidget(MARGIN, 6, 80, buttonHeight, Component.literal("Oculus"),

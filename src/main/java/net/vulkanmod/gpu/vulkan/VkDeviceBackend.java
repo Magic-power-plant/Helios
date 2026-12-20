@@ -1,12 +1,16 @@
 package net.vulkanmod.gpu.vulkan;
 
 import net.minecraft.server.packs.resources.ResourceProvider;
+import net.vulkanmod.gpu.ComputeDispatch;
+import net.vulkanmod.gpu.ComputePipeline;
+import net.vulkanmod.gpu.CommandEncoder;
 import net.vulkanmod.gpu.GpuBuffer;
 import net.vulkanmod.gpu.GpuTexture;
 import net.vulkanmod.gpu.GpuTextureView;
 import net.vulkanmod.gpu.RenderPipeline;
 import net.vulkanmod.gpu.TextureFormat;
 import net.vulkanmod.gpu.backend.CommandEncoderBackend;
+import net.vulkanmod.gpu.backend.ComputeShaderPipelineCache;
 import net.vulkanmod.gpu.backend.GpuDeviceBackend;
 import net.vulkanmod.gpu.backend.ShaderPipelineCache;
 import org.jetbrains.annotations.Nullable;
@@ -41,6 +45,8 @@ import static org.lwjgl.vulkan.VK10.*;
 public final class VkDeviceBackend implements GpuDeviceBackend {
     private final ShaderPipelineCache<VkCustomPipeline> customPipelines =
             new ShaderPipelineCache<>(VkCustomPipeline::new, VkCustomPipeline::retire, VkCustomPipeline::close);
+    private final ComputeShaderPipelineCache<VkComputeProgram> computePrograms =
+            new ComputeShaderPipelineCache<>(VkComputeProgram::new, VkComputeProgram::retire, VkComputeProgram::close);
     private final List<VkTarget> targets = new ArrayList<>();
     /** The live backend, for wrapped textures (which have none of their own) to drop cached targets. */
     private static VkDeviceBackend current;
@@ -80,38 +86,136 @@ public final class VkDeviceBackend implements GpuDeviceBackend {
 
     @Override
     public CommandEncoderBackend createCommandEncoder() {
-        return (colors, clearColors, depth, clearDepth) -> {
-            if (colors.size() > 1) {
-                throw new UnsupportedOperationException("Vulkan backend currently supports one colour attachment");
+        return new CommandEncoderBackend() {
+            @Override
+            public net.vulkanmod.gpu.backend.RenderPassBackend createRenderPass(List<GpuTextureView> colorTextures,
+                    List<java.util.OptionalInt> clearColors, @Nullable GpuTextureView depthTexture,
+                    java.util.OptionalDouble clearDepth) {
+                return this.createRenderPassWithFloatColors(colorTextures,
+                        CommandEncoderBackend.toFloatClears(clearColors), depthTexture, clearDepth);
             }
-            GpuTextureView color = colors.isEmpty() ? null : colors.get(0);
-            java.util.OptionalInt clearColor = clearColors.isEmpty() ? java.util.OptionalInt.empty() : clearColors.get(0);
-            return color == null
-                    ? new VkRenderPassBackend(this)
-                    : new VkRenderPassBackend(this, this.target((VkTexture) color.texture(),
-                            depth == null ? null : (VkTexture) depth.texture(), color.baseMipLevel()), clearColor, clearDepth);
+
+            @Override
+            public net.vulkanmod.gpu.backend.RenderPassBackend createRenderPassWithFloatColors(List<GpuTextureView> colorTextures,
+                    List<java.util.Optional<CommandEncoder.ClearColor>> clearColors, @Nullable GpuTextureView depthTexture,
+                    java.util.OptionalDouble clearDepth) {
+                return colorTextures.isEmpty() && depthTexture == null
+                        ? new VkRenderPassBackend(VkDeviceBackend.this)
+                        : new VkRenderPassBackend(VkDeviceBackend.this,
+                                VkDeviceBackend.this.target(colorTextures.stream().map(view -> (VkTexture) view.texture()).toList(),
+                                        depthTexture == null ? null : (VkTexture) depthTexture.texture(),
+                                        colorTextures.isEmpty() ? depthTexture.baseMipLevel() : colorTextures.get(0).baseMipLevel(),
+                                        clearColors, clearDepth.isPresent()), clearDepth);
+            }
+
+            @Override
+            public void dispatch(ComputeDispatch dispatch) {
+                VkComputeProgram program = VkDeviceBackend.this.computeProgram(dispatch.pipeline());
+                if (program == null) {
+                    throw new IllegalStateException("Compute pipeline " + dispatch.pipeline().location()
+                            + " is unavailable; call prepareComputePipeline before dispatching");
+                }
+                program.dispatch(dispatch);
+            }
+
+            @Override
+            public void generateMipmaps(GpuTexture texture) {
+                VkTexture vkTexture = (VkTexture) texture;
+                if (!ImageUtil.canGenerateMipmaps(vkTexture.image)) {
+                    throw new UnsupportedOperationException("Vulkan cannot generate mipmaps for " + texture.label());
+                }
+                if (!Renderer.isRecording()) {
+                    ImageUtil.generateMipmaps(vkTexture.image);
+                    for (int level = 0; level < texture.mipLevels(); level++) vkTexture.markWritten(level);
+                    return;
+                }
+                ImageUploadHelper.INSTANCE.submitCommands();
+                boolean recorded = Renderer.getInstance().tryRecordTransfer(commandBuffer -> {
+                    try (MemoryStack stack = MemoryStack.stackPush()) {
+                        ImageUtil.generateMipmapsCmd(stack, commandBuffer, vkTexture.image);
+                    }
+                });
+                if (!recorded) {
+                    throw new IllegalStateException("Could not safely record mipmap generation for " + texture.label());
+                }
+                for (int level = 0; level < texture.mipLevels(); level++) vkTexture.markWritten(level);
+            }
+
+            @Override
+            public void resolveTexture(GpuTexture source, GpuTexture destination) {
+                VkTexture src = (VkTexture) source;
+                VkTexture dst = (VkTexture) destination;
+                ImageUploadHelper.INSTANCE.submitCommands();
+                if (!Renderer.isRecording()) {
+                    try (MemoryStack stack = MemoryStack.stackPush()) {
+                        var commands = DeviceManager.getGraphicsQueue().beginCommands();
+                        resolveImage(stack, commands.getHandle(), src, dst);
+                        DeviceManager.getGraphicsQueue().submitAndWait(commands);
+                    }
+                    dst.markWritten(0);
+                    return;
+                }
+                boolean recorded = Renderer.getInstance().tryRecordTransfer(commandBuffer -> {
+                    try (MemoryStack stack = MemoryStack.stackPush()) {
+                        resolveImage(stack, commandBuffer, src, dst);
+                    }
+                });
+                if (!recorded) {
+                    throw new IllegalStateException("Could not safely record multisample resolve for " + source.label());
+                }
+                dst.markWritten(0);
+            }
         };
+    }
+
+    private static void resolveImage(MemoryStack stack, VkCommandBuffer commandBuffer, VkTexture src, VkTexture dst) {
+        int srcLayout = restingLayout(src, 0);
+        int dstLayout = restingLayout(dst, 0);
+        src.image.transitionImageLayout(stack, commandBuffer, 0, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+        dst.image.transitionImageLayout(stack, commandBuffer, 0, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+        org.lwjgl.vulkan.VkImageResolve.Buffer resolve = org.lwjgl.vulkan.VkImageResolve.calloc(1, stack);
+        resolve.srcSubresource().aspectMask(src.image.aspect).mipLevel(0).baseArrayLayer(0).layerCount(1);
+        resolve.dstSubresource().aspectMask(dst.image.aspect).mipLevel(0).baseArrayLayer(0).layerCount(1);
+        resolve.extent().set(src.width(), src.height(), 1);
+        vkCmdResolveImage(commandBuffer, src.image.getId(), VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                dst.image.getId(), VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, resolve);
+        src.image.transitionImageLayout(stack, commandBuffer, 0, srcLayout);
+        dst.image.transitionImageLayout(stack, commandBuffer, 0, dstLayout);
     }
 
     @Override
     public int maxColorAttachments() {
-        return 1;
+        return DeviceManager.deviceProperties == null ? 1
+                : Math.max(1, DeviceManager.deviceProperties.limits().maxColorAttachments());
     }
 
     @Override
     public boolean supportsTexture(TextureFormat format, int usage, int width, int height, int mipLevels) {
+        return supportsTexture(format, usage, width, height, mipLevels, 1);
+    }
+
+    @Override
+    public boolean supportsTexture(TextureFormat format, int usage, int width, int height, int mipLevels,
+                                   int sampleCount) {
         try (MemoryStack stack = MemoryStack.stackPush()) {
             var properties = VkImageFormatProperties.calloc(stack);
             int result = vkGetPhysicalDeviceImageFormatProperties(DeviceManager.physicalDevice, VkTexture.format(format),
-                    VK_IMAGE_TYPE_2D, VK_IMAGE_TILING_OPTIMAL, VkTexture.usage(format, usage), 0, properties);
+                    VK_IMAGE_TYPE_2D, VK_IMAGE_TILING_OPTIMAL, VkTexture.usage(format, usage), sampleCount, properties);
             return result == VK_SUCCESS && width <= properties.maxExtent().width()
-                    && height <= properties.maxExtent().height() && mipLevels <= properties.maxMipLevels();
+                    && height <= properties.maxExtent().height() && mipLevels <= properties.maxMipLevels()
+                    && (properties.sampleCounts() & sampleCount) != 0;
         }
     }
 
     @Override
     public GpuTexture createTexture(String label, int usage, TextureFormat format, int width, int height, int mipLevels) {
-        return new VkTexture(this, label, usage, format, width, height, mipLevels);
+        return createTexture(label, usage, format, width, height, mipLevels, 1);
+    }
+
+    @Override
+    public GpuTexture createTexture(String label, int usage, TextureFormat format, int width, int height,
+                                    int mipLevels, int sampleCount) {
+        return new VkTexture(this, label, usage, format, width, height, mipLevels, sampleCount);
     }
 
     @Override
@@ -313,30 +417,51 @@ public final class VkDeviceBackend implements GpuDeviceBackend {
         this.customPipelines.discard(pipeline);
     }
 
+    @Nullable
+    VkComputeProgram computeProgram(ComputePipeline pipeline) {
+        return this.computePrograms.get(pipeline);
+    }
+
+    @Override
+    public boolean prepareComputePipeline(ComputePipeline pipeline) {
+        return this.computeProgram(pipeline) != null;
+    }
+
+    @Override
+    public void discardComputePipeline(ComputePipeline pipeline) {
+        this.computePrograms.discard(pipeline);
+    }
+
     @Override
     public void reloadShaders(ResourceProvider resources) {
         this.customPipelines.reload(resources);
+        this.computePrograms.reload(resources);
     }
 
     @Override
     public void close() {
         this.closed = true;
         this.customPipelines.close();
+        this.computePrograms.close();
         this.targets.forEach(VkTarget::close);
         this.targets.clear();
     }
 
     static @Nullable VkTarget compatibilityTarget(@Nullable VkTexture color, @Nullable VkTexture depth) {
-        return current == null || current.closed ? null : current.target(color, depth, 0);
+        return current == null || current.closed ? null
+                : current.target(color == null ? List.of() : List.of(color), depth, 0,
+                        color == null ? List.of()
+                                : CommandEncoderBackend.toFloatClears(List.of(java.util.OptionalInt.empty())), false);
     }
 
-    private VkTarget target(@Nullable VkTexture color, @Nullable VkTexture depth, int level) {
+    private VkTarget target(List<VkTexture> colors, @Nullable VkTexture depth, int level,
+                            List<java.util.Optional<CommandEncoder.ClearColor>> clearColors, boolean clearDepth) {
         for (VkTarget target : this.targets) {
-            if (target.color == color && target.depth == depth && target.mipLevel == level) {
+            if (target.matches(colors, depth, level, clearColors, clearDepth)) {
                 return target;
             }
         }
-        VkTarget target = new VkTarget(color, depth, level);
+        VkTarget target = new VkTarget(colors, depth, level, clearColors, clearDepth);
         this.targets.add(target);
         return target;
     }

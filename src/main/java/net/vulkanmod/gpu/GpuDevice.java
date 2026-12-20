@@ -95,6 +95,21 @@ public final class GpuDevice {
         }
     }
 
+    /** Compiles a custom compute pipeline before a caller starts work that needs it. */
+    public boolean prepareComputePipeline(ComputePipeline pipeline) {
+        RenderSystem.assertOnRenderThread();
+        Objects.requireNonNull(pipeline, "pipeline");
+        return this.backend.prepareComputePipeline(pipeline);
+    }
+
+    /** Releases a custom compute pipeline if it was compiled by the current device. */
+    public static void discardComputePipeline(ComputePipeline pipeline) {
+        if (instance != null) {
+            RenderSystem.assertOnRenderThread();
+            instance.backend.discardComputePipeline(pipeline);
+        }
+    }
+
     public String getBackendName() {
         return this.backend.getBackendName();
     }
@@ -109,6 +124,11 @@ public final class GpuDevice {
 
     public GpuTexture createTexture(@Nullable String label, int usage, TextureFormat format,
                                     int width, int height, int mipLevels) {
+        return this.createTexture(label, usage, format, width, height, mipLevels, 1);
+    }
+
+    public GpuTexture createTexture(@Nullable String label, int usage, TextureFormat format,
+                                     int width, int height, int mipLevels, int sampleCount) {
         Objects.requireNonNull(format, "format");
         if (usage == 0) {
             throw new IllegalArgumentException("Texture usage must not be empty");
@@ -120,11 +140,24 @@ public final class GpuDevice {
         if (mipLevels <= 0 || mipLevels > maxLevels) {
             throw new IllegalArgumentException("Expected 1.." + maxLevels + " mip levels, got " + mipLevels);
         }
-        if (!this.backend.supportsTexture(format, usage, width, height, mipLevels)) {
-            throw new IllegalArgumentException(this.getBackendName() + " cannot create " + format + " texture "
-                    + width + "x" + height + " with " + mipLevels + " mip levels and usage " + usage);
+        if (sampleCount <= 0 || Integer.bitCount(sampleCount) != 1) {
+            throw new IllegalArgumentException("Sample count must be a positive power of two: " + sampleCount);
         }
-        return this.backend.createTexture(label != null ? label : "unnamed", usage, format, width, height, mipLevels);
+        if (sampleCount > 1 && mipLevels != 1) {
+            throw new IllegalArgumentException("Multisample textures require exactly one mip level");
+        }
+        if (!this.backend.supportsTexture(format, usage, width, height, mipLevels, sampleCount)) {
+            throw new IllegalArgumentException(this.getBackendName() + " cannot create " + format + " texture "
+                    + width + "x" + height + " with " + mipLevels + " mip levels, " + sampleCount
+                    + " samples and usage " + usage);
+        }
+        return this.backend.createTexture(label != null ? label : "unnamed", usage, format, width, height,
+                mipLevels, sampleCount);
+    }
+
+    public boolean supportsTexture(TextureFormat format, int usage, int width, int height, int mipLevels,
+                                   int sampleCount) {
+        return this.backend.supportsTexture(format, usage, width, height, mipLevels, sampleCount);
     }
 
     public GpuTextureView createTextureView(GpuTexture texture) {

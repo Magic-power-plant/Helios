@@ -16,6 +16,7 @@ import net.vulkanmod.dev.ExternalVisualInvalidationRuntimeProbe;
 import net.vulkanmod.internal.extension.ExtensionBootstrap;
 import net.vulkanmod.internal.gpu.WorldCompositorManager;
 import net.vulkanmod.internal.gpu.RayTracingManager;
+import net.vulkanmod.render.shaderpack.IrisPipelineRuntime;
 import org.lwjgl.opengl.GL11;
 import org.jetbrains.annotations.Nullable;
 import org.spongepowered.asm.mixin.Mixin;
@@ -66,6 +67,7 @@ public abstract class GameRendererMixin {
 
     @Inject(method = "renderItemInHand(Lcom/mojang/blaze3d/vertex/PoseStack;Lnet/minecraft/client/Camera;F)V", at = @At("HEAD"))
     private void vulkanmod$clearDepthBeforeFirstPersonHand(PoseStack poseStack, Camera camera, float partialTick, CallbackInfo ci) {
+        IrisPipelineRuntime.getInstance().beginHand();
         net.vulkanmod.dev.GuiFinalAudit.trace("hand_begin");
         Renderer.getInstance().getMainPass().prepareFirstPersonHand();
         Renderer.getInstance().getMainPass().captureDepthBeforeHand();

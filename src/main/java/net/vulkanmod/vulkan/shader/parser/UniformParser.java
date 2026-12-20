@@ -11,6 +11,7 @@ import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.ToIntFunction;
 import java.util.List;
 import java.util.regex.Matcher;
@@ -19,9 +20,12 @@ import java.util.regex.Pattern;
 public class UniformParser {
     private static final Pattern DECLARATOR = Pattern.compile("(\\w+)\\s*(?:\\[\\s*(\\w+)\\s*])?");
     private static final Pattern INTEGER = Pattern.compile("\\d+[uU]?");
+    private static final Set<String> SAMPLER_TYPES = Set.of(
+            "sampler2D", "sampler2DShadow", "sampler2DArray", "sampler2DArrayShadow", "image2D");
 
     private final StageUniforms[] stageUniforms = new StageUniforms[GlslConverter.ShaderStage.values().length];
     private StageUniforms currentUniforms;
+    private GlslConverter.ShaderStage shaderStage;
     List<Uniform> globalUniforms = new ArrayList<>();
 
     private String type;
@@ -63,9 +67,9 @@ public class UniformParser {
         }
 
         Uniform uniform = parseDeclarator(this.type, removeSemicolon(this.declarator.toString()));
-        if ("sampler2D".equals(uniform.type)) {
-            if (uniform.arrayLength != 0) {
-                throw new IllegalArgumentException("Sampler arrays are not supported: " + uniform.name);
+        if (SAMPLER_TYPES.contains(uniform.type)) {
+            if ("image2D".equals(uniform.type) && uniform.arrayLength != 0) {
+                throw new IllegalArgumentException("Storage image arrays are not supported: " + uniform.name);
             }
             if (!this.currentUniforms.samplers.contains(uniform)) {
                 this.currentUniforms.samplers.add(uniform);
@@ -115,6 +119,7 @@ public class UniformParser {
     }
 
     public void setCurrentUniforms(GlslConverter.ShaderStage shaderStage) {
+        this.shaderStage = shaderStage;
         this.currentUniforms = stageUniforms[shaderStage.ordinal()];
     }
 
@@ -150,7 +155,12 @@ public class UniformParser {
         this.imageDescriptors = createSamplerList();
 
         for (ImageDescriptor imageDescriptor : this.imageDescriptors) {
-            builder.append(String.format("layout(binding = %d) uniform %s %s;\n", imageDescriptor.getBinding(), imageDescriptor.qualifier, imageDescriptor.name));
+            if ("image2D".equals(imageDescriptor.qualifier)) {
+                // Vulkan storage images need an explicit format in SPIR-V.
+                builder.append(String.format("layout(rgba8, binding = %d) uniform image2D %s;\n", imageDescriptor.getBinding(), imageDescriptor.name));
+            } else {
+                builder.append(String.format("layout(binding = %d) uniform %s %s;\n", imageDescriptor.getBinding(), imageDescriptor.qualifier, imageDescriptor.name));
+            }
         }
         builder.append("\n");
 
@@ -162,13 +172,19 @@ public class UniformParser {
 
         for (Uniform uniform : this.globalUniforms) {
             if (uniform.arrayLength != 0) {
-                builder.addArrayUniformInfo(uniform.type, uniform.name, uniform.arrayLength);
+                builder.addArrayUniformInfo(storageType(uniform.type), uniform.name, uniform.arrayLength);
             } else {
-                builder.addUniformInfo(uniform.type, uniform.name);
+                builder.addUniformInfo(storageType(uniform.type), uniform.name);
             }
         }
 
-        return builder.buildUBO(0, Pipeline.Builder.getStageFromString("all"));
+        String stage = this.shaderStage == GlslConverter.ShaderStage.Compute ? "compute" : "all";
+        return builder.buildUBO(0, Pipeline.Builder.getStageFromString(stage));
+    }
+
+    private static String storageType(String type) {
+        // std140 stores bool in a four-byte scalar slot just like int.
+        return "bool".equals(type) ? "int" : type;
     }
 
     private List<ImageDescriptor> createSamplerList() {
@@ -183,21 +199,43 @@ public class UniformParser {
             }
         }
 
-        // Reserve both stages' known slots before numbering custom samplers. For example,
-        // CosmicSampler0 follows Sampler2 and Sampler0 but must not overwrite the light map.
         var occupied = new HashSet<>(slots.values());
-        for (var entry : slots.entrySet()) {
-            int imageIdx = entry.getValue();
-            if (imageIdx < 0) {
-                imageIdx = currentLocation - 1;
-                if (occupied.contains(imageIdx)) {
-                    imageIdx = 0;
-                    while (occupied.contains(imageIdx)) imageIdx++;
+        slots.forEach((sampler, slot) -> {
+            if (slot < 0) return;
+            int length = Math.max(1, sampler.arrayLength);
+            if (slot + length > 32) throw new IllegalArgumentException("Sampler array exceeds texture units: " + sampler.name);
+            for (int index = 1; index < length; index++) {
+                if (!occupied.add(slot + index)) {
+                    throw new IllegalArgumentException("Sampler array overlaps another texture unit: " + sampler.name);
                 }
-                occupied.add(imageIdx);
             }
+        });
+        // Number custom arrays only after all fixed slots have been reserved.
+        for (var entry : slots.entrySet()) {
+            if (entry.getValue() >= 0) continue;
+            int length = Math.max(1, entry.getKey().arrayLength);
+            int first = 0;
+            while (true) {
+                boolean free = true;
+                for (int index = 0; index < length; index++) {
+                    if (occupied.contains(first + index)) { free = false; break; }
+                }
+                if (free && first + length <= 32) break;
+                first++;
+                if (first + length > 32) throw new IllegalStateException("No consecutive sampler units for " + entry.getKey().name);
+            }
+            for (int index = 0; index < length; index++) occupied.add(first + index);
+            entry.setValue(first);
+        }
+        for (var entry : slots.entrySet()) {
             Uniform sampler = entry.getKey();
-            descriptors.add(new ImageDescriptor(currentLocation++, sampler.type, sampler.name, imageIdx));
+            int first = entry.getValue();
+            int length = Math.max(1, sampler.arrayLength);
+            for (int index = 0; index < length; index++) {
+                String name = length == 1 ? sampler.name : sampler.name + "_vulkanmod_element_" + index;
+                descriptors.add(new ImageDescriptor(currentLocation++, sampler.type, name, first + index,
+                        "image2D".equals(sampler.type)));
+            }
         }
         return descriptors;
     }

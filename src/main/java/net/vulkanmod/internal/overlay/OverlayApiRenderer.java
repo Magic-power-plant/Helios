@@ -40,7 +40,7 @@ final class OverlayApiRenderer {
 
     private static final int INITIAL_CAPACITY = 2048;
     private static final int STRIDE = OverlayInstanceLayout.STRIDE_BYTES;
-    private static final ResourceLocation SHADER = new ResourceLocation("vulkanmod", "overlay/overlay_2d");
+    private static final ResourceLocation SHADER = ResourceLocation.fromNamespaceAndPath("vulkanmod", "overlay/overlay_2d");
     private static final RenderPipeline PIPELINE = RenderPipeline.builder(SHADER)
             .withVertexShader(SHADER)
             .withFragmentShader(SHADER)

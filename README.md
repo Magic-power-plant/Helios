@@ -14,6 +14,7 @@ Helios 是基于 [VulkanForge 上游项目](https://github.com/y271727uy/VulkanF
 
 - 针对 **When the world falls apart** 的模组组合与渲染场景进行专项优化。
 - 维护 Vulkan 渲染、OpenGL 重定向及第三方渲染模组之间的兼容性。
+- 提供 Iris/Oculus shaderpack 程序图、MRT gbuffer、shadow/deferred/composite/final 与 compute 管线；支持范围和当前限制见 [SHADERPACKS.md](SHADERPACKS.md)。
 - 周期性合并上游优化，减少分支与上游的长期差异。
 - 通过构建校验与集成场景验证发布包，避免只保留未经运行的改动。
 

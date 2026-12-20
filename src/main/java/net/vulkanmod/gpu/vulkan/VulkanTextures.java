@@ -50,6 +50,10 @@ public final class VulkanTextures {
         return switch (image.format) {
             case org.lwjgl.vulkan.VK10.VK_FORMAT_R8_UNORM, org.lwjgl.vulkan.VK10.VK_FORMAT_R8G8B8A8_UNORM,
                  org.lwjgl.vulkan.VK10.VK_FORMAT_B8G8R8A8_UNORM, org.lwjgl.vulkan.VK10.VK_FORMAT_R16G16B16A16_SFLOAT,
+                 org.lwjgl.vulkan.VK10.VK_FORMAT_R32G32B32A32_SFLOAT,
+                 org.lwjgl.vulkan.VK10.VK_FORMAT_R16G16B16_SFLOAT,
+                 org.lwjgl.vulkan.VK10.VK_FORMAT_R16G16_SFLOAT, org.lwjgl.vulkan.VK10.VK_FORMAT_R16_SFLOAT,
+                 org.lwjgl.vulkan.VK10.VK_FORMAT_B10G11R11_UFLOAT_PACK32,
                  org.lwjgl.vulkan.VK10.VK_FORMAT_D32_SFLOAT -> true;
             default -> false;
         };

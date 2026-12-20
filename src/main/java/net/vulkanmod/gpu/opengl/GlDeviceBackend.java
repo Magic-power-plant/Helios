@@ -7,6 +7,9 @@ import com.mojang.logging.LogUtils;
 import net.minecraft.server.packs.resources.ResourceProvider;
 import net.minecraftforge.common.MinecraftForge;
 import net.minecraftforge.event.TickEvent;
+import net.vulkanmod.gpu.ComputeDispatch;
+import net.vulkanmod.gpu.ComputePipeline;
+import net.vulkanmod.gpu.CommandEncoder;
 import net.vulkanmod.gpu.GpuBuffer;
 import net.vulkanmod.gpu.GpuTexture;
 import net.vulkanmod.gpu.GpuTextureView;
@@ -17,6 +20,7 @@ import net.vulkanmod.gpu.AddressMode;
 import net.vulkanmod.gpu.RenderPipeline;
 import net.vulkanmod.gpu.TextureFormat;
 import net.vulkanmod.gpu.backend.CommandEncoderBackend;
+import net.vulkanmod.gpu.backend.ComputeShaderPipelineCache;
 import net.vulkanmod.gpu.backend.GpuDeviceBackend;
 import net.vulkanmod.gpu.backend.ShaderPipelineCache;
 import org.jetbrains.annotations.Nullable;
@@ -24,6 +28,7 @@ import org.lwjgl.opengl.GL;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL12;
 import org.lwjgl.opengl.GL13;
+import org.lwjgl.opengl.GL14;
 import org.lwjgl.opengl.GL15;
 import org.lwjgl.opengl.GL21;
 import org.lwjgl.opengl.GL30;
@@ -36,6 +41,7 @@ import java.util.ArrayDeque;
 import java.util.HashMap;
 import java.util.function.Consumer;
 import java.util.IdentityHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.function.Supplier;
 
@@ -43,6 +49,8 @@ import java.util.function.Supplier;
 public final class GlDeviceBackend implements GpuDeviceBackend {
     private final ShaderPipelineCache<GlProgram> programs =
             new ShaderPipelineCache<>(GlProgram::new, GlProgram::close, GlProgram::close);
+    private final ComputeShaderPipelineCache<GlComputeProgram> computePrograms =
+            new ComputeShaderPipelineCache<>(GlComputeProgram::new, GlComputeProgram::close, GlComputeProgram::close);
     private final Map<VertexFormat, Integer> vertexArrays = new IdentityHashMap<>();
     private final Map<Attachments, Integer> framebuffers = new HashMap<>();
     private final Map<SamplerDescription, Integer> samplers = new HashMap<>();
@@ -123,17 +131,87 @@ public final class GlDeviceBackend implements GpuDeviceBackend {
     @Override
     public CommandEncoderBackend createCommandEncoder() {
         this.checkOpen();
-        return (colors, clearColors, depth, clearDepth) -> {
-            this.checkOpen();
-            return new GlRenderPass(this, colors, clearColors, depth, clearDepth);
+        return new CommandEncoderBackend() {
+            @Override
+            public net.vulkanmod.gpu.backend.RenderPassBackend createRenderPass(List<GpuTextureView> colorTextures,
+                    List<java.util.OptionalInt> clearColors, @Nullable GpuTextureView depthTexture,
+                    java.util.OptionalDouble clearDepth) {
+                GlDeviceBackend.this.checkOpen();
+                return this.createRenderPassWithFloatColors(colorTextures,
+                        CommandEncoderBackend.toFloatClears(clearColors), depthTexture, clearDepth);
+            }
+
+            @Override
+            public net.vulkanmod.gpu.backend.RenderPassBackend createRenderPassWithFloatColors(List<GpuTextureView> colorTextures,
+                    List<java.util.Optional<CommandEncoder.ClearColor>> clearColors, @Nullable GpuTextureView depthTexture,
+                    java.util.OptionalDouble clearDepth) {
+                GlDeviceBackend.this.checkOpen();
+                return new GlRenderPass(GlDeviceBackend.this, colorTextures, clearColors, depthTexture, clearDepth);
+            }
+
+            @Override
+            public void dispatch(ComputeDispatch dispatch) {
+                GlDeviceBackend.this.checkOpen();
+                GlComputeProgram program = GlDeviceBackend.this.computeProgram(dispatch.pipeline());
+                if (program == null) {
+                    throw new IllegalStateException("Compute pipeline " + dispatch.pipeline().location()
+                            + " is unavailable; call prepareComputePipeline before dispatching");
+                }
+                program.dispatch(dispatch);
+            }
+
+            @Override
+            public void generateMipmaps(GpuTexture texture) {
+                GlDeviceBackend.this.checkOpen();
+                GlTexture glTexture = (GlTexture) texture;
+                int previousActive = GL11.glGetInteger(GL13.GL_ACTIVE_TEXTURE);
+                int previousBinding = GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D);
+                try {
+                    GlStateManager._bindTexture(glTexture.id);
+                    GL30.glGenerateMipmap(GL11.GL_TEXTURE_2D);
+                } finally {
+                    GlStateManager._bindTexture(previousBinding);
+                    GlStateManager._activeTexture(previousActive);
+                }
+                glTexture.markWritten();
+            }
+
+            @Override
+            public void resolveTexture(GpuTexture source, GpuTexture destination) {
+                GlDeviceBackend.this.checkOpen();
+                int previousRead = GL11.glGetInteger(GL30.GL_READ_FRAMEBUFFER_BINDING);
+                int previousDraw = GL11.glGetInteger(GL30.GL_DRAW_FRAMEBUFFER_BINDING);
+                boolean scissor = GL11.glIsEnabled(GL11.GL_SCISSOR_TEST);
+                try {
+                    int read = GlDeviceBackend.this.textureFramebuffer((GlTexture) source, 0);
+                    int draw = GlDeviceBackend.this.textureFramebuffer((GlTexture) destination, 0);
+                    GlStateManager._glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, read);
+                    GlStateManager._glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, draw);
+                    if (scissor) RenderSystem.disableScissor();
+                    int mask = source.format().isDepth() ? GL11.GL_DEPTH_BUFFER_BIT : GL11.GL_COLOR_BUFFER_BIT;
+                    GL30.glBlitFramebuffer(0, 0, source.width(), source.height(),
+                            0, 0, destination.width(), destination.height(), mask, GL11.GL_NEAREST);
+                    ((GlTexture) destination).markWritten();
+                } finally {
+                    GlStateManager._glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, previousRead);
+                    GlStateManager._glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, previousDraw);
+                    if (scissor) GlStateManager._enableScissorTest();
+                }
+            }
         };
     }
 
     @Override
     public boolean supportsTexture(TextureFormat format, int usage, int width, int height, int mipLevels) {
+        return supportsTexture(format, usage, width, height, mipLevels, 1);
+    }
+
+    @Override
+    public boolean supportsTexture(TextureFormat format, int usage, int width, int height, int mipLevels,
+                                   int sampleCount) {
         this.checkOpen();
         int knownUsage = GpuTexture.USAGE_COPY_DST | GpuTexture.USAGE_TEXTURE_BINDING
-                | GpuTexture.USAGE_RENDER_ATTACHMENT | GpuTexture.USAGE_COPY_SRC;
+                | GpuTexture.USAGE_RENDER_ATTACHMENT | GpuTexture.USAGE_COPY_SRC | GpuTexture.USAGE_STORAGE_IMAGE;
         if ((usage & ~knownUsage) != 0 || (usage & knownUsage) == 0 || width <= 0 || height <= 0 || mipLevels <= 0) {
             return false;
         }
@@ -142,6 +220,20 @@ public final class GlDeviceBackend implements GpuDeviceBackend {
         if ((glFormat.requiresGl30() || (usage & GpuTexture.USAGE_RENDER_ATTACHMENT) != 0) && !capabilities.OpenGL30) {
             return false;
         }
+        if ((usage & GpuTexture.USAGE_STORAGE_IMAGE) != 0 && !capabilities.OpenGL42) {
+            return false;
+        }
+        if (sampleCount > 1) {
+            if (!capabilities.OpenGL32 || mipLevels != 1
+                    || (usage & GpuTexture.USAGE_RENDER_ATTACHMENT) == 0
+                    || (usage & GpuTexture.USAGE_STORAGE_IMAGE) != 0) {
+                return false;
+            }
+            int maxSamples = format.isDepth()
+                    ? GL11.glGetInteger(0x913D) // GL_MAX_DEPTH_TEXTURE_SAMPLES
+                    : GL11.glGetInteger(0x913C); // GL_MAX_COLOR_TEXTURE_SAMPLES
+            if (sampleCount > maxSamples) return false;
+        }
         int limit = GL11.glGetInteger(GL11.GL_MAX_TEXTURE_SIZE);
         int maxMipLevels = Integer.SIZE - Integer.numberOfLeadingZeros(Math.max(width, height));
         return width <= limit && height <= limit && mipLevels <= maxMipLevels;
@@ -149,7 +241,13 @@ public final class GlDeviceBackend implements GpuDeviceBackend {
 
     @Override
     public GpuTexture createTexture(String label, int usage, TextureFormat format, int width, int height, int mipLevels) {
-        return new GlTexture(this, label, usage, format, width, height, mipLevels);
+        return createTexture(label, usage, format, width, height, mipLevels, 1);
+    }
+
+    @Override
+    public GpuTexture createTexture(String label, int usage, TextureFormat format, int width, int height,
+                                    int mipLevels, int sampleCount) {
+        return new GlTexture(this, label, usage, format, width, height, mipLevels, sampleCount);
     }
 
     @Override
@@ -166,7 +264,7 @@ public final class GlDeviceBackend implements GpuDeviceBackend {
 
     @Override
     public int maxColorAttachments() {
-        return 1; // Custom shaders have a single fragment output at location zero.
+        return Math.max(1, GL11.glGetInteger(GL30.GL_MAX_DRAW_BUFFERS));
     }
 
     @Override
@@ -483,10 +581,28 @@ public final class GlDeviceBackend implements GpuDeviceBackend {
         this.programs.discard(pipeline);
     }
 
+    @Nullable
+    GlComputeProgram computeProgram(ComputePipeline pipeline) {
+        this.checkOpen();
+        return this.computePrograms.get(pipeline);
+    }
+
+    @Override
+    public boolean prepareComputePipeline(ComputePipeline pipeline) {
+        return this.computeProgram(pipeline) != null;
+    }
+
+    @Override
+    public void discardComputePipeline(ComputePipeline pipeline) {
+        this.checkOpen();
+        this.computePrograms.discard(pipeline);
+    }
+
     @Override
     public void reloadShaders(ResourceProvider resources) {
         this.checkOpen();
         this.programs.reload(resources);
+        this.computePrograms.reload(resources);
     }
 
     @Override
@@ -504,6 +620,7 @@ public final class GlDeviceBackend implements GpuDeviceBackend {
             this.listenerRegistered = false;
         }
         this.programs.close();
+        this.computePrograms.close();
         RuntimeException callbackFailure = null;
         for (Readback readback : this.readbacks) {
             if (this.isContextCurrent()) {
@@ -572,7 +689,7 @@ public final class GlDeviceBackend implements GpuDeviceBackend {
                     for (int index = 0; index < colors.size(); index++) {
                         GlTexture color = colors.get(index);
                         GlStateManager._glFramebufferTexture2D(GL30.GL_FRAMEBUFFER,
-                                GlTextureFormat.of(color.format()).attachmentPoint(), GL11.GL_TEXTURE_2D, color.id, level);
+                                GL30.GL_COLOR_ATTACHMENT0 + index, GL11.GL_TEXTURE_2D, color.id, level);
                     }
                     if (colors.size() > 1) {
                         try (var stack = org.lwjgl.system.MemoryStack.stackPush()) {
@@ -642,6 +759,10 @@ public final class GlDeviceBackend implements GpuDeviceBackend {
                         state.addressU() == AddressMode.REPEAT ? GL11.GL_REPEAT : GL12.GL_CLAMP_TO_EDGE);
                 org.lwjgl.opengl.GL33.glSamplerParameteri(id, GL11.GL_TEXTURE_WRAP_T,
                         state.addressV() == AddressMode.REPEAT ? GL11.GL_REPEAT : GL12.GL_CLAMP_TO_EDGE);
+                if (state.compare()) {
+                    org.lwjgl.opengl.GL33.glSamplerParameteri(id, GL14.GL_TEXTURE_COMPARE_MODE, GL30.GL_COMPARE_REF_TO_TEXTURE);
+                    org.lwjgl.opengl.GL33.glSamplerParameteri(id, GL14.GL_TEXTURE_COMPARE_FUNC, GL11.GL_LEQUAL);
+                }
                 return id;
             } catch (RuntimeException | Error failure) {
                 org.lwjgl.opengl.GL33.glDeleteSamplers(id);

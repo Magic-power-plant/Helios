@@ -367,7 +367,7 @@ public final class ExternalVisualInvalidationRuntimeProbe {
     }
 
     private static Block registeredBlock(String path) {
-        ResourceLocation id = new ResourceLocation("create", path);
+        ResourceLocation id = ResourceLocation.fromNamespaceAndPath("create", path);
         Block block = BuiltInRegistries.BLOCK.get(id);
         return BuiltInRegistries.BLOCK.getKey(block).equals(id) ? block : Blocks.AIR;
     }

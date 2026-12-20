@@ -42,7 +42,7 @@ public final class LegacyPipelines {
     }
 
     private static ResourceLocation location(String path) {
-        return new ResourceLocation("vulkanmod", path.toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9/._-]", "_"));
+        return ResourceLocation.fromNamespaceAndPath("vulkanmod", path.toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9/._-]", "_"));
     }
 
     private record Key(VertexFormat format, VertexFormat.Mode mode) {}

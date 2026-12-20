@@ -19,6 +19,10 @@ foreach($artifact in @('lwjgl','lwjgl-shaderc')) {
 }
 $dependencies+=CachedJar 'it.unimi.dsi/fastutil/8.5.9' 'fastutil-8.5.9.jar'
 $dependencies+=CachedJar 'org.joml/joml/1.10.5' 'joml-1.10.5.jar'
+$dependencies+=CachedJar 'org.junit.jupiter/junit-jupiter-api/5.10.2' 'junit-jupiter-api-5.10.2.jar'
+$dependencies+=CachedJar 'org.junit.platform/junit-platform-commons/1.10.2' 'junit-platform-commons-1.10.2.jar'
+$dependencies+=CachedJar 'org.opentest4j/opentest4j/1.3.0' 'opentest4j-1.3.0.jar'
+$dependencies+=CachedJar 'org.apiguardian/apiguardian-api/1.1.2' 'apiguardian-api-1.1.2.jar'
 if(!$FancyMenuJar){$FancyMenuJar=Join-Path $repo 'libs/fancymenu_forge_3.9.12_MC_1.20.1-3.9.12.jar'}
 if(!(Test-Path -LiteralPath $FancyMenuJar -PathType Leaf)){throw "Missing FancyMenu fixture: $FancyMenuJar"}
 $output=Join-Path $PSScriptRoot ('output/run-'+[guid]::NewGuid().ToString('N'))

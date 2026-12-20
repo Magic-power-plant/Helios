@@ -9,6 +9,8 @@ import org.apache.logging.log4j.Logger;
 import java.io.IOException;
 import java.io.Reader;
 import java.nio.file.Path;
+import java.util.LinkedHashMap;
+import java.util.Map;
 import java.util.Objects;
 
 /**
@@ -24,6 +26,7 @@ public final class ShaderPackManager {
     private final Path configDirectory;
     private volatile ShaderPackConfig config;
     private volatile ShaderPack activePack;
+    private volatile boolean lastReloadSucceeded;
 
     private ShaderPackManager(Path gameDirectory, Path configDirectory) {
         this.gameDirectory = Objects.requireNonNull(gameDirectory, "gameDirectory").toAbsolutePath().normalize();
@@ -50,6 +53,7 @@ public final class ShaderPackManager {
         if (manager == null) {
             return;
         }
+        manager.lastReloadSucceeded = false;
         Path configFile = manager.configDirectory.resolve(ShaderPackConfig.FILE_NAME);
         try {
             manager.config = ShaderPackConfig.load(configFile);
@@ -61,18 +65,20 @@ public final class ShaderPackManager {
         ShaderPackConfig next = manager.config;
         if (!next.enabled() || next.pack().isBlank()) {
             manager.replacePack(null);
+            manager.lastReloadSucceeded = true;
             return;
         }
 
         ShaderPack candidate = null;
         try {
-            ShaderPackRepository repository = new ShaderPackRepository(manager.gameDirectory.resolve("shaderpacks"));
+            ShaderPackRepository repository = manager.repository();
             ShaderPackEntry entry = repository.resolve(next.pack());
             if (entry == null) {
                 throw new IOException("Shaderpack '" + next.pack() + "' was not found in " + repository.directory());
             }
-            candidate = ShaderPack.load(entry, next.options());
+            candidate = ShaderPack.load(entry, optionsFor(entry, next));
             manager.replacePack(candidate);
+            manager.lastReloadSucceeded = true;
             candidate = null;
         } catch (IOException | RuntimeException failure) {
             LOGGER.warn("Failed to load shaderpack '{}'; keeping the previous pack", next.pack(), failure);
@@ -105,6 +111,11 @@ public final class ShaderPackManager {
         return manager == null ? null : manager.activePack;
     }
 
+    public static boolean lastReloadSucceeded() {
+        ShaderPackManager manager = instance;
+        return manager != null && manager.lastReloadSucceeded;
+    }
+
     public ShaderPackConfig config() {
         return config;
     }
@@ -115,6 +126,18 @@ public final class ShaderPackManager {
 
     public Path configDirectory() {
         return configDirectory;
+    }
+
+    public Path configFile() {
+        return configDirectory.resolve(ShaderPackConfig.FILE_NAME);
+    }
+
+    public ShaderPackRepository repository() throws IOException {
+        return new ShaderPackRepository(gameDirectory.resolve("shaderpacks"));
+    }
+
+    public void saveConfig(ShaderPackConfig config) throws IOException {
+        Objects.requireNonNull(config, "config").save(configFile());
     }
 
     /**
@@ -166,6 +189,37 @@ public final class ShaderPackManager {
             result.append(buffer, 0, read);
         }
         return result.toString();
+    }
+
+    private static Map<String, String> optionsFor(ShaderPackEntry entry, ShaderPackConfig config) throws IOException {
+        Map<String, String> options = new LinkedHashMap<>(config.options());
+        if (config.profile().isBlank()) {
+            return options;
+        }
+        try (PackSource source = entry.open()) {
+            String propertiesPath = source.shaderRoot() + "/shaders.properties";
+            if (!source.contains(propertiesPath)) {
+                return options;
+            }
+            ShaderPackProperties properties = ShaderPackProperties.parse(source.read(propertiesPath));
+            String profile = null;
+            for (String name : properties.profiles().keySet()) {
+                if (name.equalsIgnoreCase(config.profile())) {
+                    profile = name;
+                    break;
+                }
+            }
+            if (profile == null) {
+                return options;
+            }
+            for (String assignment : properties.profile(profile).trim().split("\\s+")) {
+                int separator = assignment.indexOf('=');
+                if (separator > 0 && separator < assignment.length() - 1) {
+                    options.putIfAbsent(assignment.substring(0, separator), assignment.substring(separator + 1));
+                }
+            }
+        }
+        return options;
     }
 
     private void replacePack(ShaderPack replacement) {

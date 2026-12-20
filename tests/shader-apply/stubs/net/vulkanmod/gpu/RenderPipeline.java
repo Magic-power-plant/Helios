@@ -1,1 +1,1 @@
-package net.vulkanmod.gpu; public record RenderPipeline(net.minecraft.client.renderer.ShaderInstance shaderInstance,String shader,String location) {}
+package net.vulkanmod.gpu; public record RenderPipeline(net.minecraft.client.renderer.ShaderInstance shaderInstance,String shader,String location) { public static int numberedSamplerSlot(String name){return -1;} }

@@ -28,7 +28,7 @@ public class VertexBufferM {
 
     @Inject(method = "<init>", at = @At("RETURN"))
     private void vulkanmod$initVbo(VertexBuffer.Usage usage, CallbackInfo ci) {
-        if (net.vulkanmod.render.LegacyGpuRouting.ENABLED) {
+        if (net.vulkanmod.render.LegacyGpuRouting.enabled()) {
             this.vulkanmod$mesh = new net.vulkanmod.render.LegacyGpuRouting.Mesh(usage == VertexBuffer.Usage.DYNAMIC);
         } else {
             this.vulkanmod$vbo = new VBO(usage == VertexBuffer.Usage.STATIC);

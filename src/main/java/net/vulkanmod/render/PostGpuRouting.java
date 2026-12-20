@@ -64,8 +64,8 @@ public final class PostGpuRouting {
 
     public static Effect describe(String name, JsonObject config, String vertexName, String fragmentName,
                                   boolean vanillaProgram) {
-        ResourceLocation effect = new ResourceLocation(name);
-        ResourceLocation label = new ResourceLocation("vulkanmod",
+        ResourceLocation effect = ResourceLocation.parse(name);
+        ResourceLocation label = ResourceLocation.fromNamespaceAndPath("vulkanmod",
                 "post_effect/" + effect.getNamespace() + "/" + effect.getPath() + "/" + ++nextPipelineId);
         RenderPipeline.Builder builder = RenderPipeline.builder(label)
                 .withVertexShader(shader(vertexName)).withFragmentShader(shader(fragmentName))
@@ -90,8 +90,8 @@ public final class PostGpuRouting {
     }
 
     private static ResourceLocation shader(String program) {
-        ResourceLocation location = new ResourceLocation(program);
-        return new ResourceLocation(location.getNamespace(), "program/" + location.getPath());
+        ResourceLocation location = ResourceLocation.parse(program);
+        return ResourceLocation.fromNamespaceAndPath(location.getNamespace(), "program/" + location.getPath());
     }
 
     private static UniformType uniformType(String type, int count) {

@@ -12,6 +12,7 @@ import net.vulkanmod.gpu.GpuDevice;
 import net.vulkanmod.gpu.LegacyPipelines;
 import net.vulkanmod.gpu.RenderPass;
 import net.vulkanmod.gpu.RenderPipeline;
+import net.vulkanmod.render.shaderpack.IrisPipelineRuntime;
 import org.jetbrains.annotations.Nullable;
 import org.joml.Matrix4f;
 
@@ -26,6 +27,11 @@ import java.nio.ByteBuffer;
 public final class LegacyGpuRouting {
     public static final boolean ENABLED = BackendSelection.isOpenGl()
             || (Boolean.getBoolean("vulkanmod.legacyGpuApi") && BackendSelection.isVulkan());
+
+    /** Vulkan keeps its opt-in path, while an active shaderpack temporarily routes world draws through Iris. */
+    public static boolean enabled() {
+        return ENABLED || IrisPipelineRuntime.isEnabled();
+    }
 
     private static CommandEncoder encoder;
     @Nullable private static GpuDevice encoderDevice;
@@ -69,21 +75,26 @@ public final class LegacyGpuRouting {
         if (drawState.vertexCount() <= 0) {
             return;
         }
-        RenderPipeline pipeline;
+        ShaderInstance shader = withShader ? RenderSystem.getShader() : null;
         if (withShader) {
-            ShaderInstance shader = RenderSystem.getShader();
             if (shader == null) {
                 return;
             }
-            pipeline = LegacyPipelines.of(shader, drawState.format(), drawState.mode());
-        } else {
-            pipeline = LegacyPipelines.bound(drawState.format(), drawState.mode());
         }
         ByteBuffer indices = null;
         if (!drawState.sequentialIndex() && !drawState.indexOnly()) {
             ByteBuffer explicit = renderedBuffer.indexBuffer();
             indices = explicit != null && explicit.hasRemaining() ? explicit : null;
         }
+        if (IrisPipelineRuntime.isActive() && IrisPipelineRuntime.getInstance().drawStreamed(
+                renderedBuffer.vertexBuffer(), drawState.vertexCount(), indices, drawState.indexType(),
+                drawState.indexCount(), drawState.format(), drawState.mode(), shader,
+                RenderSystem.getModelViewMatrix(), RenderSystem.getProjectionMatrix())) {
+            return;
+        }
+        RenderPipeline pipeline = withShader
+                ? LegacyPipelines.of(shader, drawState.format(), drawState.mode())
+                : LegacyPipelines.bound(drawState.format(), drawState.mode());
         try (RenderPass pass = encoder().createRenderPass()) {
             pass.setPipeline(pipeline);
             pass.drawStreamed(renderedBuffer.vertexBuffer(), drawState.vertexCount(), indices, drawState.indexType(),
@@ -141,6 +152,11 @@ public final class LegacyGpuRouting {
             if (this.vertexCount == 0) {
                 return;
             }
+            if (IrisPipelineRuntime.isActive() && IrisPipelineRuntime.getInstance().drawBuffered(
+                    this.vertices, this.indices, this.indexType, this.vertexCount, this.indexCount,
+                    this.format, this.mode, shader, modelView, projection)) {
+                return;
+            }
             DynamicTransforms current = DynamicTransforms.fromRenderSystem();
             DynamicTransforms transforms = new DynamicTransforms(modelView, current.colorModulator(), current.modelOffset(),
                     current.textureMatrix(), current.lineWidth());
@@ -150,6 +166,11 @@ public final class LegacyGpuRouting {
         /** {@code VertexBuffer.draw}: draws with the program legacy code bound. */
         public void draw() {
             if (this.vertexCount == 0) {
+                return;
+            }
+            if (IrisPipelineRuntime.isActive() && IrisPipelineRuntime.getInstance().drawBuffered(
+                    this.vertices, this.indices, this.indexType, this.vertexCount, this.indexCount,
+                    this.format, this.mode, null, null, null)) {
                 return;
             }
             this.draw(LegacyPipelines.bound(this.format, this.mode), null, null);

@@ -25,7 +25,7 @@ public class BufferUploaderM {
     public static void drawWithShader(BufferBuilder.RenderedBuffer renderedBuffer) {
         RenderSystem.assertOnRenderThread();
 
-        if (net.vulkanmod.render.LegacyGpuRouting.ENABLED) {
+        if (net.vulkanmod.render.LegacyGpuRouting.enabled()) {
             try {
                 net.vulkanmod.render.LegacyGpuRouting.drawImmediate(renderedBuffer, true);
             } finally {
@@ -99,7 +99,7 @@ public class BufferUploaderM {
             throw failure;
         }
 
-        if (net.vulkanmod.render.LegacyGpuRouting.ENABLED) {
+        if (net.vulkanmod.render.LegacyGpuRouting.enabled()) {
             try {
                 net.vulkanmod.render.LegacyGpuRouting.drawImmediate(renderedBuffer, false);
             } finally {

@@ -13,9 +13,14 @@ import org.joml.Matrix4fc;
  * already loaded, and its standard uniforms are fed from RenderSystem, as vanilla's own draws do.
  */
 public final class VanillaShaders {
+    public static final int VANILLA_SAMPLER_COUNT = 12;
     private static final String[] SAMPLER_NAMES = {
             "Sampler0", "Sampler1", "Sampler2", "Sampler3", "Sampler4", "Sampler5",
-            "Sampler6", "Sampler7", "Sampler8", "Sampler9", "Sampler10", "Sampler11"
+            "Sampler6", "Sampler7", "Sampler8", "Sampler9", "Sampler10", "Sampler11",
+            "Sampler12", "Sampler13", "Sampler14", "Sampler15", "Sampler16", "Sampler17",
+            "Sampler18", "Sampler19", "Sampler20", "Sampler21", "Sampler22", "Sampler23",
+            "Sampler24", "Sampler25", "Sampler26", "Sampler27", "Sampler28", "Sampler29",
+            "Sampler30", "Sampler31"
     };
     private static final boolean VULKAN_BACKEND = vulkanBackend();
 
@@ -23,7 +28,22 @@ public final class VanillaShaders {
     }
 
     public static String samplerName(int slot) {
+        if (slot < 0 || slot >= SAMPLER_NAMES.length) {
+            throw new IllegalArgumentException("Sampler slot outside 0..31: " + slot);
+        }
         return SAMPLER_NAMES[slot];
+    }
+
+    /** Maps Iris' conventional sampler names onto the vanilla RenderSystem sampler slots. */
+    public static int vanillaSamplerSlot(String name) {
+        if (name == null) return -1;
+        int numbered = RenderPipeline.numberedSamplerSlot(name);
+        if (numbered != -1) return numbered < VANILLA_SAMPLER_COUNT ? numbered : -1;
+        return switch (name) {
+            case "gtexture", "texture", "tex" -> 0;
+            case "lightmap" -> 2;
+            default -> -1;
+        };
     }
 
     public static ShaderInstance resolve(RenderPipeline pipeline) {
@@ -44,7 +64,7 @@ public final class VanillaShaders {
      * with their own named samplers keep their separate binding path.
      */
     public static void applyRenderSystemSamplers(ShaderInstance shader) {
-        for (int i = 0; i < SAMPLER_NAMES.length; i++) {
+        for (int i = 0; i < VANILLA_SAMPLER_COUNT; i++) {
             shader.setSampler(samplerName(i), RenderSystem.getShaderTexture(i));
         }
     }

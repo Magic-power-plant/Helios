@@ -8,6 +8,9 @@
     "fix.ForgeConfigEarlyReadM"
   ],
   "client": [
+    "access.LevelRendererAccessor",
+    "render.IrisGameRendererMixin",
+    "render.IrisLevelRendererMixin",
     "render.ShaderInstanceResourceMixin",
     "screen.OptionsScreenM",
     "debug.GuiBatchProbeM"

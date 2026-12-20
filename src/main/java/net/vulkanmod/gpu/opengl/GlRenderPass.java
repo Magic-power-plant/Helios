@@ -9,6 +9,7 @@ import com.mojang.blaze3d.vertex.BufferUploader;
 import com.mojang.blaze3d.vertex.VertexFormat;
 import net.minecraft.client.renderer.ShaderInstance;
 import net.vulkanmod.gpu.BlendFunction;
+import net.vulkanmod.gpu.CommandEncoder;
 import net.vulkanmod.gpu.DepthTestFunction;
 import net.vulkanmod.gpu.DynamicTransforms;
 import net.vulkanmod.gpu.GpuBuffer;
@@ -29,7 +30,7 @@ import org.lwjgl.opengl.GL30;
 import org.lwjgl.opengl.GL32;
 
 import java.util.OptionalDouble;
-import java.util.OptionalInt;
+import java.util.Optional;
 import java.util.List;
 
 final class GlRenderPass implements RenderPassBackend {
@@ -40,8 +41,8 @@ final class GlRenderPass implements RenderPassBackend {
     private final int[] previousViewport = new int[4];
     private int[] previousScissor;
     private boolean previousScissorEnabled;
-    private final GpuTextureView[] textures = new GpuTextureView[12];
-    private final GpuSampler[] samplers = new GpuSampler[12];
+    private final GpuTextureView[] textures = new GpuTextureView[RenderPipeline.MAX_CUSTOM_SAMPLERS];
+    private final GpuSampler[] samplers = new GpuSampler[RenderPipeline.MAX_CUSTOM_SAMPLERS];
     private final List<GlTexture> colorTextures;
     private final GlTexture depthTexture;
     private RenderPipeline pipeline;
@@ -49,7 +50,8 @@ final class GlRenderPass implements RenderPassBackend {
     private GlBuffer indexBuffer;
     private VertexFormat.IndexType indexType;
 
-    GlRenderPass(GlDeviceBackend device, List<GpuTextureView> colors, List<OptionalInt> clearColors,
+    GlRenderPass(GlDeviceBackend device, List<GpuTextureView> colors,
+                 List<Optional<CommandEncoder.ClearColor>> clearColors,
                  @Nullable GpuTextureView depth, OptionalDouble clearDepth) {
         this.device = device;
         this.colorTextures = colors.stream().map(view -> (GlTexture) view.texture()).toList();
@@ -69,7 +71,7 @@ final class GlRenderPass implements RenderPassBackend {
             GpuTextureView extent = !colors.isEmpty() ? colors.get(0) : depth;
             GlStateManager._viewport(0, 0, extent.width(), extent.height());
 
-            boolean hasClear = clearDepth.isPresent() || clearColors.stream().anyMatch(OptionalInt::isPresent);
+            boolean hasClear = clearDepth.isPresent() || clearColors.stream().anyMatch(Optional::isPresent);
             if (hasClear) {
                 boolean[] colorMask = colorMask();
                 boolean depthMask = GL11.glGetBoolean(GL11.GL_DEPTH_WRITEMASK);
@@ -77,13 +79,10 @@ final class GlRenderPass implements RenderPassBackend {
                     GlStateManager._colorMask(true, true, true, true);
                     GlStateManager._depthMask(true);
                     for (int index = 0; index < clearColors.size(); index++) {
-                        OptionalInt clearColor = clearColors.get(index);
+                        Optional<CommandEncoder.ClearColor> clearColor = clearColors.get(index);
                         if (clearColor.isEmpty()) continue;
-                        int argb = clearColor.getAsInt();
                         try (var stack = org.lwjgl.system.MemoryStack.stackPush()) {
-                            GL30.glClearBufferfv(GL11.GL_COLOR, index, stack.floats(
-                                    ((argb >> 16) & 0xFF) / 255.0F, ((argb >> 8) & 0xFF) / 255.0F,
-                                    (argb & 0xFF) / 255.0F, (argb >>> 24) / 255.0F));
+                            GL30.glClearBufferfv(GL11.GL_COLOR, index, stack.floats(clearColor.get().rgba()));
                         }
                     }
                     if (clearDepth.isPresent()) {
@@ -289,7 +288,7 @@ final class GlRenderPass implements RenderPassBackend {
                     bindSamplerOverrides(new int[this.samplers.length]);
                 }
                 VanillaShaders.applyRenderSystemSamplers(shader);
-                for (int i = 0; i < textureIds.length; i++) {
+                for (int i = 0; i < VanillaShaders.VANILLA_SAMPLER_COUNT; i++) {
                     if (textureIds[i] != 0) {
                         shader.setSampler(VanillaShaders.samplerName(i), textureIds[i]);
                     }
@@ -334,7 +333,7 @@ final class GlRenderPass implements RenderPassBackend {
                 try {
                     VanillaShaders.applyStandardUniforms(shader, pipeline.vertexFormatMode(), uniforms.projection(), uniforms.transforms());
                     VanillaShaders.applyRenderSystemSamplers(shader);
-                    for (int i = 0; i < textureIds.length; i++) {
+                    for (int i = 0; i < VanillaShaders.VANILLA_SAMPLER_COUNT; i++) {
                         if (textureIds[i] != 0) {
                             shader.setSampler(VanillaShaders.samplerName(i), textureIds[i]);
                         }
@@ -432,8 +431,8 @@ final class GlRenderPass implements RenderPassBackend {
 
         static SamplerBindingState capture(boolean independentSamplers) {
             int activeTexture = GL11.glGetInteger(GL13.GL_ACTIVE_TEXTURE);
-            int[] textures = new int[12];
-            int[] samplers = new int[12];
+            int[] textures = new int[RenderPipeline.MAX_CUSTOM_SAMPLERS];
+            int[] samplers = new int[RenderPipeline.MAX_CUSTOM_SAMPLERS];
             try {
                 for (int unit = 0; unit < textures.length; unit++) {
                     GlStateManager._activeTexture(GL13.GL_TEXTURE0 + unit);

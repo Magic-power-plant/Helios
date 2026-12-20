@@ -93,7 +93,7 @@ public abstract class LevelRendererMixin {
      * @reason Replace vanilla terrain culling/setup with VulkanMod's section graph.
      */
     @Overwrite
-    public void setupRender(Camera camera, Frustum frustum, boolean isCapturedFrustum, boolean spectator) {
+    private void setupRender(Camera camera, Frustum frustum, boolean isCapturedFrustum, boolean spectator) {
         this.worldRenderer.setupRenderer(camera, frustum, isCapturedFrustum, spectator);
     }
 
@@ -111,6 +111,11 @@ public abstract class LevelRendererMixin {
                     target = "Lnet/minecraft/client/renderer/LevelRenderer;renderChunkLayer(Lnet/minecraft/client/renderer/RenderType;Lcom/mojang/blaze3d/vertex/PoseStack;DDDLorg/joml/Matrix4f;)V"))
     private void renderSectionLayer(LevelRenderer instance, RenderType renderType, PoseStack poseStack, double camX,
                                     double camY, double camZ, Matrix4f projection) {
+        if (net.vulkanmod.render.shaderpack.IrisPipelineRuntime.isActive()) {
+            ((net.vulkanmod.mixin.access.LevelRendererAccessor) instance)
+                    .vulkanmod$invokeRenderChunkLayer(renderType, poseStack, camX, camY, camZ, projection);
+            return;
+        }
         TerrainRenderType terrainRenderType = TerrainRenderType.get(renderType);
         if (terrainRenderType != null) {
             this.worldRenderer.renderSectionLayer(terrainRenderType, camX, camY, camZ, poseStack.last().pose(), projection);
@@ -143,7 +148,7 @@ public abstract class LevelRendererMixin {
      * @reason Route section dirtiness through VulkanMod's section grid. Chloride widens the target access to public.
      */
     @Overwrite
-    public void setSectionDirty(int x, int y, int z, boolean flag) {
+    private void setSectionDirty(int x, int y, int z, boolean flag) {
         this.worldRenderer.setSectionDirty(x, y, z, flag);
     }
 

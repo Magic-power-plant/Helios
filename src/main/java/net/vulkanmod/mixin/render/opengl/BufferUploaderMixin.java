@@ -13,7 +13,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 public abstract class BufferUploaderMixin {
     @Inject(method = "_drawWithShader", at = @At("HEAD"), cancellable = true)
     private static void vulkanmod$drawWithShader(BufferBuilder.RenderedBuffer renderedBuffer, CallbackInfo ci) {
-        if (!LegacyGpuRouting.ENABLED) {
+        if (!LegacyGpuRouting.enabled()) {
             return;
         }
         RenderSystem.assertOnRenderThread();
@@ -27,7 +27,7 @@ public abstract class BufferUploaderMixin {
 
     @Inject(method = "draw", at = @At("HEAD"), cancellable = true)
     private static void vulkanmod$draw(BufferBuilder.RenderedBuffer renderedBuffer, CallbackInfo ci) {
-        if (!LegacyGpuRouting.ENABLED) {
+        if (!LegacyGpuRouting.enabled()) {
             return;
         }
         RenderSystem.assertOnRenderThread();

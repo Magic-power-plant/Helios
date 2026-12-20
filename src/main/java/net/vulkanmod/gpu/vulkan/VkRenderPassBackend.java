@@ -53,8 +53,8 @@ final class VkRenderPassBackend implements RenderPassBackend {
     @Nullable private final VkGlFramebuffer previousFramebuffer;
     /** False when no frame is being recorded (e.g. minimised): draws are dropped, as VulkanMod does. */
     private final boolean active;
-    private final GpuTextureView[] textures = new GpuTextureView[12];
-    private final GpuSampler[] samplers = new GpuSampler[12];
+    private final GpuTextureView[] textures = new GpuTextureView[RenderPipeline.MAX_CUSTOM_SAMPLERS];
+    private final GpuSampler[] samplers = new GpuSampler[RenderPipeline.MAX_CUSTOM_SAMPLERS];
     @Nullable private Renderer.Scissor previousScissor;
     private RenderPipeline pipeline;
     private VkGpuBuffer vertexBuffer;
@@ -70,14 +70,20 @@ final class VkRenderPassBackend implements RenderPassBackend {
     }
 
     /** A pass into our own textures; the previous target is resumed when it closes. */
-    VkRenderPassBackend(VkDeviceBackend device, VkTarget target, OptionalInt clearColor, OptionalDouble clearDepth) {
+    VkRenderPassBackend(VkDeviceBackend device, VkTarget target, OptionalDouble clearDepth) {
         this.device = device;
         this.target = target;
         this.previousFramebuffer = VkGlFramebuffer.getBoundFramebuffer();
 
         this.previousScissor = Renderer.getScissor();
         Renderer renderer = Renderer.getInstance();
-        this.active = renderer.beginRenderPass(target.pass(), target.framebuffer);
+        double previousDepth = VRenderSystem.getCompatState().clearDepth();
+        try {
+            if (clearDepth.isPresent()) VRenderSystem.clearDepth(clearDepth.getAsDouble());
+            this.active = renderer.beginRenderPass(target.pass(), target.framebuffer);
+        } finally {
+            if (clearDepth.isPresent()) VRenderSystem.clearDepth(previousDepth);
+        }
         if (!this.active) {
             return;
         }
@@ -87,20 +93,6 @@ final class VkRenderPassBackend implements RenderPassBackend {
         Renderer.setInvertedViewport(0, 0, width, height);
         Renderer.setScissor(0, 0, width, height);
 
-        if (clearColor.isPresent()) {
-            float[] previous = new float[4];
-            VRenderSystem.clearColor.get(0, previous);
-            int argb = clearColor.getAsInt();
-            VRenderSystem.setClearColor((argb >> 16 & 0xFF) / 255.0F, (argb >> 8 & 0xFF) / 255.0F, (argb & 0xFF) / 255.0F, (argb >>> 24) / 255.0F);
-            Renderer.clearAttachments(GL11.GL_COLOR_BUFFER_BIT, width, height);
-            VRenderSystem.setClearColor(previous[0], previous[1], previous[2], previous[3]);
-        }
-        if (clearDepth.isPresent()) {
-            double previous = VRenderSystem.getCompatState().clearDepth();
-            VRenderSystem.clearDepth(clearDepth.getAsDouble());
-            Renderer.clearAttachments(GL11.GL_DEPTH_BUFFER_BIT, width, height);
-            VRenderSystem.clearDepth(previous);
-        }
     }
 
     private void saveScissor() {
@@ -375,7 +367,7 @@ final class VkRenderPassBackend implements RenderPassBackend {
         DrawState previousState = DrawState.capture();
         Renderer renderer = Renderer.getInstance();
         var previousPipeline = renderer.getBoundPipeline();
-        int[] previousShaderTextures = shader == null ? null : new int[this.textures.length];
+        int[] previousShaderTextures = shader == null ? null : new int[VanillaShaders.VANILLA_SAMPLER_COUNT];
         if (previousShaderTextures != null) {
             for (int i = 0; i < previousShaderTextures.length; i++) {
                 previousShaderTextures[i] = RenderSystem.getShaderTexture(i);
@@ -413,8 +405,9 @@ final class VkRenderPassBackend implements RenderPassBackend {
                 }
             } else {
                 for (ImageDescriptor sampler : graphicsPipeline.getImageDescriptors()) {
-                    if (RenderPipeline.numberedSamplerSlot(sampler.name) >= 0) {
-                        VTextureSelector.bindRenderSystemTexture(sampler.imageIdx);
+                    int vanillaSlot = VanillaShaders.vanillaSamplerSlot(sampler.name);
+                    if (vanillaSlot >= 0) {
+                        VTextureSelector.bindRenderSystemTexture(vanillaSlot);
                     } else {
                         VTextureSelector.bindTexture(sampler.imageIdx, VTextureSelector.getWhiteTexture());
                     }
@@ -490,6 +483,11 @@ final class VkRenderPassBackend implements RenderPassBackend {
         int mag = description.magFilter() == FilterMode.LINEAR ? VK_FILTER_LINEAR : VK_FILTER_NEAREST;
         int mip = description.minFilter() == FilterMode.LINEAR ? VK_SAMPLER_MIPMAP_MODE_LINEAR : VK_SAMPLER_MIPMAP_MODE_NEAREST;
         int maxLod = description.mipmapped() ? Math.max(0, mipLevels - 1) : 0;
+        if (description.compare()) {
+            return net.vulkanmod.vulkan.texture.SamplerManager.getDepthCompareSampler(
+                    description.addressU() == AddressMode.CLAMP_TO_EDGE,
+                    description.minFilter() == FilterMode.LINEAR, maxLod);
+        }
         return net.vulkanmod.vulkan.texture.SamplerManager.getGpuSampler(addressU, addressV, min, mag, mip, maxLod);
     }
 
@@ -531,7 +529,7 @@ final class VkRenderPassBackend implements RenderPassBackend {
             Renderer.restoreScissor(this.previousScissor);
             return;
         }
-        this.target.color.markWritten(this.target.mipLevel);
+        this.target.colors.forEach(color -> color.markWritten(this.target.mipLevel));
         if (this.target.depth != null) {
             this.target.depth.markWritten(this.target.mipLevel);
         }

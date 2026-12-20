@@ -12,12 +12,40 @@ import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.Objects;
 import java.util.List;
+import java.util.Optional;
 import java.util.OptionalDouble;
 import java.util.OptionalInt;
 import java.util.function.Supplier;
 
 /** Records GPU work. Only one render pass may be open at a time. */
 public final class CommandEncoder implements AutoCloseable {
+    /** Linear RGBA components. Floating-point targets preserve values outside the normalised range. */
+    public record ClearColor(float red, float green, float blue, float alpha) {
+        public ClearColor(float[] rgba) {
+            this(rgba == null || rgba.length < 3 ? 0.0F : rgba[0],
+                    rgba == null || rgba.length < 3 ? 0.0F : rgba[1],
+                    rgba == null || rgba.length < 3 ? 0.0F : rgba[2],
+                    rgba == null || rgba.length < 3 ? 0.0F : rgba.length > 3 ? rgba[3] : 1.0F);
+        }
+
+        public float[] rgba() {
+            return new float[] {this.red, this.green, this.blue, this.alpha};
+        }
+
+        public int toArgb() {
+            return channel(this.alpha) << 24 | channel(this.red) << 16 | channel(this.green) << 8 | channel(this.blue);
+        }
+
+        public static ClearColor fromArgb(int argb) {
+            return new ClearColor(((argb >> 16) & 0xFF) / 255.0F, ((argb >> 8) & 0xFF) / 255.0F,
+                    (argb & 0xFF) / 255.0F, (argb >>> 24) / 255.0F);
+        }
+
+        private static int channel(float value) {
+            return Math.round(Math.max(0.0F, Math.min(1.0F, value)) * 255.0F);
+        }
+    }
+
     private final GpuDeviceBackend device;
     private final CommandEncoderBackend backend;
     private final DebugGroups debugGroups = new DebugGroups();
@@ -127,6 +155,41 @@ public final class CommandEncoder implements AutoCloseable {
         }
     }
 
+    /** Resolves a multisample attachment into a matching single-sample texture. */
+    public void resolveTexture(GpuTexture source, GpuTexture destination) {
+        this.checkNoRenderPass();
+        Objects.requireNonNull(source, "source");
+        Objects.requireNonNull(destination, "destination");
+        checkTexture(source, GpuTexture.USAGE_COPY_SRC, "USAGE_COPY_SRC");
+        checkTexture(destination, GpuTexture.USAGE_COPY_DST, "USAGE_COPY_DST");
+        if (source == destination || source.format() != destination.format()
+                || source.width() != destination.width() || source.height() != destination.height()) {
+            throw new IllegalArgumentException("Resolve source and destination must match in format and extent");
+        }
+        if (source.sampleCount() <= 1 || destination.sampleCount() != 1) {
+            throw new IllegalArgumentException("Resolve requires a multisample source and a single-sample destination");
+        }
+        try (var ignored = this.debugGroups.open(this.device)) {
+            this.backend.resolveTexture(source, destination);
+        }
+    }
+
+    /** Generates all remaining mip levels from mip zero, between render passes. */
+    public void generateMipmaps(GpuTexture texture) {
+        this.checkNoRenderPass();
+        Objects.requireNonNull(texture, "texture");
+        if (texture.isClosed()) {
+            throw new IllegalArgumentException("Texture is closed: " + texture.label());
+        }
+        if (texture.mipLevels() <= 1) {
+            return;
+        }
+        checkTexture(texture, GpuTexture.USAGE_COPY_DST, "USAGE_COPY_DST");
+        try (var ignored = this.debugGroups.open(this.device)) {
+            this.backend.generateMipmaps(texture);
+        }
+    }
+
     /**
      * Asynchronously copies tightly packed rows in texture storage order and native component byte order. The destination accepts one in-flight readback at a time. On completion,
      * {@code onDone} runs on the render thread and may read or reuse the buffer. Keep it open to read the result.
@@ -195,6 +258,15 @@ public final class CommandEncoder implements AutoCloseable {
         }
     }
 
+    private static void checkBuffer(GpuBuffer buffer, int usage, String usageName) {
+        if (buffer.isClosed()) {
+            throw new IllegalArgumentException("Buffer is closed");
+        }
+        if ((buffer.usage() & usage) == 0) {
+            throw new IllegalArgumentException("Buffer was not created with " + usageName);
+        }
+    }
+
     private static void checkTexture(GpuTexture texture, int usage, String usageName) {
         if (texture.isClosed()) {
             throw new IllegalArgumentException("Texture is closed: " + texture.label());
@@ -230,6 +302,59 @@ public final class CommandEncoder implements AutoCloseable {
     public void popDebugGroup() {
         this.checkNoRenderPass();
         this.debugGroups.pop();
+    }
+
+    /** Records a compute dispatch between render passes. */
+    public void dispatch(ComputeDispatch dispatch) {
+        this.checkNoRenderPass();
+        Objects.requireNonNull(dispatch, "dispatch");
+        if (dispatch.groupsX() <= 0 || dispatch.groupsY() <= 0 || dispatch.groupsZ() <= 0) {
+            throw new IllegalArgumentException("Compute dispatch groups must be positive: "
+                    + dispatch.groupsX() + "x" + dispatch.groupsY() + "x" + dispatch.groupsZ());
+        }
+        ComputePipeline pipeline = dispatch.pipeline();
+        if (!dispatch.uniforms().keySet().equals(pipeline.uniforms().keySet())) {
+            throw new IllegalArgumentException("Compute uniforms must match pipeline declarations: " + pipeline.location());
+        }
+        pipeline.uniforms().forEach((name, type) -> {
+            UniformValue value = dispatch.uniforms().get(name);
+            if (value.type() != type) {
+                throw new IllegalArgumentException("Compute uniform '" + name + "' expects " + type + ", got " + value.type());
+            }
+        });
+        if (!dispatch.samplers().keySet().equals(pipeline.samplers())) {
+            throw new IllegalArgumentException("Compute samplers must match pipeline declarations: " + pipeline.location());
+        }
+        if (!dispatch.storageBuffers().keySet().equals(new java.util.HashSet<>(pipeline.storageBuffers()))) {
+            throw new IllegalArgumentException("Compute storage buffers must match pipeline declarations: " + pipeline.location());
+        }
+        if (!dispatch.storageImages().keySet().equals(pipeline.storageImages())) {
+            throw new IllegalArgumentException("Compute storage images must match pipeline declarations: " + pipeline.location());
+        }
+        dispatch.samplers().values().forEach(view -> checkTexture(view.texture(), GpuTexture.USAGE_TEXTURE_BINDING,
+                "USAGE_TEXTURE_BINDING"));
+        dispatch.storageImages().values().forEach(view -> {
+            checkTexture(view.texture(), GpuTexture.USAGE_STORAGE_IMAGE, "USAGE_STORAGE_IMAGE");
+            if (view.texture().format().isDepth()) {
+                throw new IllegalArgumentException("Depth textures cannot be storage images: " + view.texture().label());
+            }
+            if (view.mipLevelCount() != 1) {
+                throw new IllegalArgumentException("Storage image views must select exactly one mip level: "
+                        + view.texture().label());
+            }
+        });
+        long alignment = Math.max(1L, this.device.storageBufferOffsetAlignment());
+        dispatch.storageBuffers().values().forEach(slice -> {
+            slice.validateOpen();
+            checkBuffer(slice.buffer(), GpuBuffer.USAGE_STORAGE, "USAGE_STORAGE");
+            if (slice.offset() % alignment != 0) {
+                throw new IllegalArgumentException("Storage buffer offset " + slice.offset()
+                        + " is not aligned to " + alignment + " bytes");
+            }
+        });
+        try (var ignored = this.debugGroups.open(this.device)) {
+            this.backend.dispatch(dispatch);
+        }
     }
 
     /** Optional lifecycle check for callers that use encoder debug groups. */
@@ -299,6 +424,11 @@ public final class CommandEncoder implements AutoCloseable {
         return this.createRenderPass(label, colorTexture, clearColor, null, OptionalDouble.empty());
     }
 
+    public RenderPass createRenderPass(Supplier<String> label, GpuTextureView colorTexture,
+                                       Optional<ClearColor> clearColor) {
+        return this.createRenderPass(label, colorTexture, clearColor, null, OptionalDouble.empty());
+    }
+
     /**
      * Opens a render pass drawing into the given textures. Clear values are ARGB colour and depth; attachments
      * without one keep their contents. The previously bound framebuffer is restored when the pass closes.
@@ -308,6 +438,13 @@ public final class CommandEncoder implements AutoCloseable {
         return this.createRenderPass(label, List.of(colorTexture), List.of(clearColor), depthTexture, clearDepth);
     }
 
+    public RenderPass createRenderPass(Supplier<String> label, GpuTextureView colorTexture,
+                                       Optional<ClearColor> clearColor, @Nullable GpuTextureView depthTexture,
+                                       OptionalDouble clearDepth) {
+        return this.createRenderPassWithFloatColors(label, List.of(colorTexture), List.of(clearColor),
+                depthTexture, clearDepth);
+    }
+
     /**
      * Opens a pass with one or more colour attachments. A missing clear value loads that attachment's existing
      * contents. Colour attachments must have matching dimensions and mip levels.
@@ -315,15 +452,23 @@ public final class CommandEncoder implements AutoCloseable {
     public RenderPass createRenderPass(Supplier<String> label, List<GpuTextureView> colorTextures,
                                        List<OptionalInt> clearColors, @Nullable GpuTextureView depthTexture,
                                        OptionalDouble clearDepth) {
+        return this.createRenderPassWithFloatColors(label, colorTextures,
+                CommandEncoderBackend.toFloatClears(clearColors), depthTexture, clearDepth);
+    }
+
+    /** Floating-point colour clears, without ARGB quantisation or clamping. */
+    public RenderPass createRenderPassWithFloatColors(Supplier<String> label, List<GpuTextureView> colorTextures,
+                                       List<Optional<ClearColor>> clearColors, @Nullable GpuTextureView depthTexture,
+                                       OptionalDouble clearDepth) {
         colorTextures = List.copyOf(Objects.requireNonNull(colorTextures, "colorTextures"));
         clearColors = List.copyOf(Objects.requireNonNull(clearColors, "clearColors"));
         Objects.requireNonNull(clearDepth, "clearDepth");
         if (colorTextures.isEmpty() && depthTexture == null) {
             throw new IllegalArgumentException("A render pass needs at least one attachment");
         }
-        if (colorTextures.size() > GpuDevice.get().maxColorAttachments()) {
-            throw new UnsupportedOperationException(GpuDevice.get().getBackendName() + " supports at most "
-                    + GpuDevice.get().maxColorAttachments() + " colour attachments");
+        if (colorTextures.size() > this.device.maxColorAttachments()) {
+            throw new UnsupportedOperationException(this.device.getBackendName() + " supports at most "
+                    + this.device.maxColorAttachments() + " colour attachments");
         }
         if (clearColors.size() != colorTextures.size()) {
             throw new IllegalArgumentException("Expected one clear value per colour attachment");
@@ -349,13 +494,13 @@ public final class CommandEncoder implements AutoCloseable {
         } else if (clearDepth.isPresent()) {
             throw new IllegalArgumentException("Depth clear value given without a depth attachment");
         }
-        for (OptionalInt clearColor : clearColors) {
+        for (Optional<ClearColor> clearColor : clearColors) {
             Objects.requireNonNull(clearColor, "clearColors contains null");
         }
         return this.open(label, colorTextures, clearColors, depthTexture, clearDepth);
     }
 
-    private RenderPass open(Supplier<String> label, List<GpuTextureView> colors, List<OptionalInt> clearColors,
+    private RenderPass open(Supplier<String> label, List<GpuTextureView> colors, List<Optional<ClearColor>> clearColors,
                             @Nullable GpuTextureView depth, OptionalDouble clearDepth) {
         this.checkNoRenderPass();
         String name = label == null ? null : DebugGroups.label(label);
@@ -364,7 +509,8 @@ public final class CommandEncoder implements AutoCloseable {
             if (name != null) {
                 scope.push(this.device, name);
             }
-            var pass = this.backend.createRenderPass(List.copyOf(colors), List.copyOf(clearColors), depth, clearDepth);
+            var pass = this.backend.createRenderPassWithFloatColors(
+                    List.copyOf(colors), List.copyOf(clearColors), depth, clearDepth);
             this.inRenderPass = true;
             return new RenderPass(pass, this.device, () -> {
                 try {

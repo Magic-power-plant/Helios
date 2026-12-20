@@ -21,23 +21,32 @@ import java.util.Locale;
 import java.util.Map;
 
 final class VkCustomPipeline {
-    /** Above the uniform block (0) and the sampler bindings (1..12). */
-    private static final int FIRST_STORAGE_BINDING = 16;
+    /** Above the uniform block (0) and the sampler bindings (1..32). */
+    private static final int FIRST_STORAGE_BINDING = 36;
 
     final GraphicsPipeline graphicsPipeline;
+    private final RenderPipeline pipeline;
     private final Map<String, MappedBuffer> buffers = new HashMap<>();
     /** Bound to the storage descriptors until a draw supplies its own buffers. */
     private Buffer placeholder;
 
     VkCustomPipeline(RenderPipeline pipeline, ShaderSources sources) {
+        this.pipeline = pipeline;
         String name = pipeline.location().toString().replace(':', '_').replace('/', '_');
         try {
-            GlslConverter converter = new GlslConverter();
+            GlslConverter converter = new GlslConverter()
+                    .withVertexAttributes(pipeline.vertexFormat().getElementAttributeNames());
             // Vulkan GLSL names it gl_InstanceIndex; equal here because draws always start at instance 0.
             String vertex = StorageBlocks.assignBindings(pipeline, sources.vertex(), index -> FIRST_STORAGE_BINDING + index)
                     .replaceAll("\\bgl_InstanceID\\b", "gl_InstanceIndex");
             String fragment = StorageBlocks.assignBindings(pipeline, sources.fragment(), index -> FIRST_STORAGE_BINDING + index);
-            converter.process(vertex, fragment, sampler -> {
+            String geometry = sources.geometry() == null ? null
+                    : StorageBlocks.assignBindings(pipeline, sources.geometry(), index -> FIRST_STORAGE_BINDING + index);
+            String tessControl = sources.tessellationControl() == null ? null
+                    : StorageBlocks.assignBindings(pipeline, sources.tessellationControl(), index -> FIRST_STORAGE_BINDING + index);
+            String tessEvaluation = sources.tessellationEvaluation() == null ? null
+                    : StorageBlocks.assignBindings(pipeline, sources.tessellationEvaluation(), index -> FIRST_STORAGE_BINDING + index);
+            converter.process(vertex, fragment, geometry, tessControl, tessEvaluation, sampler -> {
                 if (!pipeline.samplers().contains(sampler)) {
                     throw new IllegalArgumentException("Undeclared sampler '" + sampler + "'");
                 }
@@ -47,8 +56,10 @@ final class VkCustomPipeline {
             if (ubo != null) {
                 for (var uniform : ubo.getUniforms()) {
                     String uniformName = uniform.getName();
-                    UniformType type = pipeline.uniforms().get(uniformName);
-                    if (type == null || !uniform.getInfo().type.equals(type.name().toLowerCase(Locale.ROOT))) {
+                    UniformType type = pipeline.uniformType(uniformName);
+                    int actualLength = uniform.getInfo().arrayLength() == 0 ? 1 : uniform.getInfo().arrayLength();
+                    if (type == null || !uniform.getInfo().type.equals(type.name().toLowerCase(Locale.ROOT))
+                            || actualLength != pipeline.uniformArrayLength(uniformName)) {
                         throw new IllegalArgumentException("Missing or incompatible declaration for uniform '" + uniformName + "'");
                     }
                     MappedBuffer buffer = new MappedBuffer(uniform.getSize() * Integer.BYTES);
@@ -66,7 +77,12 @@ final class VkCustomPipeline {
                             VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, this.placeholder);
                 }
             }
-            builder.compileShaders(name, converter.getVshConverted(), converter.getFshConverted());
+            if (sources.geometry() != null || sources.tessellationControl() != null || sources.tessellationEvaluation() != null) {
+                builder.compileShaders(name, converter.getVshConverted(), converter.getGshConverted(),
+                        converter.getTscConverted(), converter.getTesConverted(), converter.getFshConverted());
+            } else {
+                builder.compileShaders(name, converter.getVshConverted(), converter.getFshConverted());
+            }
             this.graphicsPipeline = builder.createGraphicsPipeline();
         } catch (RuntimeException | Error exception) {
             this.freeBuffers();
@@ -80,7 +96,36 @@ final class VkCustomPipeline {
 
     void writeUniforms(Map<String, UniformValue> uniforms) {
         // VulkanMod copies these bytes into the current frame's UBO ring during uploadAndBindUBOs.
-        this.buffers.forEach((name, buffer) -> uniforms.get(name).writeTo(buffer.buffer));
+        this.buffers.forEach((name, buffer) -> arrayValue(name, uniforms).writePackedTo(buffer.buffer));
+    }
+
+    private UniformValue arrayValue(String name, Map<String, UniformValue> values) {
+        int length = pipeline.uniformArrayLength(name);
+        if (length == 1) return values.get(name);
+        UniformType type = pipeline.uniformType(name);
+        if (type == UniformType.INT) {
+            int[] elements = new int[length];
+            for (int index = 0; index < length; index++) {
+                elements[index] = values.get(RenderPipeline.uniformElementName(name, index)).integer();
+            }
+            return UniformValue.ofArray(type, elements);
+        }
+        int components = switch (type) {
+            case FLOAT -> 1;
+            case VEC2 -> 2;
+            case VEC3 -> 3;
+            case VEC4, MAT4 -> 4;
+            case INT -> throw new AssertionError();
+        };
+        int perElement = type == UniformType.MAT4 ? 16 : components;
+        float[] elements = new float[length * perElement];
+        for (int index = 0; index < length; index++) {
+            UniformValue value = values.get(RenderPipeline.uniformElementName(name, index));
+            for (int component = 0; component < perElement; component++) {
+                elements[index * perElement + component] = value.component(component);
+            }
+        }
+        return UniformValue.ofArray(type, elements);
     }
 
     /** Points the storage descriptors at this draw's buffers, in declaration order. */

@@ -21,6 +21,8 @@ import java.lang.reflect.Field;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.OptionalDouble;
@@ -32,6 +34,7 @@ import java.util.function.BiFunction;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertSame;
@@ -151,11 +154,134 @@ final class GpuContractTest {
         assertEquals(0, backend.textureBindCalls);
 
         RenderPass corePass = pass(new FakeRenderPassBackend(), List.of(), null);
-        corePass.setPipeline(RenderPipeline.builder(new ResourceLocation("test", "core"))
+        corePass.setPipeline(RenderPipeline.builder(ResourceLocation.fromNamespaceAndPath("test", "core"))
                 .withShader("position_tex")
                 .withVertexFormat(DefaultVertexFormat.POSITION_TEX, VertexFormat.Mode.TRIANGLES)
                 .build());
         assertThrows(IllegalArgumentException.class, () -> corePass.bindTexture("DiffuseSampler", view));
+    }
+
+    @Test
+    void customPipelinesAcceptThirtyTwoSamplersAndMapIrisVanillaNames() {
+        RenderPipeline.Builder builder = RenderPipeline.builder(ResourceLocation.fromNamespaceAndPath("test", "many_samplers"))
+                .withVertexShader(ResourceLocation.fromNamespaceAndPath("test", "many_samplers"))
+                .withFragmentShader(ResourceLocation.fromNamespaceAndPath("test", "many_samplers"))
+                .withVertexFormat(DefaultVertexFormat.POSITION_TEX, VertexFormat.Mode.TRIANGLES);
+        for (int index = 0; index < RenderPipeline.MAX_CUSTOM_SAMPLERS; index++) {
+            builder.withSampler("Sampler" + index);
+        }
+        RenderPipeline pipeline = builder.build();
+
+        assertEquals(31, pipeline.samplerSlot("Sampler31"));
+        assertEquals(2, VanillaShaders.vanillaSamplerSlot("lightmap"));
+        assertEquals(0, VanillaShaders.vanillaSamplerSlot("gtexture"));
+    }
+
+    @Test
+    void computeDispatchValidatesResourcesAndReachesBackend() {
+        FakeDeviceBackend device = new FakeDeviceBackend();
+        AtomicInteger dispatches = new AtomicInteger();
+        CommandEncoderBackend backend = new CommandEncoderBackend() {
+            @Override
+            public RenderPassBackend createRenderPass(List<GpuTextureView> colors, List<OptionalInt> clearColors,
+                                                       GpuTextureView depth, OptionalDouble clearDepth) {
+                return new FakeRenderPassBackend();
+            }
+
+            @Override
+            public void dispatch(ComputeDispatch dispatch) {
+                dispatches.incrementAndGet();
+            }
+        };
+        CommandEncoder encoder = new CommandEncoder(device, backend);
+        ComputePipeline pipeline = ComputePipeline.builder(ResourceLocation.fromNamespaceAndPath("test", "compute"))
+                .withShader(ResourceLocation.fromNamespaceAndPath("test", "compute"))
+                .withUniform("Time", UniformType.FLOAT)
+                .withSampler("Sampler0")
+                .withStorageBuffer("Data")
+                .withStorageImage("Output")
+                .build();
+        GpuTextureView sampler = new GpuTextureView(new TestTexture(GpuTexture.USAGE_TEXTURE_BINDING), 0, 1);
+        GpuTextureView image = new GpuTextureView(new TestTexture(GpuTexture.USAGE_STORAGE_IMAGE), 0, 1);
+        GpuBufferSlice buffer = new TestBuffer(GpuBuffer.USAGE_STORAGE, 16).slice(0, 16);
+        Map<String, UniformValue> uniforms = new LinkedHashMap<>();
+        uniforms.put("Time", UniformValue.of(1.0F));
+        Map<String, GpuTextureView> samplers = new LinkedHashMap<>();
+        samplers.put("Sampler0", sampler);
+        Map<String, GpuBufferSlice> buffers = new LinkedHashMap<>();
+        buffers.put("Data", buffer);
+        Map<String, GpuTextureView> images = new LinkedHashMap<>();
+        images.put("Output", image);
+
+        encoder.dispatch(new ComputeDispatch(pipeline, 8, 4, 2, uniforms, samplers, buffers, images));
+        assertEquals(1, dispatches.get());
+
+        assertThrows(IllegalArgumentException.class,
+                () -> encoder.dispatch(new ComputeDispatch(pipeline, 0, 4, 2, uniforms, samplers, buffers, images)));
+        assertThrows(IllegalArgumentException.class,
+                () -> encoder.dispatch(new ComputeDispatch(pipeline, 8, 4, 2, Map.of(), samplers, buffers, images)));
+        assertThrows(IllegalArgumentException.class,
+                () -> encoder.dispatch(new ComputeDispatch(pipeline, 8, 4, 2, uniforms, Map.of(), buffers, images)));
+    }
+
+    @Test
+    void floatClearColorsReachBackendWithoutQuantisationAndLegacyArgbStillWorks() {
+        FakeDeviceBackend device = new FakeDeviceBackend();
+        CommandEncoder encoder = new CommandEncoder(device, device.encoder());
+        GpuTextureView first = new GpuTextureView(new TestTexture(GpuTexture.USAGE_RENDER_ATTACHMENT), 0, 1);
+        GpuTextureView second = new GpuTextureView(new TestTexture(GpuTexture.USAGE_RENDER_ATTACHMENT), 0, 1);
+        CommandEncoder.ClearColor hdr = new CommandEncoder.ClearColor(-2.0F, 8.0F, 0.25F, 4.0F);
+        List<Optional<CommandEncoder.ClearColor>> clears = List.of(Optional.of(hdr), Optional.empty());
+
+        encoder.createRenderPassWithFloatColors(() -> "HDR", List.of(first, second), clears, null, OptionalDouble.empty()).close();
+
+        assertEquals(clears, device.lastClearColors);
+        assertArrayEquals(new float[] {-2.0F, 8.0F, 0.25F, 4.0F}, device.lastClearColors.get(0).orElseThrow().rgba());
+
+        encoder.createRenderPass(() -> "HDR single", first, Optional.of(hdr)).close();
+        assertArrayEquals(hdr.rgba(), device.lastClearColors.get(0).orElseThrow().rgba());
+
+        encoder.createRenderPass(() -> "Legacy", first, OptionalInt.of(0x80402010)).close();
+        CommandEncoder.ClearColor argb = device.lastClearColors.get(0).orElseThrow();
+        assertArrayEquals(new float[] {64.0F / 255.0F, 32.0F / 255.0F, 16.0F / 255.0F, 128.0F / 255.0F}, argb.rgba());
+    }
+
+    @Test
+    void mipmapGenerationDispatchesTextureAndRejectsInvalidState() {
+        FakeDeviceBackend device = new FakeDeviceBackend();
+        CommandEncoder encoder = new CommandEncoder(device, device.encoder());
+        TestTexture texture = new TestTexture(GpuTexture.USAGE_COPY_DST, 4);
+
+        encoder.generateMipmaps(texture);
+
+        assertSame(texture, device.generatedMipmaps);
+        encoder.generateMipmaps(new TestTexture(GpuTexture.USAGE_TEXTURE_BINDING, 1));
+        assertSame(texture, device.generatedMipmaps);
+        assertThrows(IllegalArgumentException.class,
+                () -> encoder.generateMipmaps(new TestTexture(GpuTexture.USAGE_TEXTURE_BINDING, 4)));
+        RenderPass pass = encoder.createRenderPass(() -> "Active",
+                new GpuTextureView(new TestTexture(GpuTexture.USAGE_RENDER_ATTACHMENT), 0, 1), OptionalInt.empty());
+        assertThrows(IllegalStateException.class, () -> encoder.generateMipmaps(texture));
+        pass.close();
+        texture.close();
+        assertThrows(IllegalArgumentException.class, () -> encoder.generateMipmaps(texture));
+    }
+
+    @Test
+    void multisampleResolveDispatchesAndRejectsMismatchedTextures() {
+        FakeDeviceBackend device = new FakeDeviceBackend();
+        CommandEncoder encoder = new CommandEncoder(device, device.encoder());
+        TestTexture source = new TestTexture(GpuTexture.USAGE_COPY_SRC, 1, 4);
+        TestTexture destination = new TestTexture(GpuTexture.USAGE_COPY_DST, 1, 1);
+
+        encoder.resolveTexture(source, destination);
+
+        assertSame(source, device.resolvedSource);
+        assertSame(destination, device.resolvedDestination);
+        assertThrows(IllegalArgumentException.class,
+                () -> encoder.resolveTexture(destination, source));
+        assertThrows(IllegalArgumentException.class,
+                () -> encoder.resolveTexture(source, source));
     }
 
     @Test
@@ -209,8 +335,8 @@ final class GpuContractTest {
     @Test
     @SuppressWarnings("unchecked")
     void reloadRetriesAnUnchangedSourceThatPreviouslyFailedToCompile() throws Exception {
-        ResourceLocation shader = new ResourceLocation("test", "reload_contract");
-        RenderPipeline pipeline = RenderPipeline.builder(new ResourceLocation("test", "reload_contract"))
+        ResourceLocation shader = ResourceLocation.fromNamespaceAndPath("test", "reload_contract");
+        RenderPipeline pipeline = RenderPipeline.builder(ResourceLocation.fromNamespaceAndPath("test", "reload_contract"))
                 .withVertexShader(shader).withFragmentShader(shader)
                 .withVertexFormat(DefaultVertexFormat.POSITION_TEX, VertexFormat.Mode.TRIANGLES)
                 .build();
@@ -269,8 +395,8 @@ final class GpuContractTest {
     }
 
     private static RenderPipeline customPipeline(Set<String> samplers, List<String> storageBuffers) {
-        ResourceLocation shader = new ResourceLocation("test", "contract");
-        RenderPipeline.Builder builder = RenderPipeline.builder(new ResourceLocation("test", "custom"))
+        ResourceLocation shader = ResourceLocation.fromNamespaceAndPath("test", "contract");
+        RenderPipeline.Builder builder = RenderPipeline.builder(ResourceLocation.fromNamespaceAndPath("test", "custom"))
                 .withVertexShader(shader).withFragmentShader(shader)
                 .withVertexFormat(DefaultVertexFormat.POSITION_TEX, VertexFormat.Mode.TRIANGLES);
         samplers.forEach(builder::withSampler);
@@ -285,7 +411,7 @@ final class GpuContractTest {
     }
 
     private static RenderPipeline legacyPipeline() {
-        return RenderPipeline.legacyBound(new ResourceLocation("test", "legacy"),
+        return RenderPipeline.legacyBound(ResourceLocation.fromNamespaceAndPath("test", "legacy"),
                 DefaultVertexFormat.POSITION_TEX, VertexFormat.Mode.TRIANGLES);
     }
 
@@ -296,9 +422,39 @@ final class GpuContractTest {
         private ByteBuffer readDestination;
         private int prepareCalls;
         private int readCalls;
+        private List<Optional<CommandEncoder.ClearColor>> lastClearColors;
+        private GpuTexture generatedMipmaps;
+        private GpuTexture resolvedSource;
+        private GpuTexture resolvedDestination;
 
         private CommandEncoderBackend encoder() {
-            return (colors, clearColors, depth, clearDepth) -> new FakeRenderPassBackend();
+            return new CommandEncoderBackend() {
+                @Override
+                public RenderPassBackend createRenderPass(List<GpuTextureView> colors,
+                        List<OptionalInt> clearColors, GpuTextureView depth, OptionalDouble clearDepth) {
+                    lastClearColors = CommandEncoderBackend.toFloatClears(clearColors);
+                    return new FakeRenderPassBackend();
+                }
+
+                @Override
+                public RenderPassBackend createRenderPassWithFloatColors(List<GpuTextureView> colors,
+                        List<Optional<CommandEncoder.ClearColor>> clearColors, GpuTextureView depth,
+                        OptionalDouble clearDepth) {
+                    lastClearColors = clearColors;
+                    return new FakeRenderPassBackend();
+                }
+
+                @Override
+                public void generateMipmaps(GpuTexture texture) {
+                    generatedMipmaps = texture;
+                }
+
+                @Override
+                public void resolveTexture(GpuTexture source, GpuTexture destination) {
+                    resolvedSource = source;
+                    resolvedDestination = destination;
+                }
+            };
         }
 
         @Override
@@ -492,7 +648,15 @@ final class GpuContractTest {
         private boolean closed;
 
         private TestTexture(int usage) {
-            super("test", usage, TextureFormat.RGBA8, 2, 2, 1);
+            this(usage, 1);
+        }
+
+        private TestTexture(int usage, int mipLevels) {
+            this(usage, mipLevels, 1);
+        }
+
+        private TestTexture(int usage, int mipLevels, int sampleCount) {
+            super("test", usage, TextureFormat.RGBA8, 2, 2, mipLevels, sampleCount);
         }
 
         @Override

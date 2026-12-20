@@ -12,8 +12,11 @@ import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import net.minecraft.client.Camera;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
+import net.minecraft.client.renderer.GameRenderer;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.RenderBuffers;
+import net.minecraft.client.renderer.RenderType;
+import net.minecraft.client.renderer.ShaderInstance;
 import net.minecraft.client.renderer.blockentity.BlockEntityRenderDispatcher;
 import net.minecraft.client.renderer.culling.Frustum;
 import net.minecraft.client.renderer.entity.EntityRenderDispatcher;
@@ -35,6 +38,7 @@ import net.minecraft.world.phys.Vec3;
 import net.vulkanmod.Initializer;
 import net.vulkanmod.dev.TerrainSurfaceSmokeHarness;
 import net.vulkanmod.gl.VkGlTexture;
+import net.vulkanmod.mixin.access.LevelRendererAccessor;
 import net.vulkanmod.mixin.texture.update.LightTextureAccessor;
 import net.vulkanmod.render.PipelineManager;
 import net.vulkanmod.render.RenderManager;
@@ -57,6 +61,7 @@ import net.vulkanmod.vulkan.device.DeviceManager;
 import net.vulkanmod.render.invalidation.ExternalVisualInvalidationService;
 import net.vulkanmod.render.profiling.BuildTimeProfiler;
 import net.vulkanmod.render.profiling.Profiler;
+import net.vulkanmod.render.shaderpack.IrisPipelineRuntime;
 import net.vulkanmod.render.vertex.TerrainRenderType;
 import net.vulkanmod.internal.scene.SceneManager;
 import net.vulkanmod.internal.terrain.TerrainSurfaceCandidate;
@@ -76,10 +81,14 @@ import org.lwjgl.opengl.GL11;
 
 import java.util.*;
 import java.util.function.Function;
+import java.util.function.Supplier;
 
 @SuppressWarnings({"all", "deprecation"})
 public class WorldRenderer {
     private static WorldRenderer INSTANCE;
+    private static final List<RenderType> SHADOW_TERRAIN_LAYERS = ShadowTerrainLayerPlan.names().stream()
+            .map(WorldRenderer::shadowTerrainRenderType)
+            .toList();
 
     public static WorldRenderer init(EntityRenderDispatcher entityRenderDispatcher,
                                      BlockEntityRenderDispatcher blockEntityRenderDispatcher,
@@ -664,6 +673,80 @@ public class WorldRenderer {
         mcProfiler.pop();
     }
 
+    static List<RenderType> shadowTerrainLayers() {
+        return SHADOW_TERRAIN_LAYERS;
+    }
+
+    private static RenderType shadowTerrainRenderType(String name) {
+        return switch (name) {
+            case "solid" -> RenderType.solid();
+            case "cutout_mipped" -> RenderType.cutoutMipped();
+            case "cutout" -> RenderType.cutout();
+            default -> throw new IllegalArgumentException("Unknown shadow terrain layer " + name);
+        };
+    }
+
+    /**
+     * Replays vanilla's visible opaque terrain while Iris routes the vertex-buffer draws into the shadow target.
+     * Translucent terrain and tripwire are deliberately excluded.
+     */
+    public boolean renderShadowTerrain(Matrix4f modelView, Matrix4f projection,
+                                       double camX, double camY, double camZ) {
+        if (this.level == null || this.sectionGraph == null
+                || this.sectionGraph.getSectionQueue().size() == 0
+                || !IrisPipelineRuntime.getInstance().isShadowActive()) {
+            return false;
+        }
+        if (!(this.minecraft.levelRenderer instanceof LevelRendererAccessor levelRenderer)) {
+            return false;
+        }
+
+        PoseStack poseStack = new PoseStack();
+        poseStack.last().pose().set(modelView);
+        poseStack.last().normal().identity();
+
+        ShaderInstance previousShader = RenderSystem.getShader();
+        Matrix4f previousModelView = new Matrix4f(RenderSystem.getModelViewMatrix());
+        Matrix4f previousProjection = new Matrix4f(RenderSystem.getProjectionMatrix());
+        VertexSorting previousSorting = RenderSystem.getVertexSorting();
+        PoseStack renderSystemModelView = RenderSystem.getModelViewStack();
+        renderSystemModelView.pushPose();
+        renderSystemModelView.last().pose().set(modelView);
+        renderSystemModelView.last().normal().identity();
+        RenderSystem.applyModelViewMatrix();
+        RenderSystem.setProjectionMatrix(new Matrix4f(projection), VertexSorting.ORTHOGRAPHIC_Z);
+        VRenderSystem.applyMVP(modelView, projection);
+
+        boolean submitted = false;
+        try {
+            for (RenderType renderType : SHADOW_TERRAIN_LAYERS) {
+                if (!IrisPipelineRuntime.getInstance().isShadowActive()) {
+                    break;
+                }
+                RenderSystem.setShader(() -> shadowTerrainShader(renderType));
+                levelRenderer.vulkanmod$invokeRenderChunkLayer(renderType, poseStack, camX, camY, camZ, projection);
+                submitted = true;
+            }
+            return submitted;
+        } finally {
+            RenderSystem.setShader(() -> previousShader);
+            renderSystemModelView.popPose();
+            RenderSystem.applyModelViewMatrix();
+            RenderSystem.setProjectionMatrix(previousProjection, previousSorting);
+            VRenderSystem.applyMVP(previousModelView, previousProjection);
+        }
+    }
+
+    private static ShaderInstance shadowTerrainShader(RenderType renderType) {
+        if (renderType == RenderType.solid()) {
+            return GameRenderer.getRendertypeSolidShader();
+        }
+        if (renderType == RenderType.cutoutMipped()) {
+            return GameRenderer.getRendertypeCutoutMippedShader();
+        }
+        return GameRenderer.getRendertypeCutoutShader();
+    }
+
     /** Render the entity category of a renderer-owned shadow depth pass. */
     public void renderShadowEntities(double camX, double camY, double camZ,
                                      Matrix4f modelView, Matrix4f projection,
@@ -690,6 +773,7 @@ public class WorldRenderer {
 
         Matrix4f previousModelView = new Matrix4f(RenderSystem.getModelViewMatrix());
         Matrix4f previousProjection = new Matrix4f(RenderSystem.getProjectionMatrix());
+        VertexSorting previousSorting = RenderSystem.getVertexSorting();
         PoseStack renderSystemModelView = RenderSystem.getModelViewStack();
         renderSystemModelView.pushPose();
         renderSystemModelView.last().pose().set(modelView);
@@ -697,38 +781,40 @@ public class WorldRenderer {
         RenderSystem.setProjectionMatrix(new Matrix4f(projection), VertexSorting.ORTHOGRAPHIC_Z);
         VRenderSystem.applyMVP(modelView, projection);
 
-        List<Entity> entities = new ArrayList<>();
-        if (playerOnly) {
-            Entity player = this.minecraft.player;
-            if (player != null && !player.isSpectator()
-                    && this.entityRenderDispatcher.shouldRender(player, shadowFrustum, camX, camY, camZ)) {
-                entities.addAll(player.getPassengers());
-                if (player.getVehicle() != null) {
-                    entities.add(player.getVehicle());
+        try {
+            List<Entity> entities = new ArrayList<>();
+            if (playerOnly) {
+                Entity player = this.minecraft.player;
+                if (player != null && !player.isSpectator()
+                        && this.entityRenderDispatcher.shouldRender(player, shadowFrustum, camX, camY, camZ)) {
+                    entities.addAll(player.getPassengers());
+                    if (player.getVehicle() != null) {
+                        entities.add(player.getVehicle());
+                    }
+                    entities.add(player);
                 }
-                entities.add(player);
-            }
-        } else {
-            for (Entity entity : this.level.entitiesForRendering()) {
-                if (entity.isSpectator()
-                        || !this.entityRenderDispatcher.shouldRender(entity, shadowFrustum, camX, camY, camZ)) {
-                    continue;
+            } else {
+                for (Entity entity : this.level.entitiesForRendering()) {
+                    if (entity.isSpectator()
+                            || !this.entityRenderDispatcher.shouldRender(entity, shadowFrustum, camX, camY, camZ)) {
+                        continue;
+                    }
+                    entities.add(entity);
                 }
-                entities.add(entity);
             }
+            entities.sort(Comparator.comparingInt(entity -> entity.getType().hashCode()));
+            int rendered = 0;
+            for (Entity entity : entities) {
+                this.entityRenderDispatcher.render(entity, camX, camY, camZ, entity.getYRot(), this.partialTick,
+                        poseStack, bufferSource, 0x00F000F0);
+                rendered++;
+            }
+        } finally {
+            renderSystemModelView.popPose();
+            RenderSystem.applyModelViewMatrix();
+            RenderSystem.setProjectionMatrix(previousProjection, previousSorting);
+            VRenderSystem.applyMVP(previousModelView, previousProjection);
         }
-        entities.sort(Comparator.comparingInt(entity -> entity.getType().hashCode()));
-        int rendered = 0;
-        for (Entity entity : entities) {
-            this.entityRenderDispatcher.render(entity, camX, camY, camZ, entity.getYRot(), this.partialTick,
-                    poseStack, bufferSource, 0x00F000F0);
-            rendered++;
-        }
-
-        renderSystemModelView.popPose();
-        RenderSystem.applyModelViewMatrix();
-        RenderSystem.setProjectionMatrix(previousProjection, VertexSorting.ORTHOGRAPHIC_Z);
-        VRenderSystem.applyMVP(previousModelView, previousProjection);
     }
 
     /** Render visible block entities into a renderer-owned shadow depth pass. */
@@ -757,6 +843,7 @@ public class WorldRenderer {
 
         Matrix4f previousModelView = new Matrix4f(RenderSystem.getModelViewMatrix());
         Matrix4f previousProjection = new Matrix4f(RenderSystem.getProjectionMatrix());
+        VertexSorting previousSorting = RenderSystem.getVertexSorting();
         PoseStack renderSystemModelView = RenderSystem.getModelViewStack();
         renderSystemModelView.pushPose();
         renderSystemModelView.last().pose().set(modelView);
@@ -764,39 +851,41 @@ public class WorldRenderer {
         RenderSystem.setProjectionMatrix(new Matrix4f(projection), VertexSorting.ORTHOGRAPHIC_Z);
         VRenderSystem.applyMVP(modelView, projection);
 
-        Set<BlockEntity> candidates = Collections.newSetFromMap(new IdentityHashMap<>());
-        for (RenderSection renderSection : this.sectionGraph.getBlockEntitiesSections()) {
-            candidates.addAll(renderSection.getCompiledSection().getBlockEntities());
-        }
-        synchronized (this.globalBlockEntities) {
-            candidates.addAll(this.globalBlockEntities);
-        }
-        int rendered = 0;
-        for (BlockEntity blockEntity : candidates) {
-            if (blockEntity.isRemoved() || !allBlockEntities
-                    && blockEntity.getBlockState().getLightEmission() == 0) {
-                continue;
+        try {
+            Set<BlockEntity> candidates = Collections.newSetFromMap(new IdentityHashMap<>());
+            for (RenderSection renderSection : this.sectionGraph.getBlockEntitiesSections()) {
+                candidates.addAll(renderSection.getCompiledSection().getBlockEntities());
             }
-            BlockPos blockPos = blockEntity.getBlockPos();
-            if (this.level.getBlockEntity(blockPos) != blockEntity
-                    || !shadowFrustum.isVisible(new AABB(blockPos))) {
-                continue;
+            synchronized (this.globalBlockEntities) {
+                candidates.addAll(this.globalBlockEntities);
             }
+            int rendered = 0;
+            for (BlockEntity blockEntity : candidates) {
+                if (blockEntity.isRemoved() || !allBlockEntities
+                        && blockEntity.getBlockState().getLightEmission() == 0) {
+                    continue;
+                }
+                BlockPos blockPos = blockEntity.getBlockPos();
+                if (this.level.getBlockEntity(blockPos) != blockEntity
+                        || !shadowFrustum.isVisible(new AABB(blockPos))) {
+                    continue;
+                }
 
-            poseStack.pushPose();
-            poseStack.translate(blockPos.getX() - camX, blockPos.getY() - camY, blockPos.getZ() - camZ);
-            try {
-                this.blockEntityRenderDispatcher.render(blockEntity, this.partialTick, poseStack, bufferSource);
-                rendered++;
-            } finally {
-                poseStack.popPose();
+                poseStack.pushPose();
+                poseStack.translate(blockPos.getX() - camX, blockPos.getY() - camY, blockPos.getZ() - camZ);
+                try {
+                    this.blockEntityRenderDispatcher.render(blockEntity, this.partialTick, poseStack, bufferSource);
+                    rendered++;
+                } finally {
+                    poseStack.popPose();
+                }
             }
+        } finally {
+            renderSystemModelView.popPose();
+            RenderSystem.applyModelViewMatrix();
+            RenderSystem.setProjectionMatrix(previousProjection, previousSorting);
+            VRenderSystem.applyMVP(previousModelView, previousProjection);
         }
-
-        renderSystemModelView.popPose();
-        RenderSystem.applyModelViewMatrix();
-        RenderSystem.setProjectionMatrix(previousProjection, VertexSorting.ORTHOGRAPHIC_Z);
-        VRenderSystem.applyMVP(previousModelView, previousProjection);
     }
 
     public void flushShadowBuffers() {

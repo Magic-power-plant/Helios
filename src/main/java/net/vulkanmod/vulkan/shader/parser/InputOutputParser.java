@@ -3,6 +3,7 @@ package net.vulkanmod.vulkan.shader.parser;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.regex.Pattern;
 
@@ -11,6 +12,10 @@ import static net.vulkanmod.vulkan.shader.parser.UniformParser.removeSemicolon;
 public class InputOutputParser {
     private final AttributeSet vertInAttributes = new AttributeSet();
     private final AttributeSet vertOutAttributes = new AttributeSet();
+    private AttributeSet previousOutputs = new AttributeSet();
+    private AttributeSet lastOutputs = new AttributeSet();
+    private AttributeSet stageInputs = new AttributeSet();
+    private AttributeSet stageOutputs = new AttributeSet();
     private final List<Attribute> unmatchedInputs = new ObjectArrayList<>();
     private static final Pattern MATRIX = Pattern.compile("(d?)mat([234])(?:x([234]))?");
     /** Fragment outputs keep their declared names; arrays (fragData[2]) take consecutive locations. */
@@ -26,6 +31,7 @@ public class InputOutputParser {
 
     /** Vertex format attribute names in pipeline location order, or null to number inputs by declaration. */
     private final List<String> vertexAttributeNames;
+    private final Map<String, Integer> integerConstants;
     private int nextUnboundVertexLocation;
 
     public InputOutputParser(GlslConverter converterInstance) {
@@ -39,7 +45,13 @@ public class InputOutputParser {
      * {@code UV0} would read texture coordinates as colour. Inputs the format lacks follow its locations.
      */
     public InputOutputParser(GlslConverter converterInstance, List<String> vertexAttributeNames) {
+        this(converterInstance, vertexAttributeNames, Map.of());
+    }
+
+    public InputOutputParser(GlslConverter converterInstance, List<String> vertexAttributeNames,
+                             Map<String, Integer> integerConstants) {
         this.vertexAttributeNames = vertexAttributeNames == null ? null : List.copyOf(vertexAttributeNames);
+        this.integerConstants = Map.copyOf(integerConstants);
         this.nextUnboundVertexLocation = this.vertexAttributeNames == null ? 0 : this.vertexAttributeNames.size();
     }
 
@@ -74,14 +86,19 @@ public class InputOutputParser {
                     case "in" -> this.addVertexInput(this.type, this.name);
                     case "out" -> this.vertOutAttributes.add(this.type, this.name, this.qualifiers);
                 }
-            } else {
+            } else if (this.shaderStage == GlslConverter.ShaderStage.Fragment) {
                 switch (this.ioType) {
                     case "in" -> {
-                        if (!this.vertOutAttributes.contains(this.type, this.name)) {
+                        if (!this.previousOutputs.contains(this.type, this.name)) {
                             this.unmatchedInputs.add(new Attribute(-1, this.type, this.name));
                         }
                     }
                     case "out" -> this.fragOutAttributes.add(this.type, this.name);
+                }
+            } else if (this.shaderStage != GlslConverter.ShaderStage.Compute) {
+                switch (this.ioType) {
+                    case "in" -> this.addStageInput(this.type, this.name);
+                    case "out" -> this.stageOutputs.add(this.type, this.name, this.qualifiers);
                 }
             }
 
@@ -90,6 +107,17 @@ public class InputOutputParser {
         }
 
         return false;
+    }
+
+    private void addStageInput(String type, String name) {
+        Attribute producer = this.previousOutputs.attributes.stream()
+                .filter(attribute -> attribute.type.equals(type) && interfaceName(attribute.name).equals(interfaceName(name)))
+                .findFirst().orElse(null);
+        if (producer != null) {
+            this.stageInputs.attributes.add(new Attribute(producer.location(), type, name, producer.qualifiers()));
+        } else {
+            this.stageInputs.add(type, name, this.qualifiers);
+        }
     }
 
     /** GL can link an unused input without a producer. Check references after removing declarations. */
@@ -105,12 +133,12 @@ public class InputOutputParser {
             int bracket = name.indexOf('[');
             String identifier = bracket < 0 ? name : name.substring(0, bracket);
             if (Pattern.compile("\\b" + Pattern.quote(identifier) + "\\b").matcher(body).find()) {
-                throw new IllegalArgumentException("No matching vertex output for fragment input " + name);
+                throw new IllegalArgumentException("No matching previous-stage output for fragment input " + name);
             }
         }
     }
 
-    private static int locations(String type, String name) {
+    private int locations(String type, String name) {
         var matrix = MATRIX.matcher(type);
         int count = 1;
         if (matrix.matches()) {
@@ -132,6 +160,10 @@ public class InputOutputParser {
     public String createInOutCode() {
         StringBuilder builder = new StringBuilder();
 
+        if (this.shaderStage == GlslConverter.ShaderStage.Compute) {
+            return builder.toString();
+        }
+
         if (this.shaderStage == GlslConverter.ShaderStage.Vertex) {
             for (Attribute attribute : this.vertInAttributes.attributes) {
                 builder.append(String.format("layout(location = %d) in %s %s;\n", attribute.location, attribute.type, attribute.name));
@@ -142,9 +174,9 @@ public class InputOutputParser {
                 builder.append(String.format("layout(location = %d) %sout %s %s;\n", attribute.location, attribute.qualifiers, attribute.type, attribute.name));
             }
             builder.append("\n");
-        } else {
+        } else if (this.shaderStage == GlslConverter.ShaderStage.Fragment) {
             // Fragment inputs mirror the vertex outputs, qualifiers included (integer varyings must be flat).
-            for (Attribute attribute : this.vertOutAttributes.attributes) {
+            for (Attribute attribute : this.previousOutputs.attributes) {
                 builder.append(String.format("layout(location = %d) %sin %s %s;\n", attribute.location, attribute.qualifiers, attribute.type, attribute.name));
             }
             builder.append("\n");
@@ -155,6 +187,17 @@ public class InputOutputParser {
                 builder.append(String.format("layout(location = %d) out %s %s;\n", attribute.location, attribute.type, attribute.name));
             }
             builder.append("\n");
+        } else {
+            for (Attribute attribute : this.stageInputs.attributes) {
+                builder.append(String.format("layout(location = %d) %sin %s %s;\n",
+                        attribute.location, attribute.qualifiers, attribute.type, attribute.name));
+            }
+            builder.append("\n");
+            for (Attribute attribute : this.stageOutputs.attributes) {
+                builder.append(String.format("layout(location = %d) %sout %s %s;\n",
+                        attribute.location, attribute.qualifiers, attribute.type, attribute.name));
+            }
+            builder.append("\n");
         }
 
         return builder.toString();
@@ -162,18 +205,38 @@ public class InputOutputParser {
 
     public void setShaderStage(GlslConverter.ShaderStage shaderStage) {
         this.shaderStage = shaderStage;
+        this.stageInputs = new AttributeSet();
+        this.stageOutputs = new AttributeSet();
+        switch (shaderStage) {
+            case Vertex -> {
+                this.previousOutputs = new AttributeSet();
+                this.lastOutputs = this.vertOutAttributes;
+            }
+            case TessControl, TessEvaluation, Geometry -> {
+                this.previousOutputs = this.lastOutputs;
+                this.lastOutputs = this.stageOutputs;
+            }
+            case Fragment -> this.previousOutputs = this.lastOutputs;
+            case Compute -> this.previousOutputs = new AttributeSet();
+        }
     }
 
     /** Locations used by a declarator such as {@code fragData[2]}; a non-literal size counts as one. */
-    static int arrayLength(String name) {
+    int arrayLength(String name) {
         int open = name.indexOf('[');
         int close = name.indexOf(']', open + 1);
         if (open < 0 || close < 0) return 1;
+        String size = name.substring(open + 1, close).trim();
         try {
-            return Math.max(1, Integer.parseInt(name.substring(open + 1, close).trim()));
+            return Math.max(1, Integer.parseInt(size));
         } catch (NumberFormatException e) {
-            return 1;
+            return Math.max(1, this.integerConstants.getOrDefault(size, 1));
         }
+    }
+
+    private static String interfaceName(String name) {
+        int bracket = name.indexOf('[');
+        return bracket < 0 ? name : name.substring(0, bracket);
     }
 
     public record Attribute(int location, String type, String name, String qualifiers) {
@@ -182,7 +245,7 @@ public class InputOutputParser {
         }
     }
 
-    static class AttributeSet {
+    class AttributeSet {
         List<Attribute> attributes = new ObjectArrayList<>();
         int currentLocation = 0;
 
@@ -196,7 +259,8 @@ public class InputOutputParser {
         }
 
         boolean contains(String type, String name) {
-            return this.attributes.stream().anyMatch(attribute -> Objects.equals(attribute.name, name) && Objects.equals(attribute.type, type));
+            return this.attributes.stream().anyMatch(attribute -> Objects.equals(interfaceName(attribute.name), interfaceName(name))
+                    && Objects.equals(attribute.type, type));
         }
     }
 }

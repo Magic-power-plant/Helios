@@ -33,11 +33,47 @@ public final class GlslConverterRegressionTest {
   if(args.length!=2)throw new IllegalArgumentException("FancyMenu jar and output directory required");
   Path output=Path.of(args[1]);Files.createDirectories(output);
   varyingLocations(output);
-  samplerSlots();
+  compute(output);
+   samplerSlots(); samplerArrays(output); extraStages(output);
   comments(); declarations(); imports(); legacyFragCoord(output); legacyFragCoordDeclarationsAndDirectives(output); fragmentOutputs(output); vertexInputLocations(output); interpolationQualifiers(output); fancy(Path.of(args[0]),output);
   System.out.println("PASS GLSL converter/source regression: assertions="+assertions+" realShadercStages="+compiled+"; GPU layout NOT tested (AlignedStruct/UBO stubs)");
  }
- /** "flat out int" (FRMC's Stellar View sky batch shader) used to pass through without a location: SPIR-V rejected it. */
+  private static void compute(Path output)throws Exception {
+   String source="#version 450\nlayout(local_size_x = 8, local_size_y = 2, local_size_z = 1) in;\n"
+     +"uniform float Scale;\nuniform sampler2D Source;\nuniform sampler2DShadow Depth;\nuniform image2D Output;\n"
+     +"void main() { vec4 value=texture(Source,vec2(0.0))*texture(Depth,vec3(0.0))*Scale; imageStore(Output,ivec2(gl_GlobalInvocationID.xy),value); }\n";
+   var c=new GlslConverter();c.processCompute(source);String text=c.getCshConverted();
+   check(text.startsWith("#version 450\n"),"compute output targets GLSL 450");
+   check(text.contains("layout(local_size_x = 8, local_size_y = 2, local_size_z = 1) in;"),"compute local_size is preserved");
+   check(text.contains("layout(binding = 0) uniform UniformBufferObject {"),"compute uniforms use a UBO");
+   check(text.contains("float Scale;")&&count(text,"uniform float Scale;")==0,"compute uniform becomes a UBO field");
+   check(c.getUBO()!=null&&c.getUBO().binding==0&&c.getUBO().stages==0x20,"compute UBO has compute visibility");
+   var descriptors=c.getSamplerList();
+   check(descriptors.size()==3,"compute sampler/shadow/storage image descriptors are allocated");
+   check(descriptors.get(0).name.equals("Source")&&descriptors.get(0).getBinding()==1&&descriptors.get(0).imageIdx==0,"compute sampler binding");
+   check(descriptors.get(1).name.equals("Depth")&&descriptors.get(1).getBinding()==2,"sampler2DShadow binding");
+   check(descriptors.get(2).name.equals("Output")&&descriptors.get(2).getBinding()==3&&descriptors.get(2).isStorageImage(),"image2D is a storage image");
+   check(text.contains("layout(binding = 1) uniform sampler2D Source;"),"sampler declaration receives its descriptor binding");
+   check(text.contains("layout(binding = 2) uniform sampler2DShadow Depth;"),"shadow sampler declaration receives its descriptor binding");
+   check(text.contains("layout(rgba8, binding = 3) uniform image2D Output;"),"storage image receives a Vulkan format and binding");
+   compile(text,Shaderc.shaderc_glsl_compute_shader,"compute-resources.csh",output.resolve("compute-resources.comp.spv"));
+
+   c.processCompute("in vec4 graphicsInput;\nout vec4 fragColor;\nvoid main() {}\n");
+   check(!c.getCshConverted().contains("graphicsInput")&&!c.getCshConverted().contains("fragColor")&&!c.getCshConverted().contains("layout(location"),"compute emits no graphics inputs, outputs or locations");
+   check(c.getUBO()==null&&c.getSamplerList().isEmpty(),"compute reuse clears prior resources");
+
+   String storage="#version 450\nlayout(local_size_x=1) in;\nlayout(std430) buffer Results { uint values[]; };\nvoid main() { values[gl_GlobalInvocationID.x]=gl_GlobalInvocationID.x+1u; }\n";
+   c.processCompute(storage);text=c.getCshConverted();
+   check(text.contains("layout(std430) buffer Results { uint values[]; };"),"storage block declaration is preserved for the GPU backend");
+   check(!text.contains("readonly"),"parser does not make writable compute storage read-only");
+   String bound=text.replace("layout(std430) buffer Results","layout(std430, binding = 64) buffer Results");
+   compile(bound,Shaderc.shaderc_glsl_compute_shader,"compute-storage.csh",output.resolve("compute-storage.comp.spv"));
+
+   c.process(V,F);check(c.getCshConverted()==null,"graphics conversion clears stale compute output");
+   var mrt=convert(V,"#version 150\nout vec4 color0;\nout vec4 color1;\nvoid main(){color0=vec4(1.0);color1=vec4(0.0);}\n");
+   check(mrt.getFshConverted().contains("layout(location = 0) out vec4 color0;")&&mrt.getFshConverted().contains("layout(location = 1) out vec4 color1;"),"graphics MRT locations still work after compute support");
+  }
+  /** "flat out int" (FRMC's Stellar View sky batch shader) used to pass through without a location: SPIR-V rejected it. */
  private static void interpolationQualifiers(Path output)throws Exception {
   String v="#version 150\nin vec3 Position;\nin ivec2 UV2;\nout vec2 texCoord0;\nflat out int additive;\nsmooth out float fade;\n"
     +"void main() { gl_Position=vec4(Position,1.0); texCoord0=vec2(0.0); additive=UV2.y; fade=1.0; }\n";
@@ -62,6 +98,48 @@ public final class GlslConverterRegressionTest {
   check(slots.stream().map(s->s.imageIdx).distinct().count()==12,"each cosmic sampler has its own slot");
   check(slots.stream().allMatch(s->s.imageIdx>=0 && s.imageIdx<12),"samplers fit RenderSystem slots");
  }
+  private static void samplerArrays(Path output)throws Exception {
+   String vertex="#version 450\nin vec3 Position;\nout vec3 color;\nvoid main(){gl_Position=vec4(Position,1.0);color=Position;}\n";
+   String fragment="#version 450\nconst int COUNT=2;\nuniform sampler2D Textures[COUNT];\nuniform sampler2DArrayShadow Shadows[2];\n"
+     +"in vec3 color;\nout vec4 fragColor;\nvoid main(){int index=int(gl_FragCoord.x);fragColor=texture(Textures[index],color.xy)*texture(Shadows[0],vec4(color,1.0));}\n";
+   var c=new GlslConverter();c.process(vertex,fragment,null,null,null,name->{
+    int base=name.contains("Shadows")?6:4;
+    int marker=name.lastIndexOf("_vulkanmod_element_");
+    return marker<0?base:base+Integer.parseInt(name.substring(marker+"_vulkanmod_element_".length()));
+   });
+   var descriptors=c.getSamplerList();
+   check(descriptors.size()==4,"sampler arrays expand to one descriptor per element");
+   check(descriptors.get(0).name.equals("Textures_vulkanmod_element_0")&&descriptors.get(0).imageIdx==4,"first sampler array element uses base slot");
+   check(descriptors.get(1).imageIdx==5&&descriptors.get(2).imageIdx==6&&descriptors.get(3).imageIdx==7,"sampler array elements use consecutive slots");
+   check(descriptors.get(2).qualifier.equals("sampler2DArrayShadow"),"array shadow type is retained");
+   check(c.getFshConverted().contains("vulkanmod_texture_Textures(int index, vec2 uv)"),"dynamic sampler array texture call is lowered");
+   check(!c.getFshConverted().contains("uniform sampler2D Textures["),"Vulkan sampler array declaration is expanded");
+   Files.writeString(output.resolve("sampler-array-converted.fsh"),c.getFshConverted());
+   compile(c.getVshConverted(),Shaderc.shaderc_glsl_vertex_shader,"sampler-array.vsh",output.resolve("sampler-array.vert.spv"));
+   compile(c.getFshConverted(),Shaderc.shaderc_glsl_fragment_shader,"sampler-array.fsh",output.resolve("sampler-array.frag.spv"));
+  }
+  private static void extraStages(Path output)throws Exception {
+   String v="#version 450\nin vec3 Position;\nout vec3 value;\nvoid main(){gl_Position=vec4(Position,1.0);value=Position;}\n";
+   String tc="#version 450\nlayout(vertices=3) out;\nin vec3 value[];\nout vec3 control[];\n"
+     +"void main(){control[gl_InvocationID]=value[gl_InvocationID];gl_TessLevelOuter[0]=1.0;gl_TessLevelOuter[1]=1.0;gl_TessLevelOuter[2]=1.0;gl_TessLevelInner[0]=1.0;}\n";
+   String te="#version 450\nlayout(triangles) in;\nin vec3 control[];\nout vec3 value;\n"
+     +"void main(){value=control[0];gl_Position=vec4(value,1.0);}\n";
+   String g="#version 450\nlayout(triangles) in;\nlayout(triangle_strip, max_vertices=3) out;\nin vec3 value[];\nout vec3 result;\n"
+     +"void main(){result=value[0];gl_Position=gl_in[0].gl_Position;EmitVertex();EndPrimitive();}\n";
+   String f="#version 450\nin vec3 result;\nout vec4 fragColor;\nvoid main(){fragColor=vec4(result,1.0);}\n";
+   var c=new GlslConverter();c.process(v,f,g,tc,te);
+   check(c.getGshConverted()!=null&&c.getTscConverted()!=null&&c.getTesConverted()!=null,"all optional stage sources are converted");
+   check(c.getTscConverted().contains("location = 0) in vec3 value[];"),"tessellation control input mirrors vertex output location");
+   check(c.getTesConverted().contains("location = 0) in vec3 control[];"),"tessellation evaluation input mirrors control output location");
+   check(c.getGshConverted().contains("location = 0) in vec3 value[];"),"geometry input mirrors evaluation output location");
+   check(c.getFshConverted().contains("location = 0) in vec3 result;"),"fragment input mirrors geometry output location");
+   compile(c.getVshConverted(),Shaderc.shaderc_glsl_vertex_shader,"stages.vsh",output.resolve("stages.vert.spv"));
+   compile(c.getTscConverted(),Shaderc.shaderc_glsl_tess_control_shader,"stages.tsc",output.resolve("stages.tesc.spv"));
+   compile(c.getTesConverted(),Shaderc.shaderc_glsl_tess_evaluation_shader,"stages.tes",output.resolve("stages.tese.spv"));
+   compile(c.getGshConverted(),Shaderc.shaderc_glsl_geometry_shader,"stages.gsh",output.resolve("stages.geom.spv"));
+   compile(c.getFshConverted(),Shaderc.shaderc_glsl_fragment_shader,"stages.fsh",output.resolve("stages.frag.spv"));
+   c.process(v,F);check(c.getGshConverted()==null&&c.getTscConverted()==null&&c.getTesConverted()==null,"absent stages stay null and converter reuse clears them");
+  }
  private static void varyingLocations(Path output)throws Exception {
   String fields="out mat4 model;\nout mat4 proj;\nout mat3 rotation;\nout mat2x3 pairs[2];\nout vec3 pos;\n";
   var c=convert(fields+V,fields.replace("out ","in ")+F);
@@ -108,7 +186,7 @@ public final class GlslConverterRegressionTest {
   rejects(()->convert(V,"// const int GHOST=2;\nuniform vec4 Data[GHOST];\n"+F),"commented constant is unresolved");
   rejects(()->convert(V,"/* const int GHOST=2; */\nuniform vec4 Data[GHOST];\n"+F),"block-commented constant is unresolved");
   rejects(()->convert(V,"uniform vec4 Data[0];\n"+F),"zero length still rejected");
-  rejects(()->convert(V,"uniform sampler2D Textures[2];\n"+F),"unsupported sampler array still rejected");
+   check(convert(V,"uniform sampler2D Textures[2];\n"+F).getSamplerList().size()==2,"sampler arrays are accepted");
   rejects(()->convert(V,F+"\n/* unterminated"),"fragment unterminated comment rejected");
   String raw=GlslComments.strip("uni/*x*/form vec4 X;");check(!raw.contains("uniform"),"comment cannot manufacture a keyword");
  }

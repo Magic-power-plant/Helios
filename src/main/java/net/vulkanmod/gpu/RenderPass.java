@@ -44,7 +44,7 @@ public final class RenderPass implements AutoCloseable {
     @Nullable private DynamicTransforms transforms;
     private final Map<String, GpuTextureView> textureBindings = new HashMap<>();
     private final Map<String, GpuSampler> samplerBindings = new HashMap<>();
-    private final String[] samplerNames = new String[12];
+    private final String[] samplerNames = new String[RenderPipeline.MAX_CUSTOM_SAMPLERS];
     private final Map<String, UniformValue> uniformOverrides = new HashMap<>();
     private final Map<String, GpuBufferSlice> storageBuffers = new HashMap<>();
     private final Set<GpuTexture> attachmentTextures;
