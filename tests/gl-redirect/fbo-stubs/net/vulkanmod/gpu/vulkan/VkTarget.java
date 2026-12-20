@@ -1,1 +1,0 @@
-package net.vulkanmod.gpu.vulkan;public final class VkTarget{public net.vulkanmod.vulkan.framebuffer.Framebuffer framebuffer(){return null;}public net.vulkanmod.vulkan.framebuffer.RenderPass loadPass(){return null;}}

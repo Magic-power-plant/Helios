@@ -1,1 +1,0 @@
-package net.minecraft.resources; public record ResourceLocation(String namespace,String path) { public String getPath(){return path;} public String getNamespace(){return namespace;} public static ResourceLocation tryBuild(String n,String p){return new ResourceLocation(n,p);} public static ResourceLocation tryParse(String s){return new ResourceLocation("minecraft",s);} }

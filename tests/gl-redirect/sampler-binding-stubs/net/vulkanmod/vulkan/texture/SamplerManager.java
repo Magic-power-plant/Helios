@@ -1,1 +1,0 @@
-package net.vulkanmod.vulkan.texture; public final class SamplerManager {public static long getCompatSampler(net.vulkanmod.integration.opengl.GlSamplerParameters p,int f,int m,boolean integer,float g,float v,java.util.function.IntConsumer e){throw new AssertionError("device creation must not be reached in offline binding tests");}}

@@ -1,7 +1,0 @@
-modLoader="javafml"
-loaderVersion="[47,48)"
-license="MIT"
-[[mods]]
-modId="integrationprobe"
-version="1"
-displayName="Renderer integration probe"

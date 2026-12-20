@@ -1,1 +1,0 @@
-package net.vulkanmod.gpu.vulkan;import net.vulkanmod.vulkan.texture.VulkanImage;public final class VulkanTextures{public static int compatibilityCalls,closed;public static VkTarget compatibilityTarget(VulkanImage c,VulkanImage d){compatibilityCalls++;return null;}public static void closeWrapper(VulkanImage i){closed++;}}

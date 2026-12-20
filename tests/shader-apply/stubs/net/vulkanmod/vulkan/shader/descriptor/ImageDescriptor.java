@@ -1,1 +1,0 @@
-package net.vulkanmod.vulkan.shader.descriptor; public class ImageDescriptor { public final String name; public final int imageIdx; public ImageDescriptor(String name,int imageIdx){this.name=name;this.imageIdx=imageIdx;} }

@@ -1,1 +1,0 @@
-package net.vulkanmod.dev; public class PerformanceProbe { public enum Cpu { ENTITY_MATRIX,TEXTURES } public static long entityMatrixStart(String s){return 0;} public static long start(Cpu c){return 0;} public static void stop(Cpu c,long start){} }

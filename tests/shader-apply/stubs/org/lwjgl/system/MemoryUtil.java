@@ -1,1 +1,0 @@
-package org.lwjgl.system; public class MemoryUtil { public static long memAddress(java.nio.ByteBuffer b){return 0;} public static java.nio.ByteBuffer memByteBuffer(java.nio.IntBuffer b){return java.nio.ByteBuffer.allocate(b.capacity()*4);} public static java.nio.ByteBuffer memByteBuffer(java.nio.FloatBuffer b){return java.nio.ByteBuffer.allocate(b.capacity()*4);} }

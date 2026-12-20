@@ -1,7 +1,6 @@
-# Automatically build the project and run any configured tests for every push
-# and submitted pull request. This can help catch issues that only occur on
-# certain platforms or Java versions, and provides a first line of defence
-# against bad commits.
+# Build production artifacts and run Forge GameTests for every push and pull
+# request. The tests/ directory is a local-only regression and client-probe
+# facility and is intentionally excluded from this workflow.
 
 name: build
 on: [pull_request, push]
@@ -27,7 +26,7 @@ jobs:
           distribution: 'microsoft'
       - name: make gradle wrapper executable
         run: chmod +x ./gradlew
-      - name: build
+      - name: build production artifacts
         run: ./gradlew build
       - name: run Forge GameTests
         run: ./gradlew verifyGameTest

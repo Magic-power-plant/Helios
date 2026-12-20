@@ -1,1 +1,0 @@
-package net.vulkanmod.vulkan.shader; public final class Pipeline {public String name="offline";public java.util.List<net.vulkanmod.vulkan.shader.descriptor.ImageDescriptor> getImageDescriptors(){return java.util.List.of();}}

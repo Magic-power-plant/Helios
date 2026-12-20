@@ -1,1 +1,0 @@
-package net.vulkanmod.render.engine;public final class VkGpuTexture {private final net.vulkanmod.vulkan.texture.VulkanImage image;public VkGpuTexture(net.vulkanmod.vulkan.texture.VulkanImage i){image=i;}public net.vulkanmod.vulkan.texture.VulkanImage getVulkanImage(){return image;}}

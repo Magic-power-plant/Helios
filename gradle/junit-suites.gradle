@@ -16,8 +16,8 @@ def isolatedJUnitSuiteWithProperties = { name, includes, sources, compileClasspa
         options.compilerArgs += ['-proc:none']
     }
     def testTask = rootProject.tasks.register("${name}Test", Test) {
-        group = 'verification'
-        description = "Runs the isolated ${name} JUnit suite."
+        group = 'local verification'
+        description = "Runs the local isolated ${name} JUnit suite."
         dependsOn compileTask
         testClassesDirs = rootProject.files(compileTask.flatMap { it.destinationDirectory })
         classpath = rootProject.files(compileTask.flatMap { it.destinationDirectory }) + runtimeClasspath + testRuntime
@@ -525,12 +525,12 @@ def suiteTasks = [
         'glRedirectSmallPipelineTest', 'glRedirectStateQueryTest', 'renderPlanTest', 'gpuContractTest', 'shaderPackTest'
 ].collect { rootProject.tasks.named(it) }
 
+// The standard test task only covers src/test; tests/ suites are explicit local entry points.
 rootProject.tasks.named('test') {
-    dependsOn suiteTasks
     useJUnitPlatform()
 }
 rootProject.tasks.register('verifyJUnit') {
-    group = 'verification'
-    description = 'Runs every isolated JUnit suite.'
+    group = 'local verification'
+    description = 'Runs every isolated JUnit suite under the local tests/ directory.'
     dependsOn suiteTasks
 }

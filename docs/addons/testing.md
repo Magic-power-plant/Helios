@@ -6,9 +6,9 @@ Run the repository build with:
 .\gradlew.bat build --no-daemon --no-problems-report
 ```
 
-The minimized source distribution does not retain the former in-repository
-contract-test sources or their standalone Gradle tasks. Runtime API behavior
-must be verified with an external Forge client and addon fixture.
+The repository retains local regression and client-probe facilities under
+`tests/`, but they are intentionally excluded from `build` and CI. Runtime API
+behavior must still be verified with an external Forge client and addon fixture.
 
 Compile the source examples with:
 

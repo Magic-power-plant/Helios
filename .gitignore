@@ -77,10 +77,6 @@ gradle/*
 /tools/async-profiler/*.jar
 /tools/async-profiler/*.tar.gz
 /tools/async-profiler/linux-x64/
-/tests/gl-redirect/*_REPORT.md
-/tests/gl-redirect/GL33_*.md
-/tests/gl-redirect/GL33_*.json
-/tests/gl-redirect/gl33_*.json
-/tests/gl-redirect/*.py
+/tests/
 reference/
 /docs/

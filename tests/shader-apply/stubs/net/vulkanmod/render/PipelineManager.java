@@ -1,1 +1,0 @@
-package net.vulkanmod.render; public class PipelineManager { public static net.vulkanmod.vulkan.shader.GraphicsPipeline fallback; public static net.vulkanmod.vulkan.shader.GraphicsPipeline getImmediatePipeline(Object format){return fallback;} }

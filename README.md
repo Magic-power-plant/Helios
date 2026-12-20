@@ -45,6 +45,7 @@ fws/build/libs/Helios-FWS-1.20.1-0.8-alpha.jar
 - `src/service/java`：ModLauncher TransformationService 与 ASM 重定向实现。
 - `glredirect/`：Service 构建脚本、GL 合约与入口清单。
 - `fws/`：可选第三方兼容适配器、Mixin 与副 JAR 资源。
+- `tests/`：仅用于本地的回归测试、性能基线与客户端验收探针；不参与 `build`、`check`、`test`、`releaseAll` 或 CI。
 
 ## 上游与许可
 

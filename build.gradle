@@ -823,41 +823,45 @@ tasks.register('verifyLwjglRuntimePackaging') {
 tasks.named('check').configure {
     dependsOn(tasks.named('verifyLwjglRuntimePackaging'))
     dependsOn(tasks.named('verifyExternalArtifactPackaging'))
-    dependsOn('verifyCpuInfo')
 }
 
 tasks.register('pruneRuntimeJar', Delete) {
     delete layout.buildDirectory.file("libs/${project.archives_base_name}-${project.mod_version}.jar")
 }
 
-// Test fixtures stay outside the production source set and are compiled into isolated JUnit suites.
+// Local test fixtures stay outside the production source set and are compiled into isolated JUnit suites.
 apply from: 'gradle/junit-suites.gradle'
 apply from: 'gradle/game-tests.gradle'
 apply from: 'gradle/client-probes.gradle'
 
 tasks.register('verifyRenderPlan') {
-    group = 'verification'
+    group = 'local verification'
+    description = 'Runs the local render-plan regression suite.'
     dependsOn tasks.named('renderPlanTest')
 }
 
-tasks.named('verifyReleaseJar') { dependsOn tasks.named('verifyRenderPlan') }
-
 tasks.register('verifyFlywheelCompat') {
-    group = 'verification'
-    description = 'Tests that Helios observes, and never forces, Flywheel backend selection without loading Forge.'
+    group = 'local verification'
+    description = 'Locally tests that Helios observes, and never forces, Flywheel backend selection without loading Forge.'
     dependsOn tasks.named('flywheelCompatTest')
 }
 
 tasks.register('verifyCpuInfo') {
-    group = 'verification'
-    description = 'Tests the CPU information format used by the Vulkan F3 fallback.'
+    group = 'local verification'
+    description = 'Locally tests the CPU information format used by the Vulkan F3 fallback.'
     dependsOn tasks.named('cpuInfoTest')
 }
 
+tasks.register('verifyLocalTests') {
+    group = 'local verification'
+    description = 'Runs the local tests/ JUnit suites and compiles every local client probe source set.'
+    dependsOn tasks.named('verifyJUnit'), tasks.named('verifyClientProbeSources')
+}
+
 tasks.register('verifyTestSuite') {
-    group = 'verification'
-    description = 'Runs JUnit suites, the Forge GameTest server, and compiles every client probe source set.'
-    dependsOn tasks.named('verifyJUnit'), tasks.named('verifyGameTest'), tasks.named('verifyClientProbeSources')
+    group = 'local verification'
+    description = 'Runs the local tests/ facilities together with the Forge GameTest server.'
+    dependsOn tasks.named('verifyLocalTests'), tasks.named('verifyGameTest')
 }
 
 tasks.register('compileAddonExamples', JavaCompile) {

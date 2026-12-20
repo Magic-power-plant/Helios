@@ -1,1 +1,0 @@
-package net.vulkanmod.render; public class LegacyGpuRouting { public static boolean ENABLED; public static boolean enabled(){return ENABLED;} public static void drawImmediate(Object b,boolean shader){test.shaderapply.Trace.events.add("legacy");} }

@@ -1,1 +1,0 @@
-package net.vulkanmod.gl; public class VkGlProgram { public static VkGlProgram bound; public net.vulkanmod.vulkan.shader.Pipeline pipeline; public static VkGlProgram getBoundProgram(){return bound;} public net.vulkanmod.vulkan.shader.Pipeline getPipeline(){return pipeline;} }

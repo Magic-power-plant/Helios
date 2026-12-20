@@ -1,1 +1,0 @@
-package net.vulkanmod.gpu; public record DynamicTransforms(org.joml.Matrix4fc modelView,Vector3 modelOffset,Vector4 colorModulator,org.joml.Matrix4fc textureMatrix,float lineWidth) { public record Vector3(float x,float y,float z){} public record Vector4(float x,float y,float z,float w){} }

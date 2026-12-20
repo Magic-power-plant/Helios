@@ -50,8 +50,8 @@ clientProbe('uiLibrariesRuntimeProbe', 'tests/ui-libs-runtime/java', [
 ])
 
 tasks.register('verifyClientProbeSources') {
-    group = 'verification'
-    description = 'Compiles all real-client probe source sets without launching a game.'
+    group = 'local verification'
+    description = 'Compiles all local real-client probe source sets without launching a game.'
     dependsOn(
             'glEntryProbeClasses', 'heliosBaselineProbeClasses', 'renderBaselineProbeClasses',
             'embeddiumBaselineProbeClasses', 'integrationProbeClasses', 'fancyDiagnosticProbeClasses',

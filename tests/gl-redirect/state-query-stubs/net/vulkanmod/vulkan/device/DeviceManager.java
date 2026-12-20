@@ -1,3 +1,0 @@
-package net.vulkanmod.vulkan.device;
-/** Fixed device boundary facts only, no compatibility query implementation. */
-public final class DeviceManager {public static Properties deviceProperties=new Properties();public static int dualSourceDrawBuffers=1;public static final class Properties {public Limits limits(){return new Limits();}}public static final class Limits {public int maxImageDimension3D(){return 2048;}public int maxImageDimensionCube(){return 8192;}public int maxImageArrayLayers(){return 1024;}public int maxViewportDimensions(int i){return i==0?16384:8192;}public int maxPerStageDescriptorSampledImages(){return 128;}public int maxPerStageDescriptorSamplers(){return 64;}}}
