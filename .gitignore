@@ -80,3 +80,4 @@ gradle/*
 /tests/
 reference/
 /docs/
+/tools/
