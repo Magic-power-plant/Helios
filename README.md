@@ -51,4 +51,4 @@ fws/build/libs/Helios-FWS-1.20.1-0.8-alpha.jar
 
 - 上游项目：<https://github.com/y271727uy/VulkanForge>
 - 原始作者：menoXD
-- 本仓库遵循其现有许可及附加署名要求，详见 [LICENSE](LICENSE) 与 [Additional Attribution.txt](Additional%20Attribution.txt)。
+- 本仓库遵循其现有许可及附加署名要求，详见 [LICENSE](LICENSE)、[Additional Attribution.txt](Additional%20Attribution.txt) 与 [Additional Attribution 适用说明](ADDITIONAL-ATTRIBUTION-NOTICE.md)。
